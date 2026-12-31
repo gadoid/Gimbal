@@ -474,11 +474,9 @@ async def test_validate_lists_each_units_context(
     assert r.status_code == 200 and r.json()["units"] == [], r.text
 
 
-async def test_rerun_failed_replays_the_launch_time_overrides(
-    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
-):
-    """首发带单元调整(压过配置里的映射):只重跑失败单元时沿用那一份 ——
-    不带任何请求体重跑,用的仍是临时指定的条目,不回到配置里的映射。"""
+async def _failed_replay_fixture(client, monkeypatch):
+    from app.routers import suites
+    monkeypatch.setattr(suites, "_executor_compile", lambda graph: [])
     h, _uid, sid, _scheme_id = await _pair(
         client, "upo_rr", "sc-upo-rr", extra=(OTHER,))
     pid = await _scenario_project_id(sid)
@@ -497,9 +495,24 @@ async def test_rerun_failed_replays_the_launch_time_overrides(
     preview = await client.post(f"/api/suites/{suite_id}/validate", headers=h,
                                 json={"rerunExecutionId": first})
     assert preview.json()["units"][0]["participants"][0]["identity"] == OTHER, preview.text
+    return h, suite_id, first, preview, launched
+
+
+async def test_rerun_failed_replays_the_launch_time_overrides(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """首发带单元调整(压过配置里的映射):只重跑失败单元时沿用那一份 ——
+    不带任何请求体重跑,用的仍是临时指定的条目,不回到配置里的映射。"""
+    h, suite_id, first, preview, _ = await _failed_replay_fixture(client, monkeypatch)
+    rev = preview.json()["rerun"]["suiteRev"]
+    url = f"/api/suites/{suite_id}/runs/{first}/rerun-failed"
+    stale = await client.post(url, headers=h, params={"expectedRev": rev + 1})
+    assert stale.status_code == 409 and "suite_rev_conflict" in stale.text
     relaunched = _patch_pipeline(monkeypatch, _events(("a", "passed")))
-    r = await client.post(
-        f"/api/suites/{suite_id}/runs/{first}/rerun-failed", headers=h)
+    missing = await client.post(url, headers=h, params={"expectedRev": rev})
+    assert missing.status_code == 409 and "precheck_input_changed" in missing.text
+    r = await client.post(url, params={"expectedRev": rev}, headers={
+        **h, "X-Suite-Precheck": preview.json()["rerun"]["inputCredential"]})
     assert r.status_code == 201, r.text
     ex = await _wait_final(r.json()["executionId"])
     assert ex.status == "done"
@@ -539,7 +552,9 @@ async def test_suite_all_roles_keep_their_own_identity_through_replay(
         assert {u["role"]: u["ref"] for u in units} == roles
         assert {u["ref"]: u["participants"][0]["identity"] for u in units} == expected
         if attempt:
-            r = await client.post(f"{url}/runs/{body['rerunExecutionId']}/rerun-failed", headers=h)
+            proof = r.json()["rerun"]["inputCredential"]
+            r = await client.post(f"{url}/runs/{body['rerunExecutionId']}/rerun-failed",
+                                  headers={**h, "X-Suite-Precheck": proof})
         else:
             r = await client.post(f"{url}/run", headers=h, json=body)
         assert r.status_code == 201, r.text
@@ -552,3 +567,146 @@ async def test_suite_all_roles_keep_their_own_identity_through_replay(
         for section in ("before", "units", "after"):
             unit = graph[section][0]
             assert unit["participantOverrides"] == [_over(expected[unit["ref"]])]
+
+
+async def test_replay_rejects_reused_ref_after_preview(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """别名相同也不能把旧账户和失败范围交给替换后的场景。"""
+    h, suite_id, first, preview, launched = await _failed_replay_fixture(client, monkeypatch)
+    rev = preview.json()["rerun"]["suiteRev"]
+    sid2 = "sc-review-b"
+    r = await client.post("/api/scenarios", headers=h, json=_draft(sid2))
+    assert r.status_code in (200, 201), r.text
+    url = f"/api/suites/{suite_id}"
+    r = await client.put(f"{url}/composition", headers=h, json={
+        "rev": rev, "mode": "compose", "members": [{"scenarioId": sid2}],
+        "modeConfig": {"units": {sid2: {"ref": "a"}}}})
+    assert r.status_code == 200, r.text
+    retry = f"{url}/runs/{first}/rerun-failed"
+    stale = await client.post(retry, headers=h, params={"expectedRev": rev})
+    assert stale.status_code == 409 and "suite_rev_conflict" in stale.text
+    for response in (
+        await client.post(f"{url}/validate", headers=h, json={"rerunExecutionId": first}),
+        await client.post(retry, headers=h, params={"expectedRev": rev + 1}),
+    ):
+        assert response.status_code == 409 and "rerun_input_invalid" in response.text
+    assert len(launched) == 1
+
+
+@pytest.mark.parametrize("role,ref", [("before", "a"), ("after", "a"), ("main", "renamed")])
+def test_replay_rejects_changed_role_or_missing_failed_ref(role, ref):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.routers.suites import _check_replay_units
+
+    with pytest.raises(HTTPException) as error:
+        _check_replay_units({"units": [{"scenarioId": "s", "ref": "a"}]},
+                            [SimpleNamespace(scenario_id="s", role=role)],
+                            {"units": {"s": {"ref": ref}}}, ["a"])
+    assert error.value.status_code == 409
+
+
+@pytest.mark.parametrize("change", ["mapping", "before", "after"])
+async def test_replay_protects_preview_and_adjusted_units(client, plate_mock, monkeypatch, change):
+    from app.routers import suites
+
+    from tests.test_participant_resolution import _set_project_default_mapping
+
+    h, _, sid, _ = await _pair(client, "rr_again", "sc-main", extra=(OTHER,))
+    pid = await _scenario_project_id(sid)
+    await _project_default(pid, mapping={"maker": BOUND}, circled=(BOUND, OTHER))
+    r = await client.post("/api/scenarios", headers=h, json=_draft("sc-extra"))
+    assert r.status_code in (200, 201), r.text
+    r = await client.post("/api/suites", headers=h, json={"name": "重跑输入核对"})
+    url = f"/api/suites/{r.json()['suiteId']}"
+    monkeypatch.setattr(suites, "_executor_compile", lambda graph: [])
+    role = "after" if change == "after" else "before"
+
+    async def compose(rev, alias):
+        out = await client.put(url + "/composition", headers=h, json={
+            "rev": rev, "mode": "chain",
+            "members": [{"scenarioId": "sc-extra", "role": role}, {"scenarioId": sid, "role": "main"}],
+            "modeConfig": {"units": {"sc-extra": {"ref": alias}, sid: {"ref": "order"}}}})
+        assert out.status_code == 200, out.text
+
+    await compose(0, "extra")
+    launched = _patch_pipeline(monkeypatch, _events(("extra", "passed"), ("order", "failed")))
+    r = await client.post(url + "/run", headers=h,
+                          json={"participantOverrides": {"extra": [_over(OTHER)]}})
+    assert r.status_code == 201, r.text
+    first = r.json()["executionId"]
+    await _wait_final(first)
+    assert _users_by_ref(launched[0])["extra"][LABEL] == "rr_again-t24-b"
+    body = {"rerunExecutionId": first}
+    preview = await client.post(url + "/validate", headers=h, json=body)
+    assert preview.json()["ok"], preview.text
+    evidence = preview.json()["rerun"]
+    rev = evidence["suiteRev"]
+    if change == "mapping":
+        await _set_project_default_mapping(pid, {"maker": OTHER})
+        code = "precheck_input_changed"
+    else:
+        await compose(rev, "renamed")
+        rev += 1
+        preview = await client.post(url + "/validate", headers=h, json=body)
+        assert preview.status_code == 409 and "rerun_input_invalid" in preview.text
+        code = "rerun_input_invalid"
+    retry = f"{url}/runs/{first}/rerun-failed"
+    r = await client.post(retry, params={"expectedRev": rev},
+                          headers={**h, "X-Suite-Precheck": evidence["inputCredential"]})
+    assert r.status_code == 409 and code in r.text, r.text
+    assert len(launched) == 1
+    if change == "mapping":
+        fresh = await client.post(url + "/validate", headers=h, json=body)
+        proof = fresh.json()["rerun"]["inputCredential"]
+        assert proof != evidence["inputCredential"]
+        r = await client.post(retry, params={"expectedRev": rev}, headers={**h, "X-Suite-Precheck": proof})
+        assert r.status_code == 201, r.text
+        await _wait_final(r.json()["executionId"])
+        assert _users_by_ref(launched[1])["order"][LABEL] == "rr_again-t24-b"
+
+
+@pytest.mark.parametrize("damage", ["missing_config", "different_identity", "missing_snapshot_row",
+                                    "wrong_ref", "invalid_snapshot_row"])
+async def test_rerun_rejects_conflicting_override_records(client, plate_mock, monkeypatch, damage):
+    from copy import deepcopy
+
+    from app.services import execution_store
+
+    h, sid, eid, preview, launched = await _failed_replay_fixture(client, monkeypatch)
+    async with db_module.SessionLocal() as db:
+        ex = await db.get(Execution, eid)
+        snapshot = deepcopy(await execution_store.context_snapshot_of(db, eid))
+        cfg = deepcopy(ex.config_json)
+        unit = cfg["graphSpec"]["units"][0]
+        frozen = snapshot["units"][0]
+        if damage == "missing_config":
+            del unit["participantOverrides"]
+        elif damage == "different_identity":
+            unit["participantOverrides"] = [_over(BOUND)]
+        elif damage == "missing_snapshot_row":
+            del frozen["participantOverrides"]
+        elif damage == "wrong_ref":
+            frozen["ref"] = "different"
+        else:
+            frozen["participantOverrides"] = [{"key": "maker"}]
+        ex.config_json = cfg
+        await db.commit()
+
+    async def read_snapshot(db, execution_id):
+        assert execution_id == eid
+        return snapshot
+
+    monkeypatch.setattr(execution_store, "context_snapshot_of", read_snapshot)
+    url = f"/api/suites/{sid}"
+    evidence = preview.json()["rerun"]
+    for result in (
+        await client.post(url + "/validate", headers=h, json={"rerunExecutionId": eid}),
+        await client.post(f"{url}/runs/{eid}/rerun-failed", params={"expectedRev": evidence["suiteRev"]},
+                          headers={**h, "X-Suite-Precheck": evidence["inputCredential"]}),
+    ):
+        assert result.status_code == 409 and "rerun_input_invalid" in result.text
+    assert len(launched) == 1

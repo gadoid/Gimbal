@@ -32545,7 +32545,7 @@
     },
     "/api/suites/{suite_id}/runs/{execution_id}/rerun-failed": {
       "post": {
-        "description": "只重跑某次编排执行里失败的单元:以失败单元为 ``control.only``\n重新运行**当前** Suite(上游随之重跑;Suite 此后的编排变更随本次\n生效)。只能对自己发起的执行操作(不变量 2,属主 / admin 同口径)。\n\n首发时带过的逐单元临时调整随本次回放(第五步 5-3):取自那次执行的\n``config_json.graphSpec`` —— 重跑的还是「那一次」的单元,不悄悄换回\n配置里的映射;Suite 此后改过、已不在的单元跳过(它们不会再跑)。",
+        "description": "只重跑某次编排执行里失败的单元:以失败单元为 ``control.only``\n重新运行**当前** Suite(上游随之重跑;Suite 此后的编排变更随本次\n生效)。只能对自己发起的执行操作(不变量 2,属主 / admin 同口径)。\n\n首发时带过的逐单元临时调整随本次回放(第五步 5-3):取自那次执行的\n``config_json.graphSpec`` —— 重跑的还是「那一次」的单元,不悄悄换回\n配置里的映射。带调整的单元被移除或改名时阻断。必须回传预检的 X-Suite-Precheck。",
         "operationId": "rerun_failed_units_api_suites__suite_id__runs__execution_id__rerun_failed_post",
         "parameters": [
           {
@@ -32564,6 +32564,39 @@
             "schema": {
               "title": "Execution Id",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedRev",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expectedrev"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Suite-Precheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Suite-Precheck"
             }
           }
         ],

@@ -12,11 +12,12 @@ P1 可见性:suite 恒 private(P2 才有发布入口)。读 = 属主 ∨ public 
 """
 from __future__ import annotations
 
+import hmac
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal, NoReturn
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
@@ -27,6 +28,7 @@ from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.execution import Execution
 from ..models.suite import Suite, SuiteMember
+from ..services.precheck_input import suite_replay_proof
 from ..schemas.scenario_composer import (
     ParticipantOverride,
     RunRequest,
@@ -1062,7 +1064,8 @@ async def _run_orchestration(
     members: list[SuiteMember], *, control: dict | None = None,
     credential_source: str | None = None,
     participant_overrides: dict[str, list[ParticipantOverride]] | None = None,
-    replay: bool = False,
+    replay_id: int | None = None,
+    replay_proof: str | None = None,
 ) -> dict:
     """编排模式运行(重构方案):先过与 validate 同一份整图装配闸
     (_assembly_gate,任一单元不可运行整体 403 —— 图不能像聚合那样
@@ -1072,9 +1075,8 @@ async def _run_orchestration(
 
     ``participant_overrides``:请求体里按单元键的临时调整(第五步 5-3),
     拼好 graph_spec 之后并进各单元(_merge_unit_overrides;不认识的键在那里
-    422 点名)—— 派发前判定、留档与校验面同一份。``replay`` = 重跑失败
-    单元回放首发时的调整:Suite 此后改过、已不在的单元跳过(它们不会再
-    跑),不认识的键不拒。"""
+    422 点名)—— 派发前判定、留档与校验面同一份。``replay_id`` = 重跑失败
+    单元回放首发时的调整，入队前还要核实重跑凭据。"""
     units_cfg = (suite.mode_config or {}).get("units") or {}
     not_runnable, _ready = await _assembly_gate(db, user, members, units_cfg)
     if not_runnable:
@@ -1091,7 +1093,7 @@ async def _run_orchestration(
             "code": "mode_config_invalid", "message": str(e)}) from None
     if control:
         graph_spec["control"] = control
-    _merge_unit_overrides(graph_spec, participant_overrides, strict=not replay)
+    _merge_unit_overrides(graph_spec, participant_overrides)
     # S8 收口:项目凭证 —— suite 同区约束保证成员场景同项目,凭证池唯一;
     # 全图缺槽 fail-fast(与物化同源,不等到执行期步骤级报错)
     cred_project_id: int | None = None
@@ -1142,6 +1144,15 @@ async def _run_orchestration(
             "aliases": _missing,
             "credentialSource": ("project" if cred_project_id is not None
                                  else "personal")})
+    if replay_id is not None:
+        # 与实际入队的同一份快照比较，比较后不再解析账户或重新装配。
+        if not replay_proof or not _snapshot or not hmac.compare_digest(
+                replay_proof.encode(), suite_replay_proof(
+                    user_id=user.id, suite_id=suite.id, revision=suite.rev,
+                    execution_id=replay_id, graph=graph_spec, snapshot=_snapshot).encode()):
+            raise HTTPException(status_code=409, detail={
+                "code": "precheck_input_changed",
+                "message": "重跑预检凭据缺失或执行条件已变化，请重新预检并核对各单元的账户与环境"})
     # 评审六轮 P2-2:est 与物化乘法同语义(图级 nRuns 计入)—— 图级
     # 乘法不再绕过总 cap
     try:
@@ -1304,15 +1315,12 @@ def _bad_override_keys(unknown: list[str]) -> HTTPException:
 
 def _merge_unit_overrides(
     graph_spec: dict, overrides: dict[str, list[ParticipantOverride]] | None,
-    *, strict: bool = True,
 ) -> None:
     """请求体里按单元键的临时调整并进 ``graph_spec`` 的单元(就地)—— 之后
     派发前判定、校验面的物化与冻结都从 graph_spec 读,三处同一份;graph_spec
     随 ``config_json`` / 场景快照 / 任务配方留档,调整跟着留。
 
-    ``strict``:有不属于本场景集的键 → 422 点名(发起与校验 —— 静默丢弃会
-    制造「看似生效」的假象);False = 跳过(重跑失败单元回放首发时的调整:
-    Suite 此后改过,已不在的单元本身不会再跑)。
+    不属于本场景集的键一律拒绝，重跑也不能静默丢弃历史调整。
     一个键对上多个单元(有成员的显式 ref 撞上另一个没设 ref 的成员的
     scenarioId —— 缺省 ref 就是 scenarioId;写入闸按生效别名判唯一之后
     新数据存不进来,这里守的是闸收紧之前存下的存量)同样说不出是哪个
@@ -1329,7 +1337,7 @@ def _merge_unit_overrides(
         else:
             by_ref[ref] = u
     unknown = [k for k in overrides if k not in by_ref]
-    if unknown and strict:
+    if unknown:
         raise _bad_override_keys(unknown)
     ambiguous = sorted(k for k in dupes if overrides.get(k))
     if ambiguous:
@@ -1717,6 +1725,7 @@ async def validate_suite(
     from ..services import graph_context as _gc
     from ._ownership import can_run_scenario as _can_run
 
+    members = await _ordered_members(db, suite_id)
     replay_id = body.rerunExecutionId if body else None
     control = body.control() if body else {}
     req_overrides = body.participantOverrides if body else None
@@ -1726,7 +1735,7 @@ async def validate_suite(
                 "code": "rerun_input_invalid",
                 "message": "重跑范围、凭证池和临时调整只能从原执行读取"})
         failed_refs, credential_source, req_overrides = await _rerun_inputs(
-            db, user, suite, replay_id)
+            db, user, suite, replay_id, members)
         control = {"only": failed_refs}
 
     # S8 收口:预检与运行同池 —— 项目凭证要求同一名目(普通项目 + 成员)
@@ -1736,7 +1745,6 @@ async def validate_suite(
         if await can_use_project_credentials(db, user.id, suite.project_id):
             cred_project_id = suite.project_id
 
-    members = await _ordered_members(db, suite_id)
     cfg = suite.mode_config or {}
     units_cfg = cfg.get("units") or {}
     mode = suite.mode or "aggregate"
@@ -1758,9 +1766,10 @@ async def validate_suite(
     in_flight_batch = await _in_flight_batch(db, user.id, suite_id)
     member_sources = []
     replay = None
+    replay_snapshot = None
     if replay_id is not None:
         replay = {
-            "executionId": replay_id, "only": control["only"],
+            "executionId": replay_id, "only": control["only"], "suiteRev": suite.rev,
             "originalCredentialSource": credential_source,
             "currentCredentialSource": (
                 credential_source if credential_source == "personal" or cred_project_id else None),
@@ -1889,7 +1898,7 @@ async def validate_suite(
         # 同一道门 —— 不认识的键 422 点名
         if control:
             graph_spec["control"] = control
-        _merge_unit_overrides(graph_spec, req_overrides, strict=replay_id is None)
+        _merge_unit_overrides(graph_spec, req_overrides)
         ref2sid: dict[str, str] = {}
         for m in members:
             ref2sid[(units_cfg.get(m.scenario_id) or {}).get("ref")
@@ -2022,6 +2031,9 @@ async def validate_suite(
                         f"{_via}:{_missing}",
                         refs=[_ref],
                         units=[ref2sid[_ref]] if _ref in ref2sid else None))
+            if replay is not None:
+                _, _, replay_snapshot = await _gc.freeze_checked_units(
+                    db, graph_spec, user.id, resolved, _ctxs, cred_project_id=cred_project_id)
             graph = await gd.materialize_graph(
                 db, user.id, graph_spec, cred_project_id=cred_project_id)
             for e in _executor_compile(graph):
@@ -2114,6 +2126,13 @@ async def validate_suite(
             "error", "suite_run_in_progress",
             "本人在该 Suite 上有未结束的批次或运行(先查看或等它结束)"))
 
+    if replay is not None and not degraded and not any(i["level"] == "error" for i in items):
+        if not replay_snapshot or not unit_rows:
+            items.append(_vitem("error", "rerun_input_invalid", "无法核对重跑单元，请重新预检"))
+        else:
+            replay["inputCredential"] = suite_replay_proof(
+                user_id=user.id, suite_id=suite.id, revision=suite.rev,
+                execution_id=replay_id, graph=graph_spec, snapshot=replay_snapshot)
     ok = not any(i["level"] == "error" for i in items)
     if ok and not any(i["level"] == "warn" for i in items):
         items.append(_vitem(
@@ -2201,6 +2220,8 @@ async def suite_runs(
 @router.post("/{suite_id}/runs/{execution_id}/rerun-failed", status_code=201)
 async def rerun_failed_units(
     user: CurrentUser, db: DbSession, suite_id: int, execution_id: int,
+    expected_rev: Annotated[int | None, Query(alias="expectedRev", ge=0)] = None,
+    replay_proof: Annotated[str | None, Header(alias="X-Suite-Precheck")] = None,
 ) -> dict:
     """只重跑某次编排执行里失败的单元:以失败单元为 ``control.only``
     重新运行**当前** Suite(上游随之重跑;Suite 此后的编排变更随本次
@@ -2208,11 +2229,14 @@ async def rerun_failed_units(
 
     首发时带过的逐单元临时调整随本次回放(第五步 5-3):取自那次执行的
     ``config_json.graphSpec`` —— 重跑的还是「那一次」的单元,不悄悄换回
-    配置里的映射;Suite 此后改过、已不在的单元跳过(它们不会再跑)。"""
-    suite = await _load_suite(db, suite_id)
+    配置里的映射。带调整的单元被移除或改名时阻断。必须回传预检的 X-Suite-Precheck。"""
+    suite = await db.get(Suite, suite_id, with_for_update=True, populate_existing=True)
+    if suite is None:
+        raise not_found_404("suite", str(suite_id))
     await _require_run_async(db, user, suite)
-    failed_refs, source, overrides = await _rerun_inputs(db, user, suite, execution_id)
     members = await _ordered_members(db, suite.id)
+    failed_refs, source, overrides = await _rerun_inputs(
+        db, user, suite, execution_id, members, submitting=True, expected_rev=expected_rev)
     if not members:
         raise HTTPException(status_code=409, detail={
             "code": "suite_empty", "message": "suite 没有成员,无可执行场景"})
@@ -2221,10 +2245,13 @@ async def rerun_failed_units(
         raise _in_flight_409(in_flight)
     return await _run_orchestration(
         db, user, suite, members, control={"only": failed_refs},
-        credential_source=source, participant_overrides=overrides, replay=True)
+        credential_source=source, participant_overrides=overrides,
+        replay_id=execution_id, replay_proof=replay_proof)
 
 
-async def _rerun_inputs(db: DbSession, user: CurrentUser, suite: Suite, execution_id: int):
+async def _rerun_inputs(db: DbSession, user: CurrentUser, suite: Suite, execution_id: int,
+                        members: list[SuiteMember], *, submitting: bool = False,
+                        expected_rev: int | None = None):
     """预检与提交各自核实原执行，客户端不能指定替代池或改写留档调整。"""
     from ..models.execution import ExecutionRow
     from ..services.access_token import Principal
@@ -2261,7 +2288,39 @@ async def _rerun_inputs(db: DbSession, user: CurrentUser, suite: Suite, executio
     from ..services.execution_store import context_snapshot_of
     snapshot = await context_snapshot_of(db, ex.id)
     source = _original_pool(ex.config_json or {}, snapshot, suite.project_id)
-    return failed_refs, source, _launch_overrides(ex)
+    overrides = _launch_overrides(ex, snapshot)
+    # 缺省版本只允许原编排。派发前仍须核对本次预检签发的快照凭据。
+    original = ex.config_json or {}
+    if submitting and suite.rev != (expected_rev if expected_rev is not None else original.get("rev")):
+        raise HTTPException(status_code=409, detail={
+            "code": "suite_rev_conflict", "currentRev": suite.rev,
+            "message": "场景集编排已变更，请重新预检后再重跑"})
+    _check_replay_units(original["graphSpec"], members, suite.mode_config or {}, failed_refs)
+    return failed_refs, source, overrides
+
+
+def _check_replay_units(original: dict, members: list[SuiteMember], config: dict,
+                        failed_refs: list[str]) -> None:
+    """ref 可以被复用。失败单元必须仍在，其他单元也不能借用旧别名继承调整。"""
+    conflict = HTTPException(status_code=409, detail={
+        "code": "rerun_input_invalid",
+        "message": "原执行的单元已被替换、移除或变更角色，请核对编排后重新发起运行"})
+    previous = {}
+    for section, role in (("before", "before"), ("units", "main"), ("after", "after")):
+        for unit in original.get(section, []):
+            previous[unit["ref"]] = (unit.get("scenarioId"), role)
+    current = set()
+    for member in members:
+        sid = member.scenario_id
+        ref = ((config.get("units") or {}).get(sid) or {}).get("ref") or sid
+        if ref in current or (ref in previous and previous[ref] != (sid, member.role or "main")):
+            raise conflict
+        current.add(ref)
+    # 不能因前置或后置单元改名而静默丢弃它的临时账户。
+    adjusted = {unit["ref"] for section in ("before", "units", "after")
+                for unit in original.get(section, []) if unit.get("participantOverrides")}
+    if not (set(failed_refs) | adjusted) <= current & previous.keys():
+        raise conflict
 
 
 def _original_pool(cfg: dict, snapshot: dict | None, project_id: int | None) -> str:
@@ -2301,7 +2360,7 @@ def _original_pool(cfg: dict, snapshot: dict | None, project_id: int | None) -> 
     raise invalid
 
 
-def _launch_overrides(ex: Execution) -> dict[str, list[ParticipantOverride]]:
+def _launch_overrides(ex: Execution, snapshot: dict | None = None) -> dict[str, list[ParticipantOverride]]:
     """原执行未调整时返回空表。留档损坏或指向不明时阻断，避免换回默认账户。"""
     invalid = HTTPException(status_code=409, detail={
         "code": "rerun_input_invalid",
@@ -2329,6 +2388,31 @@ def _launch_overrides(ex: Execution) -> dict[str, list[ParticipantOverride]]:
                 out[ref] = [ParticipantOverride.model_validate(o) for o in raw]
             except ValueError:
                 raise invalid from None
+    # 旧记录没有冻结快照时沿用原校验。有快照时，两份留档都必须指向同一批
+    # 单元和调整。忽略展示字段、顺序和同一位置的相同重复项，与首次解析一致。
+    if snapshot is not None:
+        from ..services.execution_snapshot import FrozenGraph
+
+        remaining = seen.copy()
+        for frozen in FrozenGraph(snapshot).units:
+            ref = frozen.data.get("ref")
+            if not isinstance(ref, str) or ref not in remaining:
+                raise invalid
+            remaining.remove(ref)
+            rows = frozen.data.get("participantOverrides", [])
+            if not isinstance(rows, list):
+                raise invalid
+            expected = {(o.key, o.service, o.identity) for o in out.get(ref, [])}
+            actual = set()
+            for row in rows:
+                if not isinstance(row, dict) or not all(
+                        isinstance(row.get(k), str) for k in ("key", "service", "identity")):
+                    raise invalid
+                actual.add((row["key"], row["service"], row["identity"]))
+            if actual != expected:
+                raise invalid
+        if remaining:
+            raise invalid
     return out
 
 

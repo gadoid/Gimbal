@@ -359,6 +359,15 @@ async def pre_dispatch_check(
                  *graph_req.get("after", [])]
     resolved = await resolve_graph_units(db, all_units, owner_id)
     ctxs = await resolve_unit_contexts(db, graph_req, resolved, owner_id)
+    return await freeze_checked_units(db, graph_req, owner_id, resolved, ctxs,
+                                      cred_project_id=cred_project_id)
+
+
+async def freeze_checked_units(
+    db: AsyncSession, graph_req: dict, owner_id: int, resolved: list[dict],
+    ctxs: list[EffectiveContext], *, cred_project_id: int | None,
+) -> tuple[list[str], list[str], dict | None]:
+    """预检使用展示所依据的上下文，派发使用本次实际入队的快照。"""
     for r, ctx in zip(resolved, ctxs):
         if ctx.env is None and ctx.env_mixed:
             raise env_mixed_error(r["unit"]["ref"], ctx)

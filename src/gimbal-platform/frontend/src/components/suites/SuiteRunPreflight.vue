@@ -156,6 +156,7 @@ const emit = defineEmits<{
   /** 开始运行:凭证来源 + 这次的逐单元临时调整(键 = 单元 ref;没有 = 空表) */
   (e: 'run', credentialSource: 'personal' | 'project',
     participantOverrides: Record<string, ParticipantOverride[]>): void
+  (e: 'rerun', suiteRev: number, inputCredential: string): void
   (e: 'locate', scenarioId: string): void
 }>()
 
@@ -194,7 +195,8 @@ const passedKey = ref('')
 const poolVerified = computed(() => {
   if (!replayId.value) return true
   const r = out.value?.rerun
-  return r?.executionId === replayId.value && Array.isArray(r.only) && r.only.length > 0
+  return r?.executionId === replayId.value && !!r.inputCredential && Number.isSafeInteger(r.suiteRev) && r.suiteRev >= 0
+    && Array.isArray(r.only) && r.only.length > 0
     && (r.originalCredentialSource === 'personal' || r.originalCredentialSource === 'project')
     && r.currentCredentialSource === r.originalCredentialSource
 })
@@ -205,8 +207,12 @@ const canRun = computed(() =>
 
 function submit(): void {
   if (!canRun.value) return
-  const source = replayId.value ? out.value?.rerun?.currentCredentialSource : credentialSource.value
-  if (source) emit('run', source, overrides.value)
+  if (replayId.value) {
+    const replay = out.value?.rerun
+    if (replay?.inputCredential) emit('rerun', replay.suiteRev, replay.inputCredential)
+    return
+  }
+  emit('run', credentialSource.value, overrides.value)
 }
 
 function withoutOverride(ref: string, p: ParticipantTarget): ParticipantOverride[] {

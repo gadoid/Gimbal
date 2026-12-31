@@ -41,7 +41,7 @@ import {
   accountComboTabVisible, configCenterTabPath, modulePath,
 } from '@/router/projectModules'
 import { useAuthStore } from '@/stores/auth'
-import { schemeBatchEnabled, schemeEditEnabled } from '@/utils/exec-contract'
+import { schemeEditEnabled } from '@/utils/exec-contract'
 import { provideExecEntries } from '@/composables/useExecEntries'
 import SchemeBatchPanel from '@/components/schemes/SchemeBatchPanel.vue'
 import { useProjectStore } from '@/stores/project'
@@ -810,8 +810,9 @@ async function onDeleteDataSet(datasetId: string) {
       只读:当前权限不可修改此场景的方案(可查看{{ canRun ? '、可运行' : '' }})。
     </p>
     <SchemeBatchPanel
-      v-if="schemeBatchEnabled(contractEntries) && canRun"
-      :key="[auth.currentUser?.username, projectId, scenarioId].join('/')"
+      v-if="canRun"
+      :key="[auth.currentUser?.id, projectId, scenarioId].join('/')"
+      :user-id="auth.currentUser?.id"
       :scenario-id="scenarioId" :schemes="schemes" :project-id="projectId"
       :personal="personal" :project="project" :working-choice="workingChoice"
       :choice="execChoice" :credential-source="credentialSource" :overrides="overrides"

@@ -475,7 +475,12 @@ def test_input_credential_is_stateless_and_bound_to_the_subject():
     assert (claims["scnRev"], claims["configRow"], claims["iat"]) == (2, 11, 1000)
     assert claims["scheme"] is None and claims["ov"] == []
     assert set(claims) == {"uid", "pid", "scn", "scnRev", "scheme", "configRow",
-                           "source", "rv", "pool", "ov", "iat"}
+                           "source", "rv", "pool", "ov", "iat", "schemeBatch"}
+    assert claims["schemeBatch"] is False
+    # 旧版签名有效，但无法证明是单条还是批量。升级后要求重新预检。
+    old = pi._canonical({k: v for k, v in claims.items() if k != "schemeBatch"})
+    with pytest.raises(pi.InputCredentialInvalid):
+        pi.verify(f"{pi._b64(old)}.{pi._sign(old)}", user_id=7, scenario_id="sc-1")
     for uid, scn in ((8, "sc-1"), (7, "sc-2")):
         with pytest.raises(pi.InputCredentialInvalid):
             pi.verify(issued, user_id=uid, scenario_id=scn)

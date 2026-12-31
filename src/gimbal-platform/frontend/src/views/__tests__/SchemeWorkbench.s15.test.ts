@@ -3,13 +3,14 @@
  * 三个新入口(新工作选择 v2 / 同场景多方案批量发起 / 新方案编辑)在后端按项目配置,
  * 读面 `GET /projects/{id}/context` 的 `entries` 下发(stores/project 的 entriesOf)。
  * 工作台这一侧:
- * - 批量面板只在本项目 schemeBatch 开着时出;给了 entries 就只认 entries(兜底开关不参与);
+ * - 批量发起只在本项目 schemeBatch 开着时出，关停后保留已有记录的核对入口;给了 entries 就只认 entries(兜底开关不参与);
  * - 新方案编辑关着 = 回退:新方案也按原编辑入口显示(固定区 / 存量绑定区 / 组合卡),
  *   保存与重命名走整稿 PUT(不走新编辑命令 PATCH);旧兼容方案的显示不因此变;
  * - 生效预览 / 试算入参带本项目 v2 的标记(开着才带)。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { useAuthStore } from '@/stores/auth'
 import { createPinia, setActivePinia } from 'pinia'
 import * as api from '@/api/scenario-composer'
 import * as runs from '@/api/runs'
@@ -76,10 +77,14 @@ const EDIT_CLOSED: ProjectEntries = { contractV2: true, schemeBatch: true, schem
 const BATCH_CLOSED: ProjectEntries = { contractV2: true, schemeBatch: false, schemeEdit: true }
 const V2_CLOSED: ProjectEntries = { contractV2: false, schemeBatch: false, schemeEdit: true }
 
-type Opts = { schemes?: SchemeV2[]; entries?: ProjectEntries }
+type Opts = { schemes?: SchemeV2[]; entries?: ProjectEntries; userId?: number }
 async function mountWb(o: Opts = {}) {
   const schemes = o.schemes ?? [DEFAULT, FRESH]
   setActivePinia(createPinia())
+  if (o.userId) useAuthStore().currentUser = {
+    id: o.userId, username: 'review', display_name: 'review',
+    is_active: true, created_at: '2026-12-01T00:00:00Z',
+  }
   vi.spyOn(api, 'listRunSchemes').mockResolvedValue(schemes)
   vi.spyOn(api, 'getScenario').mockResolvedValue({
     meta: { scenarioId: 'sc-wb', name: 'WB' }, steps: [], stepCount: 2, projectId: 7,
@@ -129,6 +134,24 @@ afterEach(() => {
 })
 
 describe('SchemeWorkbench — 改造计划 S15:新入口按项目开放', () => {
+  it('关闭批量发起后仍可读取本人的活动回执，不可重试或清除', async () => {
+    const key = 'gimbal:scheme-batch:v1:' + JSON.stringify([86, 7, 'sc-wb'])
+    sessionStorage.setItem(key, JSON.stringify(['unknown', 'waiting'].map((state, i) => ({
+      entryId: 'batch-' + i, batchId: 'batch', uid: 'uid-' + i, schemeId: 'rs-' + i, state,
+    }))))
+    try {
+      const w = await mountWb({ entries: BATCH_CLOSED, userId: 86 })
+      const batch = w.get(tid('scheme-batch'))
+      expect(batch.text()).toContain('核对执行记录')
+      expect(batch.text()).not.toContain('单独重检并发起')
+      expect(batch.text()).not.toContain('结束本批')
+      expect(batch.find(tid('batch-run')).exists()).toBe(false)
+      w.unmount()
+    } finally {
+      sessionStorage.removeItem(key)
+    }
+  })
+
   it('批量面板只认本项目的 entries:schemeBatch 没开就不出(兜底开关开着也不出),开了才出', async () => {
     execContract.enabled = true; execContract.schemeBatch = true   // 兜底开着:给了 entries 就不参与
     const closed = await mountWb({ entries: BATCH_CLOSED })

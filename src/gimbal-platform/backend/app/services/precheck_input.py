@@ -12,7 +12,7 @@
 库、不落库、不设过期 —— 有效性由逐项复核保证(输入变了就作废),签发时刻
 只留痕。载荷里只有版本号与 id:用户 / 项目 / 场景及版本 / 方案实体与修订 /
 选择来源与实际行 / 资源版本 / 凭证池 / 规范化的临时调整(键、服务、身份
-条目名)/ 签发时刻 —— 没有账户、口令、地址。
+条目名)/ 批量入口标记 / 签发时刻 —— 没有账户、口令、地址。
 
 调用面:``issue`` 只在预检(``run_precheck._precheck_one``,条目带 v2 标记
 时);``verify`` 在发起路由(签名与主体 → 422 ``precheck_input_invalid``);
@@ -111,13 +111,15 @@ def issue(*, user_id: int, project_id: int | None, scenario_id: str,
           scenario_revision: int, scheme, config_row: int | None,
           source: str | None, resource_version: str | None,
           pool: int | None, overrides: list[dict] | None,
-          now: float | None = None) -> str:
+          scheme_batch: bool = False, now: float | None = None) -> str:
     """签发一份输入凭据(``now`` 只是测试钉时刻用)。"""
-    body = _canonical(claims_of(
+    claims = claims_of(
         user_id=user_id, project_id=project_id, scenario_id=scenario_id,
         scenario_revision=scenario_revision, scheme=scheme, config_row=config_row,
         source=source, resource_version=resource_version, pool=pool,
-        overrides=overrides, issued_at=time.time() if now is None else now))
+        overrides=overrides, issued_at=time.time() if now is None else now)
+    claims["schemeBatch"] = scheme_batch
+    body = _canonical(claims)
     return f"{_b64(body)}.{_sign(body)}"
 
 
@@ -143,6 +145,9 @@ def verify(token: Any, *, user_id: int, scenario_id: str) -> dict:
     if (not isinstance(claims, dict) or any(k not in claims for k in _CLAIM_KEYS)
             or claims["uid"] != user_id or claims["scn"] != scenario_id):
         raise InputCredentialInvalid("输入凭据不属于当前用户或这个场景")
+    # 旧凭据不区分单条和批量，不能按单条放行。请用户重新预检一次。
+    if type(claims.get("schemeBatch")) is not bool:
+        raise InputCredentialInvalid("输入凭据缺少发起入口")
     return claims
 
 
@@ -182,3 +187,10 @@ def changed_message(changed: list[str]) -> str:
     """409 ``precheck_input_changed`` 的人话:点名变了哪几样、指去重新预检。"""
     names = "、".join(CHANGED_LABELS.get(k, k) for k in changed)
     return f"预检之后已变化: {names};请重新预检后再运行"
+
+
+def suite_replay_proof(*, user_id: int, suite_id: int, revision: int,
+                       execution_id: int, graph: dict, snapshot: dict) -> str:
+    """只返回摘要，不将编排快照、账户或地址放进浏览器。"""
+    payload = _canonical([user_id, suite_id, revision, execution_id, graph, snapshot])
+    return _sign(b"suite-replay-v1|" + payload)

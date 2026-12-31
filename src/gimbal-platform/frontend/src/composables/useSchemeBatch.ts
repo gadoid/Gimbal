@@ -11,6 +11,8 @@ import { buildPrecheckItem, execChoiceToRequest, isRunnableResult, schemeSig } f
 import { genBatchId, queueRequest, schemePayload } from './useRunnerQueue'
 
 export interface BatchInput {
+  userId?: number
+  projectId: number | null
   scenarioId: string
   schemes: SchemeV2[]
   choice: string
@@ -71,11 +73,70 @@ function recipe(input: BatchInput, scheme: SchemeV2) {
   return payload
 }
 
+// 宿主按用户、项目、场景重新挂载。只保存对账标识和状态，不保存请求、凭据或错误详情。
+function useReceipts(input: BatchInput, suffix = '') {
+  const rows = ref<Receipt[]>([])
+  const warning = ref('')
+  if (input.userId == null || !input.scenarioId) return { rows, warning, replaceSaved: () => false }
+  let loadFailed = false
+  const key = 'gimbal:scheme-batch:v1:' + JSON.stringify([input.userId, input.projectId, input.scenarioId]) + suffix
+  try {
+    const saved = sessionStorage.getItem(key)
+    if (saved) {
+      const data = JSON.parse(saved)
+      if (!Array.isArray(data) || !data.every(r => r && [r.entryId, r.batchId, r.uid, r.schemeId]
+        .every(v => typeof v === 'string' && v.length > 0)
+        && ['waiting', 'sending', 'accepted', 'unknown', 'rejected'].includes(r.state)
+        && (r.state !== 'accepted' || Number.isSafeInteger(r.executionId)))) throw new Error()
+      rows.value = data.map(r => ({
+        entryId: r.entryId, batchId: r.batchId, uid: r.uid, schemeId: r.schemeId,
+        name: input.schemes.find(s => s.schemeUid === r.uid)?.name ?? r.schemeId,
+        state: r.state === 'sending' ? 'unknown' : r.state,
+        executionId: r.state === 'accepted' ? r.executionId : undefined,
+      }))
+    }
+  } catch {
+    loadFailed = true
+    warning.value = '无法恢复上次批次，请先到执行记录核对，避免重复发起。'
+  }
+  // 发送前同步落盘。刷新时无法判断请求是否已受理，只允许先对账。
+  function save(current: Receipt[]) {
+    if (loadFailed) return false
+    try {
+      if (!current.length) sessionStorage.removeItem(key)
+      else sessionStorage.setItem(key, JSON.stringify(current.map(
+        ({ entryId, batchId, uid, schemeId, state, executionId }) =>
+          ({ entryId, batchId, uid, schemeId, state, executionId }))))
+      warning.value = ''
+      return true
+    } catch {
+      warning.value = '浏览器无法保存批次，请在离开前复制批次号和条目号并核对执行记录。'
+      return false
+    }
+  }
+  let replacing = false
+  watch(rows, current => {
+    if (!replacing) save(current)
+  }, { deep: true, flush: 'sync' })
+
+  // 归档失败不能发布到界面，也不能删除活动回执。
+  function replaceSaved(next: Receipt[]) {
+    if (!save(next)) return false
+    replacing = true
+    try { rows.value = next } finally { replacing = false }
+    return true
+  }
+  return { rows, warning, replaceSaved }
+}
+
 export function useSchemeBatch(input: BatchInput) {
   const picked = ref<string[]>([])
   const selected = computed(() => input.schemes.filter(s => batchEligible(s) && picked.value.includes(s.schemeUid!)))
   const checks = ref<Record<string, PrecheckResult>>({})
-  const receipts = ref<Receipt[]>([])
+  const { rows: receipts, warning: activeWarning } = useReceipts(input)
+  const { rows: archived, warning: archiveWarning, replaceSaved: saveArchive } = useReceipts(input, ':archive')
+  const warning = computed(() => activeWarning.value || archiveWarning.value)
+  const pendingArchive = computed(() => archived.value.filter(r => r.state === 'unknown'))
   const message = ref('')
   const busy = ref(false)
   const locked = computed(() => receipts.value.length > 0)
@@ -87,7 +148,7 @@ export function useSchemeBatch(input: BatchInput) {
   watch(() => input.schemes.map(s => [s.schemeUid, batchEligible(s)]), () => {
     if (selected.value.length !== picked.value.length) picked.value = []
   })
-  watch(() => JSON.stringify([input.scenarioId, input.disabled, input.choice, input.credentialSource,
+  watch(() => JSON.stringify([input.scenarioId, input.disabled, schemeBatchEnabled(input.entries), input.choice, input.credentialSource,
     adjustments(input.overrides), selected.value.map(schemeSig)]), () => {
     generation++
     checks.value = {}
@@ -151,7 +212,9 @@ export function useSchemeBatch(input: BatchInput) {
     message.value = ''
     try {
       if (launch && !retry) {
-        const yes = await confirmAction('只发起勾选的 ' + rows.length + ' 个方案（'
+        const risk = pendingArchive.value.length
+          ? '还有已结束的批次未核实，重新发起可能重复执行。请先核对执行记录。' : ''
+        const yes = await confirmAction(risk + '只发起勾选的 ' + rows.length + ' 个方案（'
           + rows.map(s => s.name).join('、') + '）。逐条受理，中途停止不会撤销已受理的执行。',
           '确认运行方案', { confirmButtonText: '复核并启动' })
         if (!yes || ticket !== generation) return
@@ -240,13 +303,43 @@ export function useSchemeBatch(input: BatchInput) {
     }
   }
 
+  async function finishUncertain() {
+    if (busy.value || !unresolved.value || !schemeBatchEnabled(input.entries)) return
+    const ticket = generation
+    busy.value = true
+    try {
+      const yes = await confirmAction(
+        '结束本批不会撤销已受理的执行，也不会补发。结果不明的条目将保留在本标签页，仍可核对。再次运行相同方案可能重复执行。',
+        '确认结束并保留待核对记录', { confirmButtonText: '结束并保留记录' })
+      if (!yes || ticket !== generation || !schemeBatchEnabled(input.entries)) return
+      const pending = receipts.value.filter(r => r.state === 'unknown')
+      const archive = new Map(archived.value.map(r => [r.entryId, r]))
+      for (const row of pending) archive.set(row.entryId, row)
+      if (!saveArchive([...archive.values()])) {
+        message.value = '归档失败，当前批次已保留。请复制对账编号，恢复存储后再试。'
+        return
+      }
+      clearActive()
+    } finally {
+      busy.value = false
+    }
+  }
+
+  function clearVerified() {
+    if (!busy.value && schemeBatchEnabled(input.entries)) saveArchive(pendingArchive.value)
+  }
+
   function reset() {
-    if (busy.value || unresolved.value) return
+    if (busy.value || unresolved.value || !schemeBatchEnabled(input.entries)) return
+    clearActive()
+  }
+
+  function clearActive() {
     receipts.value = []
     picked.value = []
     checks.value = {}
     message.value = ''
   }
-  return { picked, selected, checks, receipts, message, busy, locked, unresolved, ready, passed,
-    passedCount, onlyPassed, start, reconcile, reset }
+  return { picked, selected, checks, receipts, warning, message, busy, locked, unresolved, ready, passed,
+    passedCount, onlyPassed, start, reconcile, reset, archived, finishUncertain, clearVerified }
 }

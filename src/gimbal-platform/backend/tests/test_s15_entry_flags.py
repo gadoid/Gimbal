@@ -293,3 +293,21 @@ async def test_token_faces_never_hit_the_entry_gate(
         "scenarioId": sc["sid"], "schemeId": "default", **V2}])
     assert (r.status_code, r.json()["detail"]["code"],
             r.json()["detail"]["fields"]) == refused, r.text
+
+
+async def test_batch_closed_after_precheck_stops_dispatch(client, plate_mock, monkeypatch):
+    from tests.test_s12_scheme_batch import _create, _item, _check, _request
+
+    _lists(monkeypatch)
+    plate_mock.behaviour = "echo"
+    sc = await _scene(client, "reviewclose")
+    h, sid = sc["h"], sc["sid"]
+    await _default_row(sc["pid"], sc)
+    scheme = await _create(client, h, sid, "批量关闭")
+    item = _item(sid, scheme)
+    result, = await _check(client, h, [item])
+    assert result["batchFacts"]
+    _lists(monkeypatch, batch="")
+    req = _request(item, scheme, result, 1)
+    response = await client.post("/api/runs", headers=h, json=req)
+    assert _closed(response)["entry"] == "scheme_batch"

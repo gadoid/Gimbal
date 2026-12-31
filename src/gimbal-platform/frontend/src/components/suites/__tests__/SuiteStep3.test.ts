@@ -33,7 +33,7 @@ describe('SuiteRunsTab — 判定门实测值(21 页)', () => {
     vi.mocked(suitesApi.validateSuite).mockResolvedValue({
       ok: true, mode: 'compose', unitCount: 2, estimatedRuns: 2, runCap: 1000,
       gates: 0, degraded: false, inFlight: null, items: [],
-      rerun: { executionId: 77, only: ['order'], originalCredentialSource: 'project', currentCredentialSource: 'project' },
+      rerun: { inputCredential: 'proof', suiteRev: 3, executionId: 77, only: ['order'], originalCredentialSource: 'project', currentCredentialSource: 'project' },
     })
     vi.mocked(suitesApi.rerunFailedUnits).mockResolvedValue({ executionId: 78 } as never)
     const w = mount(SuiteRunsTab, { props: { suiteId: 2, members: [] } })
@@ -45,7 +45,7 @@ describe('SuiteRunsTab — 判定门实测值(21 页)', () => {
     expect(document.body.textContent).toContain('原凭证池为项目凭证，本次凭证池为项目凭证')
     document.querySelector<HTMLButtonElement>('[data-testid="suite-preflight-run"]')!.click()
     await flushPromises()
-    expect(suitesApi.rerunFailedUnits).toHaveBeenCalledWith(2, 77)
+    expect(suitesApi.rerunFailedUnits).toHaveBeenCalledWith(2, 77, 3, 'proof')
     expect(w.emitted('reran')).toEqual([[{ executionId: 78 }]])
     w.unmount()
   })

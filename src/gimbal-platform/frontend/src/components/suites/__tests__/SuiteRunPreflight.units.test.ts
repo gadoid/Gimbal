@@ -503,7 +503,7 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
   })
 
   it('重跑必须核实同一凭证池，临时调整仅供查看', async () => {
-    const rerun = { executionId: 44, only: ['a'], originalCredentialSource: 'project' as const,
+    const rerun = { inputCredential: 'proof', suiteRev: 0, executionId: 44, only: ['a'], originalCredentialSource: 'project' as const,
       currentCredentialSource: 'personal' as const }
     vi.mocked(suitesApi.validateSuite).mockResolvedValueOnce({ ...outWith(OVER_CHECKER), rerun })
     const w = await mountDlg({ scope: { rerunExecutionId: 44 }, projectId: 5 })

@@ -561,6 +561,7 @@ async def _precheck_one(
     if item.exec_config_contract is not None and user_id is not None:
         from ..services import precheck_input
         result.input_credential = precheck_input.issue(
+            scheme_batch=item.scheme_batch,
             user_id=int(user_id),
             project_id=scen.project_id, scenario_id=scen.scenario_id,
             scenario_revision=result.scenario_revision, scheme=scheme,

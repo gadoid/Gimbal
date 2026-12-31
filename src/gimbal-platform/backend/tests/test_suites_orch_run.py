@@ -298,6 +298,8 @@ async def test_rerun_failed_units(client, monkeypatch):
         old = await db.get(Execution, exec_id)
         old.config_json = {k: v for k, v in old.config_json.items() if k != "credentialSource"}
         await db.commit()
+    from app.routers import suites
+    monkeypatch.setattr(suites, "_executor_compile", lambda graph: [])
     preview = await client.post(f"/api/suites/{sid}/validate", headers=owner,
                                 json={"rerunExecutionId": exec_id})
     assert preview.json()["rerun"]["currentCredentialSource"] == "personal", preview.text
@@ -314,7 +316,8 @@ async def test_rerun_failed_units(client, monkeypatch):
     launched2 = _patch_pipeline(monkeypatch, _events(("auth", "passed"),
                                                       ("order", "passed")))
     r = await client.post(
-        f"/api/suites/{sid}/runs/{exec_id}/rerun-failed", headers=owner)
+        f"/api/suites/{sid}/runs/{exec_id}/rerun-failed",
+        headers={**owner, "X-Suite-Precheck": preview.json()["rerun"]["inputCredential"]})
     assert r.status_code == 201, r.text
     ex2 = await _wait_final(r.json()["executionId"])
     assert ex2.status == "done"
@@ -408,8 +411,11 @@ async def test_project_rerun_checks_pool_before_preview_and_dispatch(client, mon
     r = await client.post(f"{url}/validate", headers=h, json=body)
     assert r.json()["ok"] and not r.json()["degraded"], r.text
     assert compiled[0]["control"] == {"only": ["main"]}
+    proof = r.json()["rerun"]["inputCredential"]
+    assert proof
     assert r.json()["rerun"] == {
-        "executionId": first.id, "only": ["main"],
+        "inputCredential": proof,
+        "executionId": first.id, "only": ["main"], "suiteRev": 1,
         "originalCredentialSource": "project", "currentCredentialSource": "project"}
     assert r.json()["units"][0]["credentialSource"] == "project"
     r = await client.post(f"{url}/validate?credentialSource=personal", headers=h, json=body)
@@ -425,7 +431,7 @@ async def test_project_rerun_checks_pool_before_preview_and_dispatch(client, mon
         assert r.status_code == 409 and r.json()["detail"]["code"] == "credential_source_invalid"
 
     _patch_pipeline(monkeypatch, _events(("main", "passed")))
-    r = await client.post(rerun, headers=h)
+    r = await client.post(rerun, headers={**h, "X-Suite-Precheck": proof})
     assert r.status_code == 201, r.text
     second = await _wait_final(r.json()["executionId"])
     assert second.config_json["credentialProjectId"] == pid

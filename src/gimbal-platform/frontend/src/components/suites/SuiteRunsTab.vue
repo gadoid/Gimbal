@@ -140,7 +140,7 @@
       :open="true" :suite-id="suiteId" :project-id="projectId"
       :running="rerunning" :scope="{ rerunExecutionId: replayId }"
       @update:open="replayId = undefined"
-      @run="rerunFailed"
+      @rerun="rerunFailed"
       @locate="locate"
     />
   </div>
@@ -297,19 +297,20 @@ function locate(scenarioId: string): void {
   emit('locate', scenarioId)
 }
 
-async function rerunFailed(): Promise<void> {
+async function rerunFailed(suiteRev: number, inputCredential: string): Promise<void> {
   const id = replayId.value
   const suiteId = props.suiteId
   if (!id || rerunning.value) return
   rerunning.value = true
   try {
-    const out = await rerunFailedUnits(suiteId, id)
+    const out = await rerunFailedUnits(suiteId, id, suiteRev, inputCredential)
     if (suiteId !== props.suiteId) return
     replayId.value = undefined
     toast.success(`已发起重跑失败单元(执行 #${out.executionId})`)
     emit('reran', { executionId: out.executionId })
     void refresh()
   } catch (e) {
+    if (suiteId === props.suiteId && id === replayId.value) replayId.value = undefined
     toast.error(`重跑失败单元未发起:${(e as Error).message}`)
   } finally {
     rerunning.value = false

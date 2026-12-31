@@ -237,6 +237,8 @@ export interface ValidateOut {
     configError: boolean
   }[]
   rerun?: {
+    inputCredential?: string
+    suiteRev: number
     executionId: number
     only: string[]
     originalCredentialSource: 'personal' | 'project'
@@ -382,10 +384,11 @@ export async function listSuiteRuns(suiteId: number): Promise<SuiteRunItem[]> {
 /** 只重跑某次编排执行里失败的单元(control.only 指向失败单元)。首发时带过的
  *  逐单元临时调整随重跑回放(第五步 5-3),这里不带请求体。 */
 export async function rerunFailedUnits(
-  suiteId: number, executionId: number,
+  suiteId: number, executionId: number, expectedRev: number, inputCredential: string,
 ): Promise<SuiteOrchRunResult> {
   const { data } = await http.post<SuiteOrchRunResult>(
-    `/suites/${suiteId}/runs/${executionId}/rerun-failed`)
+    `/suites/${suiteId}/runs/${executionId}/rerun-failed`, undefined,
+    { params: { expectedRev }, headers: { 'X-Suite-Precheck': inputCredential } })
   return data
 }
 

@@ -5,11 +5,13 @@ import { precheckRun, runScenario } from '@/api/scenario-composer'
 import { get, listExecutions } from '@/api/executions'
 import { ApiError } from '@/api/httpError'
 import { execContract } from '@/utils/exec-contract'
+import { copyText } from '@/utils/clipboard'
 import { confirmAction } from '@/utils/confirmAction'
 import SchemeBatchPanel from '@/components/schemes/SchemeBatchPanel.vue'
 import { useRunnerQueue } from '@/composables/useRunnerQueue'
 import { effectScope, ref } from 'vue'
 
+vi.mock('@/utils/clipboard', () => ({ copyText: vi.fn() }))
 vi.mock('@/api/http', () => ({ default: {} }))
 vi.mock('@/utils/confirmAction', () => ({ confirmAction: vi.fn() }))
 vi.mock('@/api/executions', () => ({ listExecutions: vi.fn(), get: vi.fn() }))
@@ -252,4 +254,126 @@ it('超过二十项时分段预检，末段缺证据也不会先发前二十项'
   await click(w, 'run')
   expect(check.mock.calls.map(([items]) => items.length)).toEqual([20, 1, 20, 1])
   expect(run).not.toHaveBeenCalled()
+})
+
+
+it('发送中刷新按用户、项目和场景恢复回执，核对前不重复提交', async () => {
+  const panel = (userId = 7, projectId = 1, scenarioId = 'sc-1') => mount(SchemeBatchPanel, {
+    props: { userId, projectId, scenarioId, schemes, workingChoice: '', personal: [], project: [],
+      choice: '', credentialSource: 'personal', overrides: [], disabled: false },
+  })
+  const w = panel()
+  for (const i of [1, 2, 3]) await w.get(tid('pick-rs-' + i)).setValue(true)
+  run.mockResolvedValueOnce({ runId: 'a', executionId: 11 })
+    .mockImplementationOnce(() => new Promise(() => {}))
+  await click(w, 'review')
+  await click(w, 'run')
+  const { batchId, clientRef } = run.mock.calls[1][0]
+  w.unmount()
+  for (const other of [panel(8), panel(7, 2), panel(7, 1, 'sc-2')]) {
+    expect(other.find(tid('review')).exists()).toBe(true)
+    other.unmount()
+  }
+  const restored = panel()
+  expect(restored.text()).toContain('执行 #11')
+  expect(restored.text()).toContain('结果不明')
+  expect(restored.text()).toContain('未发送')
+  await button(restored, '单独重检并发起')
+  expect(run).toHaveBeenCalledTimes(2)
+  vi.mocked(listExecutions).mockResolvedValueOnce({ items: [{ id: 12, scenario_id: 'sc-1',
+    batch_id: batchId, configSummary: { schemeId: 'rs-2' } }] } as never)
+  vi.mocked(get).mockResolvedValueOnce({ client_ref: clientRef } as never)
+  await button(restored, '核对执行记录')
+  expect(restored.text()).toContain('执行 #12')
+  await button(restored, '结束本批并清空勾选')
+  restored.unmount()
+  const clean = panel()
+  expect(clean.find(tid('review')).exists()).toBe(true)
+  clean.unmount()
+})
+
+
+it('查不到记录时可人工结束，刷新后仍能核对旧条目，不能自动补发', async () => {
+  const panel = (userId = 37) => mount(SchemeBatchPanel, {
+    props: { userId, projectId: 5, scenarioId: 'sc-1', schemes, workingChoice: '', personal: [],
+      project: [], choice: '', credentialSource: 'personal', overrides: [], disabled: false },
+  })
+  const w = panel()
+  await w.get(tid('pick-rs-1')).setValue(true)
+  run.mockRejectedValueOnce(new Error('network offline'))
+  await click(w, 'review')
+  await click(w, 'run')
+  const { batchId, clientRef } = run.mock.calls[0][0]
+  vi.mocked(listExecutions).mockResolvedValue({ items: [] } as never)
+  for (let i = 0; i < 3; i++) await button(w, '核对执行记录')
+  vi.mocked(confirmAction).mockResolvedValueOnce(false)
+  await button(w, '结束本批并保留待核对记录')
+  expect(w.find(tid('review')).exists()).toBe(false)
+  await button(w, '结束本批并保留待核对记录')
+  expect(w.find(tid('review')).exists()).toBe(true)
+  w.unmount()
+  const other = panel(38)
+  expect(other.find(tid('archive')).exists()).toBe(false)
+  other.unmount()
+  const restored = panel()
+  expect(restored.get(tid('archive')).text()).toContain(clientRef)
+  await button(restored, '核对历史记录')
+  expect(restored.get(tid('archive')).text()).toContain('结果不明')
+  vi.mocked(listExecutions).mockResolvedValueOnce({ items: [{ id: 23, scenario_id: 'sc-1',
+    batch_id: batchId, configSummary: { schemeId: 'rs-1' } }] } as never)
+  vi.mocked(get).mockResolvedValueOnce({ client_ref: clientRef } as never)
+  await button(restored, '核对历史记录')
+  expect(restored.text()).toContain('执行 #23')
+  await button(restored, '清除已核实记录')
+  expect(restored.find(tid('archive')).exists()).toBe(false)
+  expect(run).toHaveBeenCalledTimes(1)
+  restored.unmount()
+})
+
+
+it('归档配额不足时保留活动回执，刷新后能复制、重试归档及在关停后对账', async () => {
+  const panel = (enabled = true) => mount(SchemeBatchPanel, {
+    props: { userId: 71, projectId: 5, scenarioId: 'sc-1', schemes, workingChoice: '', personal: [],
+      project: [], choice: '', credentialSource: 'personal', overrides: [], disabled: false,
+      entries: { schemeBatch: enabled, contractV2: enabled, schemeEdit: true } },
+  })
+  const w = panel()
+  await w.get(tid('pick-rs-1')).setValue(true)
+  run.mockRejectedValueOnce(new Error('offline'))
+  await click(w, 'review')
+  await click(w, 'run')
+  const { batchId, clientRef } = run.mock.calls[0][0]
+  const original = Storage.prototype.setItem
+  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k, v) {
+    if (k.endsWith(':archive')) throw new DOMException('full', 'QuotaExceededError')
+    original.call(this, k, v)
+  })
+  try {
+    await button(w, '结束本批并保留待核对记录')
+    expect(w.text()).toContain('归档失败')
+    expect(w.find(tid('archive')).exists()).toBe(false)
+    expect(w.find(tid('review')).exists()).toBe(false)
+    vi.mocked(copyText).mockResolvedValueOnce(true)
+    await button(w, '复制对账编号')
+    expect(copyText).toHaveBeenCalledWith(`batchId=${batchId} clientRef=${clientRef}`)
+  } finally {
+    write.mockRestore()
+    w.unmount()
+  }
+  const restored = panel()
+  expect(restored.text()).toContain('结果不明')
+  await button(restored, '结束本批并保留待核对记录')
+  expect(restored.get(tid('archive')).text()).toContain(clientRef)
+  restored.unmount()
+  const closed = panel(false)
+  expect(closed.find(tid('review')).exists()).toBe(false)
+  expect(closed.text()).toContain('仅可核对已有记录')
+  vi.mocked(listExecutions).mockResolvedValueOnce({ items: [{ id: 54, scenario_id: 'sc-1',
+    batch_id: batchId, configSummary: { schemeId: 'rs-1' } }] } as never)
+  vi.mocked(get).mockResolvedValueOnce({ client_ref: clientRef } as never)
+  await button(closed, '核对历史记录')
+  expect(closed.text()).toContain('执行 #54')
+  expect(closed.text()).not.toContain('清除已核实记录')
+  expect(run).toHaveBeenCalledTimes(1)
+  closed.unmount()
 })

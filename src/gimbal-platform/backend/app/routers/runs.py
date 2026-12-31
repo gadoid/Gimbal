@@ -49,7 +49,7 @@ from ..services import (
     scheme_store,
 )
 from ..services.access_token import Principal
-from ..services.entry_flags import ENTRY_CONTRACT_V2, require_entry
+from ..services.entry_flags import ENTRY_CONTRACT_V2, ENTRY_SCHEME_BATCH, require_entry
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -1346,6 +1346,9 @@ async def post_run(
                 _precheck_claims = precheck_input.verify(
                     body.input_credential, user_id=user.id,
                     scenario_id=scen.scenario_id)
+                # 批次由多条独立请求组成，逐条按签发入口复核，不能依赖页面缓存。
+                if _precheck_claims["schemeBatch"]:
+                    require_entry(ENTRY_SCHEME_BATCH, scen.project_id)
             except precheck_input.InputCredentialInvalid as e:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
