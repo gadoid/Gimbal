@@ -220,10 +220,10 @@ async def _confirm(client, sc: dict, *, exec_config_id=None,
 
 
 async def _pin_scheme(client, h: dict, sid: str, cfg: int) -> str:
-    """新建一个固定了 ``cfg`` 的非默认方案,返回方案 id。"""
+    """新建非默认方案(批 2:不再固定 —— 方案纯数据;``cfg`` 由调用方
+    走订阅显式绑定)。返回方案 id。"""
     r = await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h,
                           json={"name": "固定配置", "isDefault": False,
-                                "execConfigId": cfg, "serviceBindings": {},
                                 "dataSetSelection": [], "injectionEntryIds": [],
                                 "options": _OPTIONS})
     assert r.status_code == 201, r.text
@@ -459,14 +459,13 @@ async def test_participants_block_is_absent_without_participants(
 
 async def test_scheme_pinned_config_applies_when_unbound(
         client, plate_mock: PlateMock, monkeypatch):  # noqa: F811 — 夹具形参遮蔽夹具名(pytest 惯用)
-    """订阅未显式绑定执行配置时,生效配置按「方案固定 > 模板项目默认」
-    (与库场景 / 编排 / 临时调用同一条链;此前集成链只看项目默认)。
-    摘要回显的是固定的那一行,装载按它的映射;取消固定 → 生效配置变 →
-    暂停 template_changed。"""
+    """批 2 改口径:方案固定退役 —— 订阅显式绑定执行配置(与库场景 /
+    编排 / 临时调用同一条链)。摘要回显显式的那一行,装载按它的映射;
+    解绑订阅配置 → 生效配置变 → 暂停 template_changed。"""
     sc = await _scene(client, plate_mock, "ip9")
     cfg = await _cfg(client, sc["h"], mapping={KEY: B})
     scheme_id = await _pin_scheme(client, sc["h"], sc["sid"], cfg)
-    pv, r = await _confirm(client, sc, exec_config_id=None,
+    pv, r = await _confirm(client, sc, exec_config_id=cfg,
                            scheme_choice="explicit", scheme_id=scheme_id)
     assert pv.status_code == 200, pv.text
     assert pv.json()["execConfig"]["id"] == cfg, pv.json()["execConfig"]
@@ -475,16 +474,16 @@ async def test_scheme_pinned_config_applies_when_unbound(
     await _manual_run(client, sc["h"], sc["tid"], monkeypatch)
     sub = await _inst(sc["tid"], sc["uid"])
     assert sub.state == "idle", sub.last_error
-    assert sub.exec_config_id is None            # 未显式绑定,绑定列不落
+    assert sub.exec_config_id == cfg             # 显式绑定落列
     assert (LABEL, sc["users"][B]) in loaded, loaded
 
-    # 取消固定:生效配置变了(没有映射 = 缺口),确认过的对象变了
-    url = f"/api/scenarios/{sc['sid']}/run-schemes/{scheme_id}"
-    r = await client.put(url, headers=sc["h"], json={
-        "name": "固定配置", "isDefault": False, "execConfigId": None,
-        "serviceBindings": {}, "dataSetSelection": [], "injectionEntryIds": [],
-        "options": _OPTIONS})
-    assert r.status_code == 200, r.text
+    # 解绑订阅配置:生效配置变了(项目默认无映射 = 缺口),对象变了
+    from app.models.integration_subscription import IntegrationSubscription
+    async with db_module.SessionLocal() as s:
+        sub_row = (await s.execute(sa.select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == sc["tid"]))).scalar_one()
+        sub_row.exec_config_id = None
+        await s.commit()
     loaded.clear()
     await _manual_run(client, sc["h"], sc["tid"], monkeypatch)
     sub = await _inst(sc["tid"], sc["uid"])

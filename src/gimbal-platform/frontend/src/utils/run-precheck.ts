@@ -32,16 +32,6 @@ export type ExecChoice = string
 export const EXEC_CHOICE_FOLLOW: ExecChoice = ''
 export const EXEC_CHOICE_PROJECT_DEFAULT: ExecChoice = 'project_default'
 
-/** 这个方案是否保持它自己的条件(收敛稿 §3 第 3 条):旧兼容方案(读面
- *  compatKind = compat —— 带固定配置 / 组合 / 服务绑定)进入时默认保持原条件,
- *  当前用户的工作选择不得未经确认包装成请求里的显式选择;新方案才按工作选择来。
- *  读面没有这个键(旧后端)= 按 new 看。界面一侧(展示差异、确认)在 S11。 */
-export function schemeKeepsOwnConfig(
-  scheme: Pick<SchemeV2, 'compatKind'> | null | undefined,
-): boolean {
-  return scheme?.compatKind === 'compat'
-}
-
 /** 选择器的值 → 请求键(RunRequest / PrecheckItem / 预览请求 / 取数参数同名)。
  *  两个选择键互斥(同发后端 422),'' 两个都不带。认不出的值按「跟随」处理,
  *  不发坏请求。改造计划 S05 起这是四个请求面**唯一**的转换函数:新版交互
@@ -98,10 +88,12 @@ export function execChoiceName(
  *  repairReason 是读时按请求者投影的,不进指纹;方案固定的执行配置(Q04)
  *  进指纹 —— 换了固定的行,预检结论要重算。 */
 export function schemeSig(s: SchemeV2): string {
+  // 批 2(0086):accountComboId / execConfigId / serviceBindings 已不在
+  // 读面 —— 指纹不再包含(改绑定触发重检的那条路随绑定本身退役)
   return JSON.stringify([
     s.schemeId, s.revision ?? null, s.schemeUid ?? null, s.name, s.isDefault,
-    s.repairStatus ?? null, s.accountComboId ?? null, s.execConfigId ?? null,
-    s.serviceBindings, s.dataSetSelection, s.injectionEntryIds, s.options,
+    s.repairStatus ?? null,
+    s.dataSetSelection, s.injectionEntryIds, s.options,
   ])
 }
 

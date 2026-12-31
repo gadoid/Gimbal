@@ -59,7 +59,7 @@ describe('参与者缺口那一行', () => {
 
   it('方案固定了执行配置:能就地补齐时去处的链接仍是方案工作台', () => {
     const line = buildBlockingLines(
-      item(base({ participantGaps: GAP, execConfigSource: 'scheme', execConfigId: 2 })), ctx(true),
+      item(base({ participantGaps: GAP, execConfigSource: 'scheme' })), ctx(true),
     ).find((l) => l.key === 'participants')!
     expect(line.action).toBe('fill-participants')
     expect(line.href).toBe('/scenarios/sc-1/schemes?scheme=rs-def')

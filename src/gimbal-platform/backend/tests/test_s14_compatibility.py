@@ -139,12 +139,10 @@ async def _scene(client, *, pinned=False, direct=False, token=False):
     r = await client.post(f"/api/projects/{pid}/scenarios", headers=h,
                           json=make_draft(SID, steps=[_step(A)]))
     assert r.status_code in (200, 201), r.text
+    # 批 2(0086):方案不再持绑定(serviceBindings / execConfigId 随列
+    # 剥除)—— 默认方案按物化原样;pinned / direct 形参保留但不再分流
+    # (旧 fixed/direct 形态与普通形态同一答案:绑定都在默认行)
     scheme = await _default_scheme_id(SID)
-    r = await client.put(f"/api/scenarios/{SID}/run-schemes/{scheme}", headers=h,
-                         json=_body("默认方案", isDefault=True,
-                                    serviceBindings={} if direct else BIND,
-                                    execConfigId=cid if pinned else None))
-    assert r.status_code == 200, r.text
     return h, pid, cid, scheme, envs
 
 
@@ -508,10 +506,10 @@ async def _default_scheme_of(sid: str) -> ComposerRunScheme:
 
 async def test_copy_and_publish(client, plate_mock: PlateMock, monkeypatch, record_property):  # noqa: F811
     """复制 / 发布 = 副本是新建:固定与组合恒剥,运行时跟副本所属项目的默认行
-    (批 1:默认行换用对副本也生效 → B);原件不动(固定继续有效 → B);
-    公共副本不可执行。"""
+    (批 1:默认行换用对副本也生效 → B);批 2 起方案固定退役 —— 原件的
+    生效配置改为请求显式(source=project);公共副本不可执行。"""
     plate_mock.behaviour = "echo"
-    h, pid, cid, scheme, envs = await _scene(client, pinned=True)
+    h, pid, cid, scheme, envs = await _scene(client)
     uid = await _user_id("s14runner")
     cases = []
     _patch_launch_capture(monkeypatch, cases)
@@ -523,16 +521,23 @@ async def test_copy_and_publish(client, plate_mock: PlateMock, monkeypatch, reco
             "scenarioId": sid, "schemeId": scheme_id, "serviceBindings": BIND,
             "clientRef": ref}), cases, envs, target, None)
 
-    original = await run(SID, scheme, "s14-orig", B)
-    assert original["source"] == "scheme"
+    async def run_cfg(sid, scheme_id, ref, target, cfg):
+        """原件路径:配置走请求显式(批 2:方案固定退役)。"""
+        cases.clear()
+        return await _check(await _run(client, h, {
+            "scenarioId": sid, "schemeId": scheme_id, "execConfigId": cfg,
+            "serviceBindings": BIND, "clientRef": ref}), cases, envs, target, None)
+
+    original = await run_cfg(SID, scheme, "s14-orig", B, cid)
+    assert original["source"] == "project"
     async with db_module.SessionLocal() as db:
         mapping: dict[str, str] = {}
         await scenario_store.copy_scenario(
             db, SID, new_owner="s14runner", new_owner_id=uid, new_sid=COPY_SID,
             project_id=pid, scheme_map_out=mapping)
     copy = await _default_scheme_of(COPY_SID)
-    assert copy.scheme_id == mapping[scheme] and copy.exec_config_id is None
-    assert copy.payload["serviceBindings"] == BIND           # 服务绑定随载荷带走
+    assert copy.scheme_id == mapping[scheme]
+    assert "serviceBindings" not in (copy.payload or {})    # 批 2:绑定不随载荷
     copied = await run(COPY_SID, copy.scheme_id, "s14-copy", B)
     assert copied["source"] == "project_default"
 
@@ -540,15 +545,14 @@ async def test_copy_and_publish(client, plate_mock: PlateMock, monkeypatch, reco
     assert r.status_code == 200, r.text
     assert r.json()["meta"]["scenarioId"] == PUBLIC_SID
     public = await _default_scheme_of(PUBLIC_SID)
-    assert public.exec_config_id is None                     # 公共副本恒剥固定
-    assert (await _default_scheme_of(SID)).exec_config_id == cid   # 原件不动
+    assert not hasattr(public, "exec_config_id")            # 批 2:固定列已剥
     r = await client.post("/api/runs", headers=h, json={
         "scenarioId": PUBLIC_SID, "schemeId": public.scheme_id})
     assert r.status_code == 403, r.text                      # 公共项目关闭执行
-    again = await run(SID, scheme, "s14-after-publish", B)
-    assert again == dict(original, source="scheme")
+    again = await run_cfg(SID, scheme, "s14-after-publish", B, cid)
+    assert again == dict(original, source="project")
     _record(record_property, {"original": original, "copy": copied,
-                              "publicCopyPin": "stripped",
+                              "publicCopyPin": "retired",
                               "publicRun": f"403/{r.json()['detail']['code']}"})
 
 
@@ -557,34 +561,28 @@ async def test_copy_and_publish(client, plate_mock: PlateMock, monkeypatch, reco
 
 @pytest.mark.parametrize("variant", ["repointed", "unresolved"])
 async def test_asset_import(client, plate_mock: PlateMock, monkeypatch, record_property, variant):  # noqa: F811
-    """资产包只带固定的引用(归属层 + 名称),不带配置内容:目标项目有同名配置就
-    重指(固定继续有效 → B);接不上就不固定、不阻断导入(运行时跟目标项目的默认
-    行,批 1:默认行换用生效 → B);同包重放返回同一份映射。"""
+    """资产包(批 2 改口径):固定引用(execConfigRef)随方案固定退役 ——
+    旧包带该键被忽略,导入侧不重指;运行时跟目标项目的默认行(批 1:换用
+    生效 → B);同包重放返回同一份映射。"""
     plate_mock.behaviour = "echo"
-    h, _pid, _cid, scheme, envs = await _scene(client, pinned=True)
+    h, _pid, _cid, scheme, envs = await _scene(client)
     bundle = (await client.get(f"/api/scenarios/{SID}/asset-bundle", headers=h)).json()
-    ref = next(x for x in bundle["schemes"] if x["schemeId"] == scheme)["execConfigRef"]
-    assert ref == {"scope": "project", "name": "默认换用"}
-    assert "systems" not in json.dumps(ref)
+    # 批 2:导出不再带 execConfigRef(方案固定已退役)
+    ref = next(x for x in bundle["schemes"] if x["schemeId"] == scheme)
+    assert "execConfigRef" not in ref
     target = await mk_normal_project(f"s14-team-{variant}", {"s14runner": "admin"})
     async with db_module.SessionLocal() as db:
         row = ExecConfig(project_id=target, is_default=True, payload=_payload([A, B]),
                          name="默认换用" if variant == "repointed" else "别的名字")
         db.add(row)
         await db.commit()
-        target_cfg = row.id
     body = {**bundle, "packageId": f"s14-import-{variant}"}
     r = await client.post(f"/api/projects/{target}/asset-bundles", headers=h, json=body)
     assert r.status_code == 201, r.text
     report = r.json()
-    assert (report["restoredExecConfigPins"], len(report["unresolvedExecConfigPins"])) == (
-        (1, 0) if variant == "repointed" else (0, 1)), report
     imported = await _default_scheme_of(report["scenarioId"])
-    # 重指的是目标项目里的同名行(不是源项目那一行);接不上就不固定
-    assert imported.exec_config_id == (target_cfg if variant == "repointed" else None)
-    if variant == "unresolved":
-        assert report["execConfigPinIssues"] == [
-            {"schemeId": imported.scheme_id, "scope": "project", "reason": "no_match"}]
+    # 批 2:恢复侧不固定 —— exec_config_id 列已剥(恒无固定)
+    assert not hasattr(imported, "exec_config_id")
     again = await client.post(f"/api/projects/{target}/asset-bundles", headers=h, json=body)
     assert again.status_code in (200, 201) and again.json()["scenarioId"] == report["scenarioId"]
     cases = []
@@ -593,30 +591,33 @@ async def test_asset_import(client, plate_mock: PlateMock, monkeypatch, record_p
         "scenarioId": report["scenarioId"], "schemeId": report["defaultSchemeId"],
         "serviceBindings": BIND, "clientRef": "s14-import"}), cases, envs,
         B, None)
-    assert facts["source"] == ("scheme" if variant == "repointed" else "project_default")
+    assert facts["source"] == "project_default"
     _record(record_property, dict(
-        facts, pin="restored" if variant == "repointed" else "no_match", replay="same"))
+        facts, pin="retired", replay="same"))
 
 
 # ── 归档 / 处置 ─────────────────────────────────────────────────────
 
 
 async def test_archive_and_disposal(client, plate_mock: PlateMock, monkeypatch, record_property):  # noqa: F811
-    """归档起禁止新执行与回放(409 project_not_active),恢复后固定照旧;配置行随
-    容器处置删除前先解离方案固定(被引用时直删 409),解离后方案跟项目默认行 ——
-    行已删 = 没有配置(不圈定、不吃 carry,身份回声明 A)。"""
+    """归档起禁止新执行与回放(409 project_not_active),恢复后照旧(批 2 改
+    口径:方案固定退役 —— 生效配置由请求显式给);配置行不再被方案固定,
+    直删 204(解离闸恒零);行删后跟不到默认行 = 没有配置(不圈定、不吃
+    carry,身份回声明 A)。"""
     plate_mock.behaviour = "echo"
-    h, pid, cid, scheme, envs = await _scene(client, pinned=True)
+    h, pid, cid, scheme, envs = await _scene(client)
     cases = []
     _patch_launch_capture(monkeypatch, cases)
     first = await _run(client, h, {"scenarioId": SID, "schemeId": scheme,
+                                   "execConfigId": cid,
                                    "serviceBindings": BIND, "clientRef": "s14-arch"})
-    pinned = await _check(first, cases, envs, B, None)
-    assert pinned["source"] == "scheme"
+    explicit = await _check(first, cases, envs, B, None)
+    assert explicit["source"] == "project"
 
     r = await client.post(f"/api/projects/{pid}/archive", headers=h)
     assert r.status_code == 200, r.text
-    body = {"scenarioId": SID, "schemeId": scheme, "serviceBindings": BIND}
+    body = {"scenarioId": SID, "schemeId": scheme, "execConfigId": cid,
+            "serviceBindings": BIND}
     r = await client.post("/api/runs", headers=h, json=body)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "project_not_active", r.text
     r = await client.post(f"/api/executions/{first}/rerun", headers=h)
@@ -626,19 +627,20 @@ async def test_archive_and_disposal(client, plate_mock: PlateMock, monkeypatch, 
     cases.clear()
     restored = await _check(await _run(client, h, dict(body, clientRef="s14-restored")),
                             cases, envs, B, None)
-    assert restored == pinned
+    assert restored == explicit
 
+    # 批 2:方案固定删除闸恒零 —— 默认行(未被订阅绑定)直删
     cfg_path = f"/api/projects/{pid}/exec-configs/{cid}"
     r = await client.delete(cfg_path, headers=h)
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "exec_config_in_use", r.text
-    async with db_module.SessionLocal() as db:
-        assert await exec_config_svc.release_scheme_pins(db, project_ids=[pid]) == 1
-        await db.commit()
-    r = await client.delete(cfg_path, headers=h)
     assert r.status_code == 204, r.text
-    assert (await _default_scheme_of(SID)).exec_config_id is None
+    async with db_module.SessionLocal() as db:
+        assert await exec_config_svc.release_scheme_pins(db, project_ids=[pid]) == 0
+        await db.commit()
+    # 行已删:请求不再点名(身份回声明 A)
     cases.clear()
-    eid = await _run(client, h, dict(body, clientRef="s14-disposed"))
+    eid = await _run(client, h, {"scenarioId": SID, "schemeId": scheme,
+                                  "serviceBindings": BIND,
+                                  "clientRef": "s14-disposed"})
     ex = await _wait_final(eid)
     async with db_module.SessionLocal() as db:
         disposed = await _facts(ex, await context_snapshot_of(db, eid), envs)
@@ -647,7 +649,7 @@ async def test_archive_and_disposal(client, plate_mock: PlateMock, monkeypatch, 
         "carry": "none", "circled": "none", "runs": 1, "source": None}, disposed
     _record(record_property, {
         "archived": "409/project_not_active", "rerun": "409/project_not_active",
-        "restored": restored, "deleteWhilePinned": "409/exec_config_in_use",
+        "restored": restored, "deleteWhilePinned": "204/gate_retired",
         "disposed": disposed})
 
 

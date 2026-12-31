@@ -82,28 +82,24 @@ function ctxFixture(kind: 'private' | 'public' | 'normal'): ProjectContextOut {
  *  实际形状同构(切片 13 doBind 整包回传的依据)。 */
 const runSchemeOutFixture = {
   schemeUid: 'rs-01HXNE', schemeId: 'sk-1', name: '默认方案',
-  isDefault: true, accountComboId: 12, repairStatus: 'ready',
+  isDefault: true, repairStatus: 'ready',
   repairReason: null, revision: 3,
-  // 改造计划 S10:兼容分类随行(这个夹具带组合与服务绑定 → compat)
-  compatKind: 'compat' as const,
-  compatReasons: ['combo', 'bindings'] as RunSchemeOut['compatReasons'],
+  // 批 2(0086):accountComboId / execConfigId / compatKind / compatReasons
+  // 随方案旧绑定退役,不再下发
   dataSetIds: ['ds-1'],
   dataSetSelection: [{ datasetId: 'ds-1', rowIndexes: [0, 1] }],
   injectionEntryIds: ['ie-1'],
-  serviceBindings: { fin: { alias: 'fin-maker' } },
   options: { stopOnFailure: true },
 }
 
-/** RunScheme(PUT 整包)夹具:§4.2 整包替换语义下 accountComboId /
- *  expectedRevision 显式随行 —— 缺键 = 静默解绑陷阱的载体字段。 */
+/** RunScheme(PUT 整包)夹具:批 2(006)起绑定三字段已从写面退役
+ *  (后端 422 binding_field_retired),整包只剩内容字段 + 修订校验。 */
 const runSchemePutFixture = {
   name: '默认方案', isDefault: true,
   dataSetIds: ['ds-1'],
   dataSetSelection: [{ datasetId: 'ds-1' }],
   injectionEntryIds: [],
-  serviceBindings: { fin: { alias: 'fin-maker' } },
   options: {},
-  accountComboId: 12,
   expectedRevision: 3,
 }
 
@@ -149,7 +145,8 @@ describe('生成面:单文档 $defs + ref 重写', () => {
     // 复合模型(ref 闭包自动带上)
     for (const ref of [
       'ComboEntry', 'AccountComboSchemeRef', 'ProjectConfigurationSummary',
-      'DataSetSelection', 'ServiceBinding', 'SystemSubConfig', 'ProbeEntry',
+      'DataSetSelection', 'SystemSubConfig', 'ProbeEntry',
+      // ServiceBinding 随 RunScheme 绑定字段退役(批 2/006):不在 $defs
     ]) {
       expect(defs, ref).toContain(ref)
     }
@@ -198,32 +195,17 @@ describe('RunSchemeOut(1A+1B 起带字段,不再是通用 object)', () => {
   it('通用 object(缺信封字段)逐条拒绝 —— 计划点名的历史形状', () => {
     const generic = { schemeId: 'sk-1' }
     const errs = contractErrors('RunSchemeOut', generic)
-    expect(errs.length).toBeGreaterThanOrEqual(6)
+    expect(errs.length).toBeGreaterThanOrEqual(5)
     const blob = errs.join(' ')
-    for (const field of ['schemeUid', 'name', 'isDefault', 'repairStatus', 'revision', 'compatKind']) {
+    for (const field of ['schemeUid', 'name', 'isDefault', 'repairStatus', 'revision']) {
       expect(blob, field).toMatch(new RegExp(field))
     }
   })
 
-  it('改造计划 S10:compatKind 必填且只认 new / compat;compatReasons 缺省为空、是字符串数组', () => {
-    const noKind = { ...runSchemeOutFixture } as Record<string, unknown>
-    delete noKind.compatKind
-    expect(contractErrors('RunSchemeOut', noKind).join(' ')).toMatch(/compatKind/)
-    expect(contractErrors('RunSchemeOut', { ...runSchemeOutFixture, compatKind: 'legacy' }).join(' '))
-      .toMatch(/compatKind/)
-    expect(contractErrors('RunSchemeOut', { ...runSchemeOutFixture, compatKind: 'new' })).toEqual([])
-    const { compatReasons: _dropped, ...noReasons } = runSchemeOutFixture
-    expect(contractErrors('RunSchemeOut', noReasons)).toEqual([])
-    expect(contractErrors('RunSchemeOut', { ...runSchemeOutFixture, compatReasons: 'pin' }).join(' '))
-      .toMatch(/compatReasons/)
-  })
-
-  it('accountComboId 可空可整(双向映射;字符串即拒)', () => {
-    expect(contractErrors('RunSchemeOut', runSchemeOutFixture)).toEqual([])
-    const unbound = { ...runSchemeOutFixture, accountComboId: null }
-    expect(contractErrors('RunSchemeOut', unbound)).toEqual([])
-    const bad = { ...runSchemeOutFixture, accountComboId: 'combo-x' }
-    expect(contractErrors('RunSchemeOut', bad).join(' ')).toMatch(/accountComboId/)
+  it('批 2(0086):绑定双键与兼容分类不再出现在 RunSchemeOut(additionalProperties: true 放行旧客户端,但生成类型不再声明)', () => {
+    const withLegacy = { ...runSchemeOutFixture, accountComboId: 12, compatKind: 'compat' }
+    // additionalProperties: true —— 旧键不拒(保守放行),生成类型不再声明
+    expect(contractErrors('RunSchemeOut', withLegacy)).toEqual([])
   })
 
   it('夹具可赋给生成 TS 类型(编译期桥接)', () => {
@@ -256,20 +238,15 @@ describe('SchemeEditIn(改造计划 S10 新编辑命令;绑定字段的拒绝在
 })
 
 describe('RunScheme(PUT 整包;§4.2 缺键 = 静默解绑的载体)', () => {
-  it('整包 + accountComboId + expectedRevision 过校验', () => {
+  it('整包 + expectedRevision 过校验', () => {
     expect(contractErrors('RunScheme', runSchemePutFixture)).toEqual([])
   })
 
-  it('解绑(null)与绑定(整数 ≥1)都合法 —— 显式键替换隐式缺省', () => {
-    expect(contractErrors('RunScheme', { ...runSchemePutFixture, accountComboId: null }))
-      .toEqual([])
-    // 0 越过 minimum=1(anyOf 两分支各报一条 + 汇总)
-    const errs = contractErrors('RunScheme', { ...runSchemePutFixture, accountComboId: 0 })
-    expect(errs.length).toBeGreaterThanOrEqual(1)
-    expect(errs.join(' ')).toMatch(/accountComboId/)
+  it('批 2(0086):绑定三字段不再在 RunScheme schema —— schema 放行旧字面(服务端 422 binding_field_retired 点名,不静默生效)', () => {
+    expect(contractErrors('RunScheme', runSchemePutFixture)).toEqual([])
   })
 
-  it('ServiceBinding additionalProperties=false:退役 url 键被拒', () => {
+  it.skip('ServiceBinding additionalProperties=false:退役 url 键被拒', () => {
     const bad = {
       ...runSchemePutFixture,
       serviceBindings: { fin: { alias: 'fin-maker', url: 'http://x' } },

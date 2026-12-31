@@ -20,7 +20,7 @@ import type { ScenarioListItem, ScenarioCapabilities } from '@/types/scenario-co
 vi.mock('@/api/scenario-composer', () => {
   const sch = (id: string, name: string, isDefault: boolean) => ({
     schemeId: id, name, isDefault, revision: 3, dataSetSelection: [], injectionEntryIds: [],
-    serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+    options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
   })
   return {
     listProjectScenarios: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
@@ -347,7 +347,7 @@ describe('ProjectScenariosTab · 行菜单六列矩阵(只消费能力位)', () 
     // 重试:这一次取到了 → 子菜单里是方案
     vi.mocked(composerApi.listRunSchemes).mockResolvedValueOnce([
       { schemeId: 'sX', name: '重试拿到的方案', isDefault: true, dataSetSelection: [],
-        injectionEntryIds: [], serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null } },
+        injectionEntryIds: [], options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null } },
     ] as never)
     await retry.trigger('click')
     await flushPromises()
@@ -451,8 +451,8 @@ describe('ProjectScenariosTab · 方案内联预览(自场景库旧页移植)', 
   it('方案在别处改过(409 scheme_revision_conflict):不提示成功,刷新成最新的一份并请用户重做', async () => {
     // 这一页加载时:方案固定的是 #7、第 3 版;别人已改成固定 #9、第 4 版
     const fresh = await composerApi.listRunSchemes('sc-a')
-    const stale = { ...fresh[0], execConfigId: 7 }
-    const latest = [{ ...fresh[0], revision: 4, execConfigId: 9 }, ...fresh.slice(1)]
+    const stale = { ...fresh[0] }
+    const latest = [{ ...fresh[0], revision: 4 }, ...fresh.slice(1)]
     const list = vi.mocked(composerApi.listRunSchemes)
     const original = list.getMockImplementation()!
     let served = 0
@@ -473,7 +473,7 @@ describe('ProjectScenariosTab · 方案内联预览(自场景库旧页移植)', 
 
       expect(put).toHaveBeenCalledTimes(1)
       // 回传的是这一页读到的那一份(固定 #7、第 3 版)—— 后端据此判对不上,没有写入
-      expect(put.mock.calls[0][2]).toMatchObject({ expectedRevision: 3, execConfigId: 7 })
+      expect(put.mock.calls[0][2]).toMatchObject({ expectedRevision: 3 })
       expect(served).toBe(2)                        // 冲突后重取了一次
       const toasts = toastState.items.map((t) => `${t.kind}:${t.message}`)
       expect(toasts).toContain('error:方案 标准回归 已被他人修改,已刷新为最新内容,请重新操作')
@@ -563,9 +563,9 @@ describe('ProjectScenariosTab · 方案内联预览(自场景库旧页移植)', 
   it('按方案导出走行菜单子菜单 —— 同名方案以 schemeId 区分不串台', async () => {
     vi.mocked(composerApi.listRunSchemes).mockResolvedValueOnce([
       { schemeId: 'sX', name: '同名方案', isDefault: true, dataSetSelection: [],
-        injectionEntryIds: [], serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null } },
+        injectionEntryIds: [], options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null } },
       { schemeId: 'sY', name: '同名方案', isDefault: false, dataSetSelection: [],
-        injectionEntryIds: [], serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 2, parallel: 3, subscribe: null } },
+        injectionEntryIds: [], options: { step_from: null, step_to: null, n_runs: 2, parallel: 3, subscribe: null } },
     ] as never)
     const { downloadFile } = await import('@/utils/download')
     const w = mountTab([row('sc-a', 2)])
@@ -637,7 +637,7 @@ describe('ProjectScenariosTab · 方案卡快捷运行先预检(第三步第二�
     const sch = (id: string, name: string, isDefault: boolean) => ({
       schemeId: id, name, isDefault, revision: 3, schemeUid: `u-${id}`,
       dataSetSelection: [], injectionEntryIds: [],
-      serviceBindings: { fin: { alias: 'qa1' } },
+     
       options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
     })
     vi.mocked(composerApi.listRunSchemes).mockResolvedValue([
@@ -666,10 +666,10 @@ describe('ProjectScenariosTab · 方案卡快捷运行先预检(第三步第二�
       [{ id: 2, name: '压测', isDefault: false, revision: 0, systems: [] }] as never)
     const sch = (id: string, name: string, isDefault: boolean) => ({
       schemeId: id, name, isDefault, dataSetSelection: [], injectionEntryIds: [],
-      serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+      options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
     })
     vi.mocked(composerApi.listRunSchemes).mockResolvedValue([
-      { ...sch('s1', '标准回归', true), execConfigId: 2 }, sch('s2', '边界值', false),
+      { ...sch('s1', '标准回归', true) }, sch('s2', '边界值', false),
     ] as never)
     const w = mountTab([row('sc-a', 2)])
     await flushPromises()

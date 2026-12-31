@@ -30,7 +30,7 @@ async def _mk_scheme(client: AsyncClient, h: dict, scen: str, name: str,
                           json={"name": name, "isDefault": is_default,
                                 "dataSetSelection": [],
                                 "injectionEntryIds": [],
-                                "serviceBindings": {}, "options": {
+                                "options": {
                                     "step_from": None, "step_to": None,
                                     "n_runs": 1, "parallel": 1,
                                     "subscribe": None}})

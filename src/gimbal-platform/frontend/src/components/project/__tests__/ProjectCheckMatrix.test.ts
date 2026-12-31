@@ -170,7 +170,7 @@ describe('ProjectCheckMatrix — 点格子展开原因与去处', () => {
   it('参与者未映射而生效的是项目默认配置:去处直达那一套配置的编辑器(项目变体)', async () => {
     vi.mocked(scenApi.precheckRun).mockImplementation(async (items) => byCell(items as PrecheckItem[])
       .map((r) => r.scenarioId === 'sc-pay' ? {
-        ...r, schemeValid: false, execConfigId: 21, execConfigSource: 'project_default',
+        ...r, schemeValid: false, execConfigSource: 'project_default',
         participantGaps: [{ key: 'maker', display: '制单人', service: 'pay', label: 'p-maker-pay' }],
       } : r))
     const w = await mountMatrix()

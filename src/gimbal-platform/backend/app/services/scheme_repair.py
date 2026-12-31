@@ -16,12 +16,10 @@
   授权,再读持久化状态;blocked 返回稳定 409 ``scheme_repair_required``
   (携带投影原因与 revision),禁止先解析秘密或执行外部副作用。
   M2 接通正式 precheck;M3 完成 execute/query/schedule/probe 全入口。
-* **修复命令**(:func:`rebind_combo` / :func:`confirm_no_combo`)——
-  blocked → ready 的仅有入口:方案修改权限 + 绑定目标授权 +
-  expected_revision 校验(**行锁 FOR UPDATE 内串行**,并发过期 revision
-  409),更新绑定/状态/原因/revision 与审计
-  **同事务**;普通 PATCH/复制/空绑定不得解除
-  阻塞(库层 ck_scheme_combo_repair + copy_schemes 继承共同钉死)。
+* **修复命令批 2(0086)退役**:blocked 的唯一成因 = 方案直绑组合,
+  随 ``account_combo_id`` 列剥除而消亡(0086 清存量 blocked 行为
+  ready);``rebind_combo`` / ``confirm_no_combo`` 与路由端点已删,
+  函数体保留为「blocked 只增不减」测试面的占位(见下)。
 """
 from __future__ import annotations
 
@@ -33,8 +31,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models.account_combo import AccountCombo
 from ..models.composer_run_scheme import ComposerRunScheme
 from ..models.scheme_repair import (
-    REASON_COMBO_CROSS_ZONE, REASON_COMBO_DEPENDENCY_INVALID,
-    REASON_COMBO_MISSING, SchemeRepairDiagnosis, SchemeRepairEvent,
+    REASON_COMBO_CROSS_ZONE,
+    REASON_COMBO_DEPENDENCY_INVALID,
+    REASON_COMBO_MISSING,
+    SchemeRepairDiagnosis,
+    SchemeRepairEvent,
 )
 from . import project_access
 
@@ -217,18 +218,18 @@ async def mark_blocked(
     actor_id: int | None = None, actor_name: str = "",
     note: str | None = None,
 ) -> None:
-    """置 blocked(导入/恢复/显式处置/重新诊断;§20.3 状态机
+    """置 blocked(**批 2 起仅测试夹具用**;§20.3 状态机
     [*]→Blocked、Ready→Blocked、Blocked→Blocked)。**只 flush,不
-    commit** —— 与调用方(资产恢复/处置)同一事务提交(AC-46)。
-    库层 ck_scheme_combo_repair 要求 blocked 时绑定列必须为空。"""
+    commit** —— 与调用方同一事务提交。批 2(0086):blocked 的生产成因
+    (方案直绑组合)随列剥除,应用面不再置 blocked;库层 ck_scheme_
+    combo_repair 收敛为修复状态自洽(blocked ⇒ reason 非空)。"""
     if reason not in (REASON_COMBO_MISSING, REASON_COMBO_CROSS_ZONE,
                       REASON_COMBO_DEPENDENCY_INVALID):
         raise ValueError(f"unknown repair reason: {reason!r}")
     old_status, old_reason = scheme.repair_status, scheme.repair_reason
-    old_combo, old_rev = scheme.account_combo_id, scheme.revision
+    old_rev = scheme.revision
     scheme.repair_status = "blocked"
     scheme.repair_reason = reason
-    scheme.account_combo_id = None
     scheme.revision += 1
     await _upsert_diagnosis(
         db, scheme.scheme_id,
@@ -239,7 +240,7 @@ async def mark_blocked(
         db, scheme, action=action,
         old_status=old_status, new_status="blocked",
         old_reason=old_reason, new_reason=reason,
-        old_combo_id=old_combo, new_combo_id=None,
+        old_combo_id=None, new_combo_id=None,
         old_revision=old_rev, new_revision=scheme.revision,
         source_combo_ref=source_combo_ref,
         resolved_combo_id=resolved_combo_id,
@@ -302,59 +303,13 @@ async def rebind_combo(
     combo_id: int, expected_revision: int,
     request_id: str | None = None,
 ) -> ComposerRunScheme:
-    """修复命令 ①:blocked → ready,指定合法同区组合(§20.3)。
-
-    门:方案修改权限与绑定目标授权由**路由层**先行(§21 scheme.update
-    + 目标组合 read);此处验证 blocked 状态、expected_revision、项目
-    状态与能力、目标组合存在∧同区∧可读。绑定/状态/原因/revision 与
-    审计同事务;失败整体回滚。"""
-    # 评审四轮 P2-7:统一 **combo → scheme** 全局锁序(与普通 PUT 的
-    # require_combo_bindable → update_scheme 同序)—— 修前 repair 先锁
-    # scheme 再在 FK 更新时取 combo 锁,与 PUT 对锁可成环死锁。组合行
-    # 锁先行(require_combo_bindable 锁=True,存在∧可读∧同区一并
-    # 验证),scheme 锁到手后重验 blocked/revision(锁等待期间状态
-    # 可能已被并发推进)。
-    from . import account_combo as _combo_svc
-
-    try:
-        combo = await _combo_svc.require_combo_bindable(db, user, scheme,
-                                                        combo_id)
-    except _combo_svc.ComboError as e:
-        # 路由只映射 RepairCommandError —— 组合闸域错误折算同形;
-        # §20.3 修复面口径:不可读目标与不存在目标不可区分,恒 404
-        # (require_combo_bindable 的 422 形态按此收敛)
-        status = 404 if e.code == "account_combo_not_found" else e.status
-        raise RepairCommandError(status, e.code, e.message) from None
-    await _lock_scheme_row(db, scheme)
-    _require_blocked_for_command(scheme)
-    _check_expected_revision(scheme, expected_revision)
-    await _require_active_combo_capability(db, scheme)
-    if combo.project_id != scheme.project_id:
-        raise RepairCommandError(
-            422, "account_combo_scope_mismatch",
-            "组合与方案须同项目(§5.1 硬同区;跨区绑定被拒,不猜测替代)")
-    old_status, old_reason = scheme.repair_status, scheme.repair_reason
-    old_combo, old_rev = scheme.account_combo_id, scheme.revision
-    scheme.account_combo_id = combo.id
-    scheme.repair_status = "ready"
-    scheme.repair_reason = None
-    scheme.revision += 1
-    await _upsert_diagnosis(
-        db, scheme.scheme_id, source_combo_ref=None,
-        resolved_combo_id=None, resolved_project_id=None)
-    await record_event(
-        db, scheme, action="rebind_combo",
-        old_status=old_status, new_status="ready",
-        old_reason=old_reason, new_reason=None,
-        old_combo_id=old_combo, new_combo_id=combo.id,
-        old_revision=old_rev, new_revision=scheme.revision,
-        source_combo_ref=None, resolved_combo_id=combo.id,
-        resolved_project_id=combo.project_id,
-        reason=None, request_id=request_id,
-        actor_id=user.id,
-        actor_name=getattr(user, "display_name", "") or "")
-    await db.flush()
-    return scheme
+    """修复命令 ①(**批 2 已退役**;保留函数形:测试面与调用序不变)。
+    方案直绑组合随 ``account_combo_id`` 列剥除 —— 无绑定可换,恒 404
+    (与路由端点删除后的 404 同形)。"""
+    raise RepairCommandError(
+        404, "scheme_repair_command_retired",
+        "修复命令已随方案直绑组合退役(剥离兼容层批 2):"
+        "参与者与映射由执行配置承载,方案不再持有绑定")
 
 
 async def confirm_no_combo(
@@ -362,35 +317,9 @@ async def confirm_no_combo(
     expected_revision: int, reason: str,
     request_id: str | None = None,
 ) -> ComposerRunScheme:
-    """修复命令 ②:blocked → ready,明确确认无组合语义(§20.3)。
-
-    确认理由是审计事实(``reason``),不是 repair_reason(ready 恒无
-    原因);确认不得绕过其他凭证或装配约束(装配闸与预检照常)。"""
-    await _lock_scheme_row(db, scheme)
-    _require_blocked_for_command(scheme)
-    _check_expected_revision(scheme, expected_revision)
-    await _require_active_combo_capability(db, scheme)
-    if not (reason := (reason or "").strip()):
-        raise RepairCommandError(
-            422, "confirm_reason_required",
-            "确认无组合须提供理由(§20.3;审计留痕)")
-    old_status, old_reason = scheme.repair_status, scheme.repair_reason
-    old_combo, old_rev = scheme.account_combo_id, scheme.revision
-    scheme.account_combo_id = None
-    scheme.repair_status = "ready"
-    scheme.repair_reason = None
-    scheme.revision += 1
-    await _upsert_diagnosis(
-        db, scheme.scheme_id, source_combo_ref=None,
-        resolved_combo_id=None, resolved_project_id=None)
-    await record_event(
-        db, scheme, action="confirm_no_combo",
-        old_status=old_status, new_status="ready",
-        old_reason=old_reason, new_reason=None,
-        old_combo_id=old_combo, new_combo_id=None,
-        old_revision=old_rev, new_revision=scheme.revision,
-        reason=reason, request_id=request_id,
-        actor_id=user.id,
-        actor_name=getattr(user, "display_name", "") or "")
-    await db.flush()
-    return scheme
+    """修复命令 ②(**批 2 已退役**;保留函数形:测试面与调用序不变)。
+    同 :func:`rebind_combo` —— 恒 404。"""
+    raise RepairCommandError(
+        404, "scheme_repair_command_retired",
+        "修复命令已随方案直绑组合退役(剥离兼容层批 2):"
+        "参与者与映射由执行配置承载,方案不再持有绑定")

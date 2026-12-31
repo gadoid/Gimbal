@@ -18,7 +18,7 @@ vi.mock('@/api/scenario-composer', () => ({
 function schemeOf(id: string): SchemeV2 {
   return {
     schemeId: id, name: `方案${id}`, isDefault: false,
-    dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+    dataSetSelection: [], injectionEntryIds: [],
     options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
     repairStatus: 'ready', revision: 1,
   } as unknown as SchemeV2

@@ -75,7 +75,7 @@ async def _mk_scheme(client, h, sid: str) -> dict:
     """自建方案(不带任何服务绑定:身份全靠执行配置的参与者映射)。"""
     r = await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h, json={
         "name": "自建方案", "dataSetSelection": [], "injectionEntryIds": [],
-        "serviceBindings": {}, "options": {
+        "options": {
             "step_from": None, "step_to": None,
             "n_runs": 1, "parallel": 1, "subscribe": None}})
     assert r.status_code == 201, r.text
@@ -273,16 +273,17 @@ async def test_participant_combo_revision_follows_entries(client, fresh_db):
 
 
 async def test_participant_combo_is_not_for_schemes(client, fresh_db):
-    """参与者组合只给执行配置引用:方案绑它 422,设默认 422。"""
+    """参与者组合只给执行配置引用:方案绑它 422(批 2:所有绑定字面先在
+    RunSchema 层拒 binding_field_retired),设默认 422。"""
     h, _uid, sid, _scheme, pid = await _setup(client, "cr_s", "sc-cr-s")
     cid = (await _combo(client, h, pid)).json()["id"]
     r = await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h, json={
         "name": "绑组合", "dataSetSelection": [], "injectionEntryIds": [],
-        "serviceBindings": {}, "accountComboId": cid, "options": {
+        "accountComboId": cid, "options": {
             "step_from": None, "step_to": None, "n_runs": 1,
             "parallel": 1, "subscribe": None}})
     assert r.status_code == 422, r.text
-    assert r.json()["detail"]["code"] == "account_combo_kind_mismatch"
+    assert "binding_field_retired" in r.text
     r = await client.post(
         f"/api/projects/{pid}/account-combos/{cid}/set-default", headers=h)
     assert r.status_code == 422, r.text

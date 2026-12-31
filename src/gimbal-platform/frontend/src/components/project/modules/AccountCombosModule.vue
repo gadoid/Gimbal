@@ -105,11 +105,9 @@
               <td class="mono muted">{{ r.referenceCount }}</td>
               <td class="mono muted">r{{ r.revision }}</td>
               <td class="c-center" @click.stop>
-                <!-- 绑定方案写在方案那一侧(组合行上没有这一位),读项目级的键;
-                     编辑 / 设默认 / 删除读行能力位(授权体系切片 2c,缺位即只读) -->
-                <button v-if="canWrite" type="button" class="act-btn"
-                        :data-testid="`prj-acb-bind-${r.id}`"
-                        @click="openBind(r)">绑定方案</button>
+                <!-- 批 2(0086):「绑定方案」随方案直绑组合退役 —— 组合只作
+                     执行配置的引用(参与者组合);编辑 / 设默认 / 删除读行
+                     能力位(授权体系切片 2c,缺位即只读) -->
                 <button v-if="rowActs(r).edit" type="button" class="act-btn"
                         :data-testid="`prj-acb-edit-${r.id}`"
                         @click="openEdit(r)">编辑</button>
@@ -156,14 +154,14 @@
     <!-- ══ 新建 / 编辑 / 绑定 对话框(单容器三态;原有组合)═════════ -->
     <div v-if="dialog" class="acb-mask" @click.self="closeDialog">
       <div class="acb-dialog" data-testid="prj-acb-dialog">
-        <h3>{{ dialog === 'create' ? '新建账户组合' : dialog === 'edit' ? `编辑:${editTarget?.name}` : `绑定方案:${bindTarget?.name}` }}</h3>
-        <p v-if="dialog !== 'bind'" class="hint">
+        <h3>{{ dialog === 'create' ? '新建账户组合' : `编辑:${editTarget?.name}` }}</h3>
+        <p class="hint">
           归属 = 当前项目(不设归属单选);条目 = 服务键 → 已登记身份条目,
           一条一服务。
         </p>
 
         <!-- 组合表单(create / edit)-->
-        <template v-if="dialog !== 'bind'">
+        <template v-if="dialog">
           <label class="f-row">名称
             <input v-model="form.name" class="slib-search" maxlength="64"
                    placeholder="组合名称(项目内唯一,≤64 字)"
@@ -243,70 +241,19 @@
           </p>
         </template>
 
-        <!-- ② 绑定方案(create 可选 / bind 主体):同项目场景 → 方案 -->
-        <div v-if="showBind" class="f-row acb-bind" data-testid="prj-acb-bindzone">
-          <span>绑定方案(可选{{ dialog === 'bind' ? '' : ',保存组合后绑定' }})</span>
-          <div class="acb-bind-rows">
-            <select v-model="bindScenarioId" class="acb-alias" data-testid="prj-acb-bind-scenario"
-                    :disabled="scenarioLoading" @change="onBindScenarioChange">
-              <option value="" disabled>— 选择同项目场景 —</option>
-              <option v-for="s in scenarioOptions" :key="s.scenarioId"
-                      :value="s.scenarioId">{{ s.name }}</option>
-            </select>
-            <select v-model="bindSchemeId" class="acb-alias" data-testid="prj-acb-bind-scheme"
-                    :disabled="!bindScenarioId || schemeLoading">
-              <option value="" disabled>{{ schemeLoading ? '加载方案中…' : '— 选择运行方案 —' }}</option>
-              <!-- 改造计划 S11(退役清单「原有 service_alias 组合及方案绑定:S11 转兼容区,组合页
-                   「绑定到方案」只对旧兼容方案保留」):新方案不带账户组合(参与者与映射来自执行
-                   配置),禁选并说明;blocked 的照旧禁选 -->
-              <option v-for="s in schemeOptions" :key="s.schemeId" :value="s.schemeId"
-                      :disabled="s.repairStatus === 'blocked' || !schemeIsCompat(s)">
-                {{ s.name }}{{ s.isDefault ? '(默认)' : '' }}{{ s.repairStatus === 'blocked' ? '(待修复,不可改绑)' : (!schemeIsCompat(s) ? '(新方案,不绑组合)' : '') }}
-              </option>
-            </select>
-            <p v-if="bindScenarioId && !schemeLoading && !schemeLoadError && !schemeOptions.length"
-               class="hint">该场景暂无运行方案。</p>
-            <!-- 失败不当「没有方案」:错误行 + 就地重试(§3.88 同款②) -->
-            <p v-if="schemeLoadError" class="acb-err" data-testid="prj-acb-bind-scheme-err">
-              方案加载失败({{ schemeLoadError }})
-              <button type="button" class="acb-err-retry"
-                      data-testid="prj-acb-bind-scheme-retry"
-                      @click="onBindScenarioChange">重试</button>
-            </p>
-            <p v-if="scenarioLoadError" class="acb-err" data-testid="prj-acb-bind-scenario-err">
-              场景候选加载失败({{ scenarioLoadError }})
-              <button type="button" class="acb-err-retry"
-                      data-testid="prj-acb-bind-scenario-retry"
-                      @click="loadBindSources">重试</button>
-            </p>
-          </div>
-          <p class="hint">组合与方案父场景须同项目(硬同区);blocked 方案须经
-            方案工作台修复命令改绑。方案层的组合绑定只对旧兼容方案保留(改造计划 S11):
-            新方案的参与者与映射来自执行配置,不绑组合。</p>
-        </div>
-
         <!-- ══ 两笔事务的状态横幅(验收钉:分别显示,草稿不显示为已保存)-->
         <div v-if="createdCombo" class="acb-created" data-testid="prj-acb-created">
           组合已创建:{{ createdCombo.name }}<span v-if="createdCombo.reused">(复用同名同条目组合)</span>
-        </div>
-        <div v-if="bindError" class="acb-binderror" data-testid="prj-acb-binderror">
-          绑定未保存:{{ bindError }}
         </div>
         <p v-if="formError" class="acb-formerror" data-testid="prj-acb-formerror">{{ formError }}</p>
 
         <div class="f-actions">
           <button type="button" class="act-btn" data-testid="prj-acb-cancel"
                   :disabled="flowBusy" @click="closeDialog">取消</button>
-          <!-- 重试:createdCombo 在场且绑定失败 → 重试保存(先探测复用)-->
-          <button v-if="createdCombo && bindError" type="button" class="act-btn primary"
-                  data-testid="prj-acb-retry" :disabled="flowBusy" @click="saveCreate">重试保存</button>
-          <button v-else-if="dialog !== 'bind'" type="button" class="act-btn primary"
+          <button type="button" class="act-btn primary"
                   data-testid="prj-acb-save" :disabled="flowBusy" @click="onSave">
-            {{ dialog === 'create' ? (hasBindTarget ? '创建并绑定' : '创建组合') : '保存修改' }}
+            {{ dialog === 'create' ? '创建组合' : '保存修改' }}
           </button>
-          <button v-else type="button" class="act-btn primary"
-                  data-testid="prj-acb-save" :disabled="flowBusy || !hasBindTarget"
-                  @click="saveBindOnly">绑定到方案</button>
         </div>
       </div>
     </div>
@@ -358,8 +305,6 @@ import {
 import { listAllAliases } from '@/api/service-aliases'
 import { listServices } from '@/api/services'
 import {
-  listProjectScenarios, listRunSchemes, updateRunScheme,
-  type SchemeV2,
 } from '@/api/scenario-composer'
 import { ApiError } from '@/api/httpError'
 import { useProjectStore } from '@/stores/project'
@@ -369,7 +314,6 @@ import { Pagination } from '@/components/ui/pagination'
 import { confirmAction } from '@/utils/confirmAction'
 import { accountComboRowActions } from '@/utils/rowCaps'
 import { landingGeneration } from '@/utils/participant-combos'
-import { schemeIsCompat, schemeSaveBody } from '@/utils/scheme-workbench'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import type { ProjectContext } from '@/api/projects'
@@ -384,8 +328,6 @@ const projectId = computed(() => props.context.id)
  *  normal 可写角色,归档即关)。 */
 const canCreate = computed(() =>
   props.context.effectivePermissions['content.create'] === true)
-const canWrite = computed(() =>
-  props.context.effectivePermissions['content.write'] === true)
 
 /** 行上的动作只读行能力位(适配在 utils/rowCaps.ts):缺位一律只读。 */
 function rowActs(r: ServiceAliasComboRow) {
@@ -470,10 +412,9 @@ function degradedAlias(e: AccountComboEntry): boolean {
 }
 
 // ── 新建 / 编辑 / 绑定对话框(单容器三态)────────────────────────
-type DialogMode = 'create' | 'edit' | 'bind'
+type DialogMode = 'create' | 'edit'
 const dialog = ref<DialogMode | null>(null)
 const editTarget = ref<ServiceAliasComboRow | null>(null)
-const bindTarget = ref<ServiceAliasComboRow | null>(null)
 
 const form = ref<{
   name: string; description: string
@@ -489,25 +430,10 @@ const formError = ref('')
 /** tx1 产物:「组合已创建」横幅的数据(reused = 探测复用,未再创建)。 */
 const createdCombo = ref<{ id: number; name: string; reused: boolean } | null>(null)
 /** tx2 失败:「绑定未保存」横幅。 */
-const bindError = ref('')
 const probing = ref(false)
 const saving = ref(false)
-const binding = ref(false)
-const flowBusy = computed(() => probing.value || saving.value || binding.value)
+const flowBusy = computed(() => probing.value || saving.value)
 
-/** create 模式下绑定区随表单出现;bind 模式只有绑定区。 */
-const showBind = computed(() => dialog.value === 'bind' || dialog.value === 'create')
-const bindScenarioId = ref('')
-const bindSchemeId = ref('')
-const scenarioOptions = ref<{ scenarioId: string; name: string }[]>([])
-const scenarioLoading = ref(false)
-const scenarioLoadError = ref('')
-const schemeOptions = ref<SchemeV2[]>([])
-const schemeLoading = ref(false)
-const schemeLoadError = ref('')
-/** 方案候选请求的序号:响应按发起时的场景归位,只认最近一次 */
-let schemeSeq = 0
-const hasBindTarget = computed(() => bindScenarioId.value !== '' && bindSchemeId.value !== '')
 
 function resetDialogState(): void {
   probe.value = null
@@ -515,26 +441,17 @@ function resetDialogState(): void {
   nameBlock.value = ''
   formError.value = ''
   createdCombo.value = null
-  bindError.value = ''
-  bindScenarioId.value = ''
-  bindSchemeId.value = ''
-  schemeOptions.value = []
-  scenarioLoadError.value = ''
-  schemeLoadError.value = ''
 }
 
 function openCreate(): void {
   editTarget.value = null
-  bindTarget.value = null
   form.value = { name: '', description: '', entries: [emptyEntry()], isDefault: false }
   resetDialogState()
   dialog.value = 'create'
-  void loadBindSources()
 }
 
 function openEdit(r: ServiceAliasComboRow): void {
   editTarget.value = r
-  bindTarget.value = null
   form.value = {
     name: r.name, description: r.description,
     entries: r.entries.map((e) => ({ ...e })), isDefault: r.isDefault,
@@ -543,19 +460,10 @@ function openEdit(r: ServiceAliasComboRow): void {
   dialog.value = 'edit'
 }
 
-function openBind(r: ServiceAliasComboRow): void {
-  bindTarget.value = r
-  editTarget.value = null
-  resetDialogState()
-  dialog.value = 'bind'
-  void loadBindSources()
-}
-
 function closeDialog(): void {
   if (flowBusy.value) return
   dialog.value = null
   editTarget.value = null
-  bindTarget.value = null
 }
 
 function emptyEntry(): AccountComboEntry {
@@ -568,55 +476,11 @@ function removeEntry(i: number): void {
   form.value.entries.splice(i, 1)
 }
 
-/** 绑定候选:同项目场景(硬同区,跨项目后端 422 scope_mismatch 兜底)
- *  → 场景的运行方案(blocked 不可改绑,§20.3)。失败不当「没有候选」:
- *  显性成错误行 + 就地重试(§3.88 同款②;修前 catch 落空,失败显示成
- *  「该场景暂无运行方案」)。 */
-async function loadBindSources(): Promise<void> {
-  if (scenarioOptions.value.length || scenarioLoading.value) return
-  scenarioLoading.value = true
-  scenarioLoadError.value = ''
-  try {
-    const page = await listProjectScenarios(projectId.value, { page: 1, page_size: 100 })
-    scenarioOptions.value = page.items.map((it) => ({
-      scenarioId: it.meta.scenarioId, name: it.meta.name,
-    }))
-  } catch (e) {
-    scenarioLoadError.value = (e as Error).message || '未知错误'
-  } finally {
-    scenarioLoading.value = false
-  }
-}
-
-/** 方案候选按发起时的场景归位:切换后前一次的晚到响应作废(与
- *  useSchemeLists 同一纪律)。 */
-async function onBindScenarioChange(): Promise<void> {
-  bindSchemeId.value = ''
-  schemeOptions.value = []
-  schemeLoadError.value = ''
-  const sid = bindScenarioId.value
-  if (!sid) return
-  const mine = ++schemeSeq
-  schemeLoading.value = true
-  try {
-    const list = await listRunSchemes(sid)
-    if (schemeSeq !== mine) return             // 期间又切过场景:这一次作废
-    schemeOptions.value = list
-  } catch (e) {
-    if (schemeSeq !== mine) return
-    schemeOptions.value = []
-    schemeLoadError.value = (e as Error).message || '未知错误'
-  } finally {
-    if (schemeSeq === mine) schemeLoading.value = false
-  }
-}
-
 /** 保存流(create):探测 → (复用 ∨ 创建)= tx1 → 绑定 = tx2。
  *  恒先探测 —— 这就是重试语义:同名同条目(exactMatch)才复用组合,
  *  相同名称条目不同不得误复用(项目内名称唯一)。 */
 async function saveCreate(): Promise<void> {
   if (flowBusy.value) return
-  bindError.value = ''
   formError.value = ''
   probeBlocked.value = ''
   nameBlock.value = ''
@@ -690,77 +554,18 @@ async function saveCreate(): Promise<void> {
       createdCombo.value = { id: row.id, name: row.name, reused: false }
     }
   }
-  // tx1 落定(「组合已创建」横幅由 createdCombo 呈现);组合已在库,刷新列表
+  // tx1 落定(「组合已创建」横幅由 createdCombo 呈现);组合已在库,刷新列表。
+  // 批 2(006):tx2「绑定到方案」随方案直绑组合退役 —— 创建即完成
   await reload()
-
-  // ③ tx2:绑定(可选;失败时组合保持已创建,UI 显示「绑定未保存」)
-  if (dialog.value === 'create' && hasBindTarget.value) {
-    binding.value = true
-    try {
-      await doBind(createdCombo.value.id, bindScenarioId.value, bindSchemeId.value)
-      binding.value = false
-      toast.success(`组合「${createdCombo.value.name}」已绑定方案`)
-      closeDialogAfterSuccess()
-      return
-    } catch (e) {
-      binding.value = false
-      // 两笔事务各自反馈:组合已创建 + 绑定未保存;草稿保持原样(不清表单、
-      // 不显示为已保存),「重试保存」先探测复用再重绑。
-      bindError.value = e instanceof Error ? e.message : String(e)
-      return
-    }
-  }
   toast.success(createdCombo.value.reused
     ? `已复用组合「${createdCombo.value.name}」`
     : `已创建组合「${createdCombo.value.name}」`)
   closeDialogAfterSuccess()
 }
 
-/** bind 模式:既有组合绑定方案(单笔事务;失败显示「绑定未保存」)。 */
-async function saveBindOnly(): Promise<void> {
-  if (flowBusy.value || !bindTarget.value || !hasBindTarget.value) return
-  bindError.value = ''
-  formError.value = ''
-  binding.value = true
-  try {
-    await doBind(bindTarget.value.id, bindScenarioId.value, bindSchemeId.value)
-    binding.value = false
-    toast.success(`组合「${bindTarget.value.name}」已绑定方案`)
-    await reload()
-    closeDialogAfterSuccess()
-  } catch (e) {
-    binding.value = false
-    bindError.value = e instanceof Error ? e.message : String(e)
-  }
-}
-
-/** 绑定写面(组合 v4 §5.2:复用 /run-schemes,零新端点):整包回传方案
- *  现值 + accountComboId + expectedRevision CAS;每次尝试重取方案列表
- *  (fresh revision,并发保存不静默覆盖)。写入体走 utils/scheme-workbench 的
- *  schemeSaveBody 单源(不回传读面事实,含兼容判定)。改造计划 S11:只对旧兼容
- *  方案开放 —— 下拉里新方案已禁选,这里按重取到的现值再拦一道(下拉选好之后方案
- *  在别处被清成新方案的,不把它重新写成兼容方案)。 */
-async function doBind(comboId: number, scenarioId: string, schemeId: string): Promise<void> {
-  const schemes = await listRunSchemes(scenarioId)
-  const scheme = schemes.find((s) => s.schemeId === schemeId)
-  if (!scheme) throw new Error('方案不存在或已被删除,请重新选择')
-  if (scheme.repairStatus === 'blocked') {
-    throw new Error('方案组合依赖待修复(blocked),须经方案工作台修复命令改绑')
-  }
-  if (!schemeIsCompat(scheme)) {
-    throw new Error('新方案不绑账户组合:参与者与映射来自执行配置。方案的组合绑定只对旧兼容方案保留,请换一个方案')
-  }
-  await updateRunScheme(scenarioId, schemeId, {
-    ...schemeSaveBody(scheme),
-    accountComboId: comboId,
-    expectedRevision: scheme.revision,
-  })
-}
-
 function closeDialogAfterSuccess(): void {
   dialog.value = null
   editTarget.value = null
-  bindTarget.value = null
 }
 
 // ── 编辑保存(PATCH 整体替换式:变更域显式给值)───────────────────
@@ -808,7 +613,7 @@ async function saveEdit(): Promise<void> {
   }
 }
 
-// 保存按钮分派:create/bind 走两笔事务流,edit 走 PATCH
+// 保存按钮分派:create 走两笔事务流(探测 → 创建),edit 走 PATCH
 function onSave(): void {
   if (dialog.value === 'edit') void saveEdit()
   else void saveCreate()

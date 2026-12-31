@@ -64,7 +64,7 @@ function scheme(
 ): never {
   return {
     schemeId, name, isDefault: true, dataSetSelection: [], injectionEntryIds: [],
-    serviceBindings: bindings,
+   
     options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
   } as never
 }
@@ -405,8 +405,10 @@ describe('ScenarioDetailView — ⋯ 行菜单(与项目场景列表共用动作
     await children[0]!.trigger('click')
     await flushPromises()
     expect(composerApi.getScenarioDraft).toHaveBeenCalledWith('sc-b')
+    // 批 2(0086):方案不再自带绑定 —— overlay 恒零注入(方案身份
+    // 仍是 B 的,清单与导出都只认 B)
     const overlay = vi.mocked(draftStore.convertDraftToExecutable).mock.calls[0]?.[1]
-    expect(overlay).toEqual({ serviceBindings: { svc: 'B' } })
+    expect(overlay).toEqual({})
     const { downloadFile } = await import('@/utils/download')
     expect(vi.mocked(downloadFile).mock.calls[0]?.[0]).toMatch(/^sc-b-/)
     route.params.scenarioId = 'sc-demo'

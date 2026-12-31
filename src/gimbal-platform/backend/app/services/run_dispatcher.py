@@ -1140,25 +1140,8 @@ async def dispatch_target(
     if checked_slot_map is not None and _ctx is None:
         _assert_same_slot_map(checked_slot_map, _slot_map)
 
-    # ── M3 执行装配:组合垫底(单场景 JWT 面,v4 §3.2「prepare/
-    #    dispatcher 后端权威垫底,不依赖前端拼全」)───────────────────
-    # 生效身份 = {**组合条目, **请求绑定}(组合永远垫底,面内覆盖序
-    # 不动);组合条目在保存面已全量校验(§3.2 校验分层),垫底不重验。
-    # 绑定唯一事实源 = 方案显式列 account_combo_id;组合行缺失
-    # (删除竞态;库层 fk_scheme_combo_zone NO ACTION 使 API 面近不可达)
-    # fail-closed 归 identity_combo_missing,不静默缺身份。
-    if _ctx is None and _gate_scheme is not None \
-            and _gate_scheme.account_combo_id is not None:
-        from .account_combo import combo_base, pad_bindings
-        _combo = await combo_base(db, _gate_scheme.account_combo_id)
-        if _combo.missing:
-            raise Conflict(
-                "identity_combo_missing",
-                f"方案绑定的账户组合 #{_gate_scheme.account_combo_id}"
-                "已不存在,请重新绑定组合(§3.2)",
-                extra={"comboId": _gate_scheme.account_combo_id},
-            )
-        _bindings = pad_bindings(_bindings, _combo)
+    # (批 2 退役)方案直绑组合的垫底不复存在 —— 参与者与映射由执行
+    # 配置承载(_ctx 在场时取 ctx.bindings;此处仅剩请求绑定)。
 
     # §8.2 标签解析链(三路分流)+ §6.3 环境告警 → _resolve_execution_env
     env_choice, env_warnings, _project_id = await _resolve_execution_env(

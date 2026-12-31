@@ -1058,6 +1058,7 @@ async def _run_orchestration(
     members: list[SuiteMember], *, control: dict | None = None,
     credential_source: str | None = None,
     participant_overrides: dict[str, list[ParticipantOverride]] | None = None,
+    exec_config_id: int | None = None,
     replay_id: int | None = None,
     replay_proof: str | None = None,
 ) -> dict:
@@ -1088,6 +1089,12 @@ async def _run_orchestration(
     if control:
         graph_spec["control"] = control
     _merge_unit_overrides(graph_spec, participant_overrides)
+    # 批 2:请求级显式执行配置 —— 单元未显式选定时并进(单元级优先)
+    if exec_config_id is not None:
+        for section in ("before", "units", "after"):
+            for u in (graph_spec.get(section) or []):
+                if u.get("execConfigId") is None:
+                    u["execConfigId"] = exec_config_id
     # S8 收口:项目凭证 —— suite 同区约束保证成员场景同项目,凭证池唯一;
     # 全图缺槽 fail-fast(与物化同源,不等到执行期步骤级报错)
     cred_project_id: int | None = None
@@ -1218,17 +1225,10 @@ async def _run_orchestration(
 
 
 async def _combo_padded_scheme(db, scheme: dict | None) -> dict | None:
-    """M3 执行装配:组合垫底(Suite 直跑面,v4 §3.2「调用方垫底:
-    取默认方案后先合并再传入,_req_from_scheme 纯函数签名不改」)——
-    DTO 副本的 serviceBindings 先垫组合条目再交给配方装配。"""
-    if scheme is None or scheme.get("accountComboId") is None:
-        return scheme
-    from ..services.account_combo import combo_base, pad_bindings
-    out = dict(scheme)
-    out["serviceBindings"] = pad_bindings(
-        scheme.get("serviceBindings") or {},
-        await combo_base(db, scheme["accountComboId"]))
-    return out
+    """M3 执行装配的组合垫底(**批 2 退役**):方案不再持绑定
+    (``accountComboId`` / ``serviceBindings`` 随 0086 剥列)—— 本函数
+    恒原样返回,保留函数形:Suite 直跑面的「取默认方案后传入」序不变。"""
+    return scheme
 
 
 def _req_from_scheme(
@@ -1290,6 +1290,10 @@ class _SuiteRunIn(_SuiteScope):
     # S8 收口:凭证来源(缺省 / personal = 发起人个人池;project = suite
     # 所属普通项目的项目凭证池,发起人须是项目成员)
     credentialSource: Literal["personal", "project"] | None = None
+    # 请求级显式执行配置(批 2:方案固定退役后的显式入口)—— 并进
+    # 全部单元的 graph_spec;与单元级(units 配置)显式互斥校验留待
+    # 需要时再做,当前以单元级优先
+    execConfigId: int | None = None
     # 逐单元的请求级临时调整(第五步 5-3,Q08):{单元键: [{key, service,
     # identity}]},键的约定与 only 相同 —— 编排模式按单元 ref(before / main /
     # after 都认),聚合模式按 main 成员的 scenarioId。并进该单元生效执行配置
@@ -1376,7 +1380,8 @@ async def _run_orchestration_face(db: DbSession, user: CurrentUser,
     return await _run_orchestration(
         db, user, suite, members, control=control,
         credential_source=body.credentialSource if body else None,
-        participant_overrides=body.participantOverrides if body else None)
+        participant_overrides=body.participantOverrides if body else None,
+        exec_config_id=body.execConfigId if body else None)
 
 
 def _aggregate_members(members: list[SuiteMember], scope: _SuiteScope | None):

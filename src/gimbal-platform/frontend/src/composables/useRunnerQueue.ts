@@ -17,7 +17,7 @@ import { ApiError } from '@/api/http'
 import { buildRunRequest, type RunConfirmOpts } from './useRunAssembly'
 import {
   buildPrecheckItem, execChoiceToRequest, isRunnableResult as isRunnablePrecheck,
-  schemeKeepsOwnConfig, schemeSig as schemeSigOf, selectedVersion as selectedVersionOf,
+  schemeSig as schemeSigOf, selectedVersion as selectedVersionOf,
 } from '@/utils/run-precheck'
 import { evidenceFields, type ProjectEntries } from '@/utils/exec-contract'
 
@@ -101,8 +101,7 @@ export function schemePayload(schemeId: string, scheme?: SchemeV2): { selection:
         ? { nRuns: scheme.options.n_runs } : {}),
       ...(scheme.options.parallel != null && scheme.options.parallel !== 1
         ? { parallel: scheme.options.parallel } : {}),
-      ...(Object.keys(scheme.serviceBindings).length
-        ? { serviceBindings: { ...scheme.serviceBindings } } : {}),
+      // 批 2(0086):方案不再自带服务绑定 —— 队列条的绑定只来自右栏临时改绑
       ...(!scheme.isDefault && scheme.injectionEntryIds.length
         ? { injectionEntryIds: [...scheme.injectionEntryIds] } : {}),
     },
@@ -214,22 +213,12 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     return item.schemes.find((x) => x.schemeId === item.schemeId)
   }
 
-  /** 这一条按旧兼容方案自己的条件跑(改造计划 S11;收敛稿 §3 第 3 条「旧方案仍按既有
-   *  "请求显式选择 → 方案固定 → 项目默认"解析」):所选方案带固定配置 / 直绑组合 / 服务
-   *  绑定 / 待修复(读面 compatKind = compat)→ 启动条整批的执行配置**不套到它上面**,
-   *  预检与发起都不带执行配置的两个键(后端按方案自己的固定 > 项目默认解析)。判定与
-   *  方案卡 / 运行弹窗 / 工作台同一处(utils/run-precheck.schemeKeepsOwnConfig)。 */
-  function keepsOwnConfig(item: QueueItem): boolean {
-    return schemeKeepsOwnConfig(selectedSchemeOf(item))
-  }
-
   /** 预检入参 = 发起请求的同一份生效上下文(payloadOf)。2026-12-15 第二轮
    *  评审 P1-03:此前只带 scenarioId / schemeId / execConfigId,右栏的临时
    *  换绑与凭证来源进不了预检,后端按方案原值判 —— 换绑后「预检通过但发起
    *  409」,或方案原值跑不了、右栏修好了预检仍判跑不了(启动键禁用)。
    *  绑定空也显式带 {}:与派发「只认请求」同款;不带(缺省)后端才会按方案
-   *  原值预检。整批共用的执行配置同样随预检下发(省略 = 项目默认行)—— 旧兼容
-   *  方案的条例外(keepsOwnConfig):不带,保持它自己的条件。 */
+   *  原值预检。整批共用的执行配置同样随预检下发(省略 = 项目默认行)。 */
   function precheckBodyOf(item: QueueItem, cfgId: string): PrecheckItem {
     const { opts } = payloadOf(item)
     // 拼装在 utils/run-precheck(编排页的运行弹窗共用同一份形状);方案版本
@@ -239,8 +228,8 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     return buildPrecheckItem({
       scenarioId: item.scenarioId, schemeId: item.schemeId, opts,
       scheme: selectedSchemeOf(item) ?? null,
-      execConfigId: cfgId && !keepsOwnConfig(item) ? Number(cfgId) : null,
-      // 本项目 v2 开着才带标记(改造计划 S15);旧兼容方案的条 keepsOwnConfig 的口径不变
+      execConfigId: cfgId ? Number(cfgId) : null,
+      // 本项目 v2 开着才带标记(改造计划 S15)
       entries: item.entries,
     })
   }
@@ -271,8 +260,7 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     target.precheckKey = key
     target.precheck = null
     target.prechecking = true
-    // 旧兼容方案的条不带配置键:记下的也是「没带」,execConfigError 的文案不会说成「选定的那套」
-    return precheckItem(target, body, keepsOwnConfig(target) ? '' : cfgId)
+    return precheckItem(target, body, cfgId)
   }
 
   async function precheckItem(item: QueueItem, body: PrecheckItem, cfgId: string) {
@@ -368,17 +356,10 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     queue.value.filter((q) => !q.prechecking && (!q.precheck || !!q.precheck.checkError)).length)
   const precheckingCount = computed(() =>
     queue.value.filter((q) => q.prechecking).length)
-  /** 可跑的条里按旧兼容方案自己条件跑的那几条 */
-  const runnableCompat = computed(() => queue.value.filter((q) => isRunnable(q) && keepsOwnConfig(q)))
-  /** 混批(改造计划 S11「旧方案混批先分开处理」;收敛稿 §3 第 3 条「与新方案混批时先拆出
-   *  旧方案单独确认,首版不混跑」):可跑的条里既有新方案、又有旧兼容方案时,主键只发
-   *  新方案,旧兼容方案的留在队列、由「单独发起旧兼容方案」另一个键发;不混(只有一类)
-   *  时照旧一个键发完。 */
-  const mixedCompatCount = computed(() =>
-    runnableCompat.value.length > 0 && runnableCompat.value.length < runnableCount.value
-      ? runnableCompat.value.length
-      : 0)
-  /** 主键这次会发几条(混批时不含旧兼容方案的那几条) */
+  /** 混批拆开发起已随旧兼容方案退役(批 2/0086):没有旧方案,恒不混;
+   *  计数保留形状(恒 0 / 全量),视图侧不再出「单独发起旧兼容方案」键 */
+  const mixedCompatCount = computed(() => 0)
+  /** 主键这次会发几条 */
   const mainLaunchCount = computed(() => runnableCount.value - mixedCompatCount.value)
 
   /** 方案行的摘要文字(数据集组数 / 注入条数 / 次数)— 只读真实存量 */
@@ -621,22 +602,14 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
    *  版本(expectedRevision),对不上就拒绝;被拒的条留在队列、重取一份方案
    *  挂到条上,「刷新方案」由用户点 —— 不自动换成最新的,那会静默盖掉这条
    *  上已经做好的临时配置。 */
-  async function launchQueue(only?: 'main' | 'compat') {
+  async function launchQueue() {
     if (launching.value) return
-    // 模板里是 @click="launchQueue":点击事件会当第一个参数进来,按值归一(不是 'compat' 就是主键)
-    const mode = only === 'compat' ? 'compat' : 'main'
+    // 模板里是 @click="launchQueue":点击事件会当第一个参数进来,按值归一丢弃
     const runnable = queue.value.filter((q) => isRunnable(q))
-    // 混批拆开(改造计划 S11「旧方案混批先分开处理」):主键只发新方案那几条,旧兼容
-    // 方案的留给「单独发起旧兼容方案」那个键(单独确认);只有一类时照旧全发
-    const split = mode === 'main' && mixedCompatCount.value > 0
-    const targets = mode === 'compat' ? runnableCompat.value
-      : split ? runnable.filter((q) => !keepsOwnConfig(q))
-      : runnable
+    // 批 2(0086):混批拆开发起随旧兼容方案退役 —— 恒全量一个键发
+    const targets = runnable
     if (targets.length === 0) return
     const batchId = genBatchId()
-    /** 这次没发、留给单独键的旧兼容方案条(按对象身份):不算进「没发出去」的统计 */
-    const held = new Set(split ? runnableCompat.value.map((q) => toRaw(q)) : [])
-    const heldCompat = held.size
     // 点击启动这一刻整批定版(2026-12-15 第二轮评审 P1-02):请求体一次拼完
     // 并脱离响应式,循环里只发不读 —— 此前逐条现读,第一条请求未返回时改
     // 第二条,第二条就按改后的配置发出。整批共用的执行配置同样在此取定;
@@ -646,7 +619,7 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
       return {
         item: toRaw(item),
         name: item.name,
-        request: queueRequest(item.scenarioId, payloadOf(item), keepsOwnConfig(item) ? '' : cfgId,
+        request: queueRequest(item.scenarioId, payloadOf(item), cfgId,
           selectedSchemeOf(item), item.precheck, batchId, item.entries),
       }
     })
@@ -715,8 +688,7 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     // 没发出去的按原因分开说(此前一律说「方案跑不了」:没预检结论的、方案
     // 在别处改过的、还在预检中的都被说成跑不了)
     const attempted = new Set(plan.map((entry) => entry.item))
-    // 留给单独键的旧兼容方案条另有说法(下面点名),不算进「预检未过 / 没发出去」
-    const left = queue.value.filter((q) => !attempted.has(toRaw(q)) && !held.has(toRaw(q)))
+    const left = queue.value.filter((q) => !attempted.has(toRaw(q)))
     const unchecked = left.filter((q) => !q.prechecking && !q.precheck).length
     const incomplete = left.filter((q) => !q.prechecking && q.precheck?.checkError).length
     const checking = left.filter((q) => q.prechecking).length
@@ -732,12 +704,6 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
       parts.push(`${okCount}/${plan.length} 条已发起,${detail.join(',')}`)
     } else {
       parts.push(`已发起 ${plan.length} 条(批次 ${batchId})`)
-    }
-    if (mode === 'compat') {
-      parts.push('这批是旧兼容方案:按方案自己的固定配置 / 组合 / 绑定运行,没有套启动条的执行配置')
-    }
-    if (heldCompat) {
-      parts.push(`另有 ${heldCompat} 条是旧兼容方案(按方案自己的固定配置 / 组合 / 绑定运行,不套启动条的执行配置),与新方案分开发起:点「单独发起旧兼容方案」`)
     }
     if (staleItems.size) {
       parts.push(`${staleItems.size} 条的方案在别处改过或被删,后端核对后拒绝:已留在队列,点卡片上的「刷新方案」换成最新的再启动(刷新会清掉这条的临时配置)`)
@@ -785,12 +751,10 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     // 预检与方案新鲜度
     retryPrecheck, refreshSchemes, refreshLabel, selectedSchemeStale,
     // 判定
-    isFatal, isRunnableResult, isSchemeStale, schemeStaleKind, keepsOwnConfig,
+    isFatal, isRunnableResult, isSchemeStale, schemeStaleKind,
     // 展示辅助
     schemeMeta, isCustomized, panelInitialOpts,
     // 发起
     launchQueue,
-    /** 混批时单独发旧兼容方案那几条(与主键分开的批次;不混时没有可发的) */
-    launchCompatQueue: () => launchQueue('compat'),
   }
 }

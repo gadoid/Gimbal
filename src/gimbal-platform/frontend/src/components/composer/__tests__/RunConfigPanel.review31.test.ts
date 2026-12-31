@@ -71,11 +71,11 @@ const OPTIONS: SchemeV2['options'] =
   { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null }
 const SCHEME_A: SchemeV2 = {
   schemeId: 'rs-a', name: '方案A', isDefault: true, revision: 1, schemeUid: 'u-a',
-  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {}, options: OPTIONS,
+  dataSetSelection: [], injectionEntryIds: [], options: OPTIONS,
 }
 const SCHEME_B: SchemeV2 = {
   schemeId: 'rs-b', name: '方案B', isDefault: false, revision: 1, schemeUid: 'u-b',
-  dataSetSelection: [{ datasetId: 'ds-2' }], injectionEntryIds: [], serviceBindings: {}, options: OPTIONS,
+  dataSetSelection: [{ datasetId: 'ds-2' }], injectionEntryIds: [], options: OPTIONS,
 }
 const SVC = 'pay-service'
 const MAKER = 'p-maker-pay-service'

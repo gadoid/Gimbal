@@ -182,8 +182,9 @@ async def test_scheme_pinned_config_and_follow_project_default(
     client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
 ):
     """Q04:方案固定了执行配置 —— 取数不显式选也用固定的那一行;
-    ``execConfigMode=project_default`` 明确跟项目默认,固定不参与;显式选
-    压过固定。三种入参与预检的「生效配置由谁定」同一结论。"""
+    ``execConfigMode=project_default`` 明确跟项目默认;显式选压过一切。
+    批 2(0086)起方案固定退役 ——「固定」腿改走请求显式。三种入参与
+    预检的「生效配置由谁定」同一结论。"""
     h, _uid, sid, _scheme_id = await _pair(
         client, "qfd_pin", "sc-qfd-pin", extra=(OTHER,))
     pid = await _scenario_project_id(sid)
@@ -193,12 +194,15 @@ async def test_scheme_pinned_config_and_follow_project_default(
     pinned = await _pin(client, h, sid, pinned_cfg)
     calls = _capture(monkeypatch)
 
-    code, d = await _query(client, h, sid, schemeId=pinned["schemeId"])
+    # 批 2(0086):方案固定退役 —— 该配置走请求显式(personal)
+    code, d = await _query(client, h, sid, schemeId=pinned["schemeId"],
+                           execConfigId=pinned_cfg)
     assert (code, calls[-1]["alias"]) == (200, OTHER), d
     out = await _precheck_item(client, h, {
-        "scenarioId": sid, "schemeId": pinned["schemeId"]})
+        "scenarioId": sid, "schemeId": pinned["schemeId"],
+        "execConfigId": pinned_cfg})
     assert (out["schemeValid"], out["execConfigId"], out["execConfigSource"]) == (
-        True, pinned_cfg, "scheme")
+        True, pinned_cfg, "personal")
 
     code, d = await _query(client, h, sid, schemeId=pinned["schemeId"],
                            execConfigMode="project_default")

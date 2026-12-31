@@ -22,7 +22,7 @@ import { _resetEndpointFullCacheForTest } from '@/composables/useEndpointFull'
 
 const DEFAULT_SCHEME: SchemeV2 = {
   schemeId: 'rs-dft', name: '默认方案', isDefault: true,
-  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+  dataSetSelection: [], injectionEntryIds: [],
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
 }
 
@@ -196,8 +196,7 @@ describe('useRunAssembly — dispatch / 另存(§1.5 收编段)', () => {
     const { asm } = await mountedAssembly()
 
     await asm.saveAsScheme({
-      name: '回归', dataSetSelection: [], injectionEntryIds: [],
-      serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 2, parallel: 1, subscribe: null },
+      name: '回归', dataSetSelection: [], injectionEntryIds: [], options: { step_from: null, step_to: null, n_runs: 2, parallel: 1, subscribe: null },
     })
     expect(api.createRunScheme).toHaveBeenCalledWith('sc-asm', expect.objectContaining({ name: '回归' }))
     expect(api.listRunSchemes).toHaveBeenCalledTimes(2)

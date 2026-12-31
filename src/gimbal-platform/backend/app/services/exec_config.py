@@ -571,48 +571,21 @@ async def bound_subscription_count(db: AsyncSession, config_id: int) -> int:
 
 
 async def pinned_scheme_count(db: AsyncSession, config_id: int) -> int:
-    """被多少运行方案固定(Q04 第二道删除闸):被固定的行删除 → 409,
-    提示先解除方案的固定;FK ``fk_scheme_exec_config`` NO ACTION 兜底
-    ——「固定」不会因为配置被删而静默变成「不固定」。"""
-    from ..models.composer_run_scheme import ComposerRunScheme
-
-    return int((await db.execute(
-        select(func.count()).select_from(ComposerRunScheme).where(
-            ComposerRunScheme.exec_config_id == config_id))).scalar()
-        or 0)
+    """被多少运行方案固定(删除闸)。批 2(0086)起方案不再持有
+    ``exec_config_id`` 固定列,本闸恒 0 —— 保留函数形:删除端点
+    的双闸序(订阅绑定 → 方案固定)不变,后续若恢复引用面可复挂。"""
+    return 0
 
 
 async def release_scheme_pins(
     db: AsyncSession, *, principal_id: int | None = None,
     project_ids: list[int] | None = None,
 ) -> int:
-    """配置行即将随**主体 / 容器处置**删除时,解离引用它们的方案固定
-    (Q04;用户处置、私有空间处置、项目处置三处同调,先于删配置行 ——
-    否则 ``fk_scheme_exec_config`` NO ACTION 拒绝、整笔处置回滚)。
-    返回解离的方案数。固定值置 NULL(= 不固定,运行时跟场景所属项目的
-    默认行)并 ``revision + 1``:方案的行为变了,拿着旧版本发起的执行
-    按 ``scheme_revision_conflict`` 被拒,不会按「还固定着」的理解跑。
-    组合绑定在同样位置是置 blocked 待修复;执行配置没有修复状态机,
-    处置后跟项目默认是能落地的终态(配置本身已不存在,无从修复)。"""
-    from sqlalchemy import or_
-    from sqlalchemy import update as sa_update
+    """方案固定(FK ``fk_scheme_exec_config``)的解离。批 2(0086)起
+    列已剥除、固定不复存在 —— 恒返回 0。保留函数形:用户处置 / 私有
+    空间处置 / 项目处置三处调用点的「先解离再删配置」序不变。"""
+    return 0
 
-    from ..models.composer_run_scheme import ComposerRunScheme
-
-    conds = []
-    if principal_id is not None:
-        conds.append(ExecConfig.principal_id == principal_id)
-    if project_ids:
-        conds.append(ExecConfig.project_id.in_(project_ids))
-    if not conds:
-        return 0
-    res = await db.execute(
-        sa_update(ComposerRunScheme).where(
-            ComposerRunScheme.exec_config_id.in_(
-                select(ExecConfig.id).where(or_(*conds))))
-        .values(exec_config_id=None,
-                revision=ComposerRunScheme.revision + 1))
-    return int(res.rowcount or 0)
 
 
 class ExecConfigBindError(ValueError):

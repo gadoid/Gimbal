@@ -49,7 +49,7 @@ import { useProjectStore } from '@/stores/project'
 const SCHEME: SchemeV2 = {
   schemeId: 'rs-1', name: '冒烟', isDefault: false, revision: 3, schemeUid: 'u-1',
   dataSetSelection: [{ datasetId: 'ds-1' }], injectionEntryIds: [],
-  serviceBindings: { fin: { alias: 'fin-maker' } },
+ 
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
 }
 const pass = (over: Partial<PrecheckResult> = {}): PrecheckResult => ({
@@ -222,7 +222,7 @@ describe('ScenarioSchemeStrip · 快捷运行(改造计划 S08)', () => {
     store.setWorkingChoice(7, '5')
     vi.mocked(precheckRun).mockResolvedValue([pass()])
     vi.mocked(runScenario).mockResolvedValue({ runId: 'r1', executionId: 9 } as never)
-    const compat: SchemeV2 = { ...SCHEME, compatKind: 'compat', compatReasons: ['bindings'], execConfigId: 2 }
+    const compat: SchemeV2 = { ...SCHEME }
     const { w } = await mountStrip({ projectId: 7, schemes: [compat] })
     await vi.waitFor(() => expect(store.entryOf(7)?.state).toBe('ready'))
     await flushPromises()

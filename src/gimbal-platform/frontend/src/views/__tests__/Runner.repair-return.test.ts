@@ -29,11 +29,11 @@ vi.mock('@/utils/toast', () => ({
 const SCHEMES = vi.hoisted((): SchemeV2[] => [
   {
     schemeId: 'default', name: '默认', isDefault: true,
-    dataSetSelection: [], injectionEntryIds: [], serviceBindings: {}, options: {},
+    dataSetSelection: [], injectionEntryIds: [], options: {},
   },
   {
     schemeId: 's-custom', name: '自建', isDefault: false,
-    dataSetSelection: [{ datasetId: 'ds-9' }], injectionEntryIds: [], serviceBindings: {}, options: {},
+    dataSetSelection: [{ datasetId: 'ds-9' }], injectionEntryIds: [], options: {},
   },
 ])
 

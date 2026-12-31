@@ -5,7 +5,6 @@
  *  第三步第四片(P10):待修复的方案出「待修复」标识,引用了账户组合的
  *  出「组合 · 某某」。 */
 import type { SchemeV2 } from '@/api/scenario-composer'
-import { schemeIsCompat } from '@/utils/scheme-workbench'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
@@ -17,9 +16,7 @@ defineProps<{
   loading?: boolean
   readonly?: boolean
   /** 执行配置行 → 名字(「固定 · 某某」标识);不给 = 不出标识 */
-  execConfigNameOf?: (id: number) => string
   /** 账户组合行 → 名字(「组合 · 某某」标识);不给 = 不出标识 */
-  comboNameOf?: (id: number) => string
 }>()
 defineEmits<{
   select: [schemeId: string]
@@ -65,33 +62,6 @@ defineEmits<{
         </div>
         <div class="scheme-meta">
           <span v-if="s.isDefault" class="tag-default">默认</span>
-          <!-- 待修复(组合依赖失效):不能运行 —— 标识置前,一眼看见 -->
-          <span
-            v-if="s.repairStatus === 'blocked'"
-            class="badge badge-blocked"
-            title="方案待修复(组合依赖失效):发起会被拒绝,选中后在编辑区修复"
-            data-testid="scheme-item-blocked"
-          >待修复</span>
-          <!-- 旧兼容方案(改造计划 S11):带固定配置 / 直绑组合 / 服务绑定,按方案自己的
-               条件运行 —— 与新方案分开显示;选中后编辑区有兼容区 -->
-          <span
-            v-if="schemeIsCompat(s)"
-            class="badge badge-compat"
-            title="旧兼容方案:自带固定执行配置 / 账户组合 / 服务绑定,按方案自己的条件运行;工作选择不自动套到它上面"
-            data-testid="scheme-item-compat"
-          >兼容</span>
-          <span
-            v-if="s.execConfigId != null && execConfigNameOf"
-            class="badge badge-pin"
-            :title="`固定了执行配置「${execConfigNameOf(s.execConfigId)}」:按这个方案运行都用这一套`"
-            data-testid="scheme-item-pin"
-          >固定 · {{ execConfigNameOf(s.execConfigId) }}</span>
-          <span
-            v-if="s.accountComboId != null && comboNameOf"
-            class="badge"
-            :title="`引用了账户组合「${comboNameOf(s.accountComboId)}」(旧模式:组合条目垫在方案自带的绑定之下)`"
-            data-testid="scheme-item-combo"
-          >组合 · {{ comboNameOf(s.accountComboId) }}</span>
           <span v-if="s.dataSetSelection.length" class="badge">{{ s.dataSetSelection.length }} 数据集</span>
           <span v-if="s.injectionEntryIds.length" class="badge">{{ s.injectionEntryIds.length }} 注入</span>
         </div>
@@ -163,8 +133,6 @@ defineEmits<{
   color: var(--color-text-secondary); background: var(--soft-neutral-bg); white-space: nowrap;
 }
 /* 待修复标识:平台 warn tag(amber)—— 与编辑头的「待修复」同色 */
-.badge-blocked { color: var(--sl-warn); background: var(--proof-warning-bg); }
-.badge-compat { color: var(--color-text-secondary); background: var(--soft-neutral-bg); border: 1px dashed var(--color-border-secondary); }
 
 /* 空态(三处统一形状:dashed 框 + muted 文案 + 引导按钮) */
 .empty-state {

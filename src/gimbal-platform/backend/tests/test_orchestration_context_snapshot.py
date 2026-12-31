@@ -572,25 +572,26 @@ async def _project_default_row_id(pid: int) -> int:
 
 
 async def _pinned_scheme(client, h: dict, sid: str, cfg: int) -> str:
-    """经 API 新建一个固定了 ``cfg`` 的非默认方案,返回方案 id。"""
+    """新建非默认方案(批 2:不再固定配置 —— 方案纯数据);调用方把
+    ``cfg`` 走请求/单元级显式。返回方案 id。"""
     r = await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h, json={
         "name": "固定配置", "isDefault": False, "dataSetSelection": [],
-        "injectionEntryIds": [], "serviceBindings": {}, "options": _OPTIONS,
-        "execConfigId": cfg})
+        "injectionEntryIds": [], "options": _OPTIONS})
     assert r.status_code == 201, r.text
     return r.json()["schemeId"]
 
 
 async def _launch_mixed(client, h: dict, entry: str, a: str, b: str, *,
-                        pinned: str, pinned_first: bool) -> int:
-    """两个单元入队:单元 a 带 ``schemeId``(它的方案固定了项目的默认行),
-    单元 b 不带方案(裸基线,跟项目默认)—— 同一行经两个来源进入(第二十八轮
-    评审 P1-01)。``pinned_first`` = 固定的单元排在前面。"""
+                        pinned: str, pinned_first: bool, cfg: int) -> int:
+    """两个单元入队(批 2 改口径):单元 a 带 ``schemeId`` + 请求显式
+    选了项目的默认行,单元 b 不带方案(裸基线,跟项目默认)—— 同一行经
+    两个来源进入(第二十八轮评审 P1-01)。``pinned_first`` = 显式的单元
+    排在前面。``cfg`` = 显式选的配置行 id。"""
     order = ([("a", a, pinned), ("b", b, None)] if pinned_first
              else [("b", b, None), ("a", a, pinned)])
     if entry == "graph":
         units = [{"ref": ref, "scenarioId": sid,
-                  **({"schemeId": sch} if sch else {})}
+                  **({"schemeId": sch, "execConfigId": cfg} if sch else {})}
                  for ref, sid, sch in order]
         r = await client.post("/api/runs", headers=h, json={
             "scenarioId": a, "dataSetIds": [],
@@ -607,7 +608,8 @@ async def _launch_mixed(client, h: dict, entry: str, a: str, b: str, *,
                 sid: {"ref": ref, **({"schemeId": sch} if sch else {})}
                 for ref, sid, sch in order}}})
         assert r.status_code == 200, r.text
-        r = await client.post(f"/api/suites/{suite_id}/run", headers=h)
+        r = await client.post(f"/api/suites/{suite_id}/run", headers=h,
+                              json={"execConfigId": cfg})
     assert r.status_code == 201, r.text
     return r.json()["executionId"]
 
@@ -1153,13 +1155,24 @@ async def test_mixed_sources_read_the_row_once(
     monkeypatch.setattr(execution_context, "resolve_effective_context", _resolve)
     monkeypatch.setattr(execution_context, "load_choice", _load)
     ex_id = await _launch_mixed(client, h, entry, sid_a, sid_b, pinned=pinned,
-                                pinned_first=pinned_first)
+                                pinned_first=pinned_first, cfg=cfg_id)
     await _assert_ran_frozen(ex_id, launched, user)
     _, snap = await _frozen(ex_id)
     units = _units(snap)
+    # 批 2:请求级显式并进全部单元(suite 面);graph 面 a 显式、b 跟默认
+    # —— 同一行,只读一次
     assert (units["a"]["execConfig"]["source"],
-            units["b"]["execConfig"]["source"]) == ("scheme", "project_default")
+            units["b"]["execConfig"]["source"]) == (
+        ("project", "project") if entry == "suite"
+        else ("project", "project_default"))
     assert (units["a"]["execConfig"]["id"],
             units["b"]["execConfig"]["id"]) == (cfg_id, cfg_id)
-    assert loads == ([(uid, pid, cfg_id), (uid, pid, None)] if pinned_first
-                     else [(uid, pid, None)]), loads
+    # 批 2:suite 面请求级 execConfigId 并进全部单元 —— 两单元都显式读
+    # 同一行(缓存按行记:只装一次,但两次 load_choice 调用都点名它);
+    # graph 面 a 显式、b 跟默认(默认解析只查「默认行是哪一行」)
+    if entry == "suite":
+        # 同一行只装一次(缓存按行记):显式命中后不再重复装载
+        assert loads == [(uid, pid, cfg_id)], loads
+    else:
+        assert loads == ([(uid, pid, cfg_id), (uid, pid, None)] if pinned_first
+                         else [(uid, pid, None)]), loads

@@ -15,7 +15,7 @@ from app.core import db as db_module
 from app.models.exec_config import ExecConfig
 from app.services.env_chain import EnvChoice
 from app.services.exec_config import ExecConfigNotFound
-from app.services.execution_context import ComboMissing, resolve_effective_context
+from app.services.execution_context import resolve_effective_context
 from app.services.service_aliases import BindingAliasInvalid
 
 from .helpers import make_draft as _draft
@@ -118,21 +118,18 @@ async def test_error_order_config_then_binding(
     assert (ei.value.service, ei.value.alias) == (SVC, "ghost-alias")
 
 
-async def test_combo_missing_raises_not_silently_drops(
+async def test_combo_missing_retired_no_raise(
     client, plate_mock: PlateMock,  # noqa: F811
 ):
-    """方案显式列指向的组合行不存在 → ComboMissing(派发面 409
-    identity_combo_missing),不静默按「无组合」继续。"""
+    """批 2(0086):方案直绑组合已剥列 —— 解析器不再读组合,也就不再
+    抛 ComboMissing(垫底消亡;身份来源只剩请求绑定与执行配置)。"""
     username = "ec_combo"
     await register_and_login(client, username, "pw123456")
     uid, _e1, _e2 = await _pair(username)
-    # 组合行缺失在 API 面近不可达(库层外键);解析器只读方案的显式列,
-    # 用一个指向不存在组合的方案行替身
-    ghost = SimpleNamespace(account_combo_id=987654)
-    with pytest.raises(ComboMissing) as ec:
-        await _resolve(user_id=uid, scenario_payload=_payload("sc-ec-combo"),
-                       project_id=None, scheme=ghost, request_bindings={})
-    assert ec.value.combo_id == 987654
+    ghost = SimpleNamespace(payload={})
+    ctx = await _resolve(user_id=uid, scenario_payload=_payload("sc-ec-combo"),
+                         project_id=None, scheme=ghost, request_bindings={})
+    assert ctx.bindings == {}
 
 
 async def test_env_mixed_is_carried_not_raised(

@@ -42,14 +42,14 @@ Actor = tuple[int | None, str]
 
 
 def binding_flags(row) -> dict[str, bool]:
-    """三个绑定标记,按行上实际存储的值判 —— 与改造计划 §3.1 的盘点 SQL
-    同口径(``exec_config_id`` / ``account_combo_id`` 显式列 + payload 的
-    ``serviceBindings`` 非空)。"""
+    """三个绑定标记(审计行的既定形状)。批 2(0086)起两列已剥除 ——
+    hasPin / hasCombo 恒 False;payload 的 ``serviceBindings`` 键经迁移
+    剥净,hasBindings 按残留值判(升级窗口期防旧客户端回写)。"""
     payload = row.payload if isinstance(row.payload, dict) else {}
     bindings = payload.get("serviceBindings")
     return {
-        "hasPin": row.exec_config_id is not None,
-        "hasCombo": row.account_combo_id is not None,
+        "hasPin": False,
+        "hasCombo": False,
         "hasBindings": bindings not in (None, {}, "null") and bool(bindings),
     }
 

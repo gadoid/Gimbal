@@ -16,7 +16,7 @@ const DS: Array<{ datasetId: string; scenarioId: string; name: string; rowCount:
 
 const DEFAULT_SCHEME: SchemeV2 = {
   schemeId: 'rs-def', name: '默认方案', isDefault: true,
-  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+  dataSetSelection: [], injectionEntryIds: [],
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
 }
 

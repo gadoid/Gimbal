@@ -579,37 +579,22 @@ export interface SchemeV2 {
   dataSetIds?: string[]
   dataSetSelection: { datasetId: string; rowIndexes?: number[] }[]
   injectionEntryIds: string[]
-  serviceBindings: Record<string, ServiceBinding>
   options: RunOptions
   /** §8.2:方案不携带环境链位(ADR-0003 #21;存量 payload 键后端停读,读侧忽略) */
   /** UPC §20.3(评审三轮 P2-10):修复状态与乐观锁版本 —— 保存随
-   *  expectedRevision 显式 CAS,并发保存不再最后写入覆盖 */
+   *  expectedRevision 显式 CAS,并发保存不再最后写入覆盖。批 2(0086)起
+   *  blocked 的唯一成因(组合绑定)已退役,读面恒 ready —— 字段保留仅作
+   *  形状兼容 */
   repairStatus?: 'ready' | 'blocked' | null
-  /** §20.3 授权投影后的修复原因(只在读面带;blocked 时才有值):后端只给
-   *  两个投影码 —— combo_dependency_invalid(通用:不存在 / 无权 / 不可解析)
-   *  与 combo_cross_zone(仅当调用者可读目标组合)。只读事实,写回时剥掉
-   *  (utils/scheme-workbench.schemeWriteBody)。第三步第四片起工作台有修复入口 */
+  /** §20.3 授权投影后的修复原因(批 2 起恒空;字段保留仅作形状兼容) */
   repairReason?: string | null
   revision?: number
   /** 不可复用的方案身份(库生成):删除重建 = 新身份,编号与修订都可能相同。
    *  执行器的版本核对带它(2026-12-17 第六份评审);旧后端的读面没有 */
   schemeUid?: string
-  /** UPC M2(§16.1)/切片 13:绑定的账户组合(显式列双向映射,组合 v4
-   *  方案级绑定;null/缺省 = 解绑)。PUT 是整包替换 —— 保存/重命名/
-   *  复制随 wire 整包回传(缺键 = 静默解绑,v4 §4.2「静默丢键」陷阱)。 */
-  accountComboId?: number | null
-  /** Q04(第三步第二片):方案固定的执行配置(显式列双向映射)。固定了 →
-   *  请求不带 execConfigId / execConfigMode 时后端用它的那一行(按「显式
-   *  选了它」处理:换用、圈定、carry 都来自它);null/缺省 = 不固定,跟项目
-   *  默认行。PUT 是整包替换:保存 / 重命名 / 复制随 wire 整包回传(缺键 =
-   *  取消固定)。运行弹窗的选择器据此多一项「跟随方案固定」 */
-  execConfigId?: number | null
-  /** 兼容分类(改造计划 S10 后端一片,台账 §3.194;只在读面带,按存储值每次重新
-   *  识别、不落库):new = 无三类绑定的新方案;compat = 带固定配置 / 组合 / 服务
-   *  绑定的旧兼容方案,工作偏好不得未经确认盖过它自己的条件(收敛稿 §3 第 3 条;
-   *  界面在 S11)。旧后端的读面没有这个键 = 按 new 看。写回时剥掉(schemeWriteBody) */
-  compatKind?: 'new' | 'compat'
-  compatReasons?: Array<'pin' | 'combo' | 'bindings' | 'blocked'>
+  /** 批 2(0086):accountComboId / execConfigId / serviceBindings 随方案
+   *  旧绑定三件套退役(列已剥,后端写面 422 binding_field_retired);
+   *  compatKind / compatReasons 兼容分类同批下线 —— 所有方案都是新形态。 */
 }
 
 /** 方案 → 执行配方:把方案锁定的选择/绑定/执行指令物化成 RunRequest,
@@ -622,7 +607,6 @@ export function schemeToRunRequest(scheme: SchemeV2, scenarioId: string): RunReq
     dataSetIds: scheme.dataSetIds ?? scheme.dataSetSelection.map((d) => d.datasetId),
     dataSetSelection: scheme.dataSetSelection,
     injectionEntryIds: scheme.injectionEntryIds,
-    serviceBindings: scheme.serviceBindings,
     runOptions: scheme.options,
   }
 }
@@ -635,7 +619,7 @@ export async function listRunSchemes(scenarioId: string): Promise<SchemeV2[]> {
  *  账户组合 / 服务绑定三样可给可不给。整稿 POST 照旧收它们(旧客户端、与旧方案
  *  「保留兼容」的另存仍带)。 */
 export type SchemeCreateBody = Pick<SchemeV2, 'name' | 'dataSetSelection' | 'injectionEntryIds' | 'options'>
-  & Partial<Pick<SchemeV2, 'serviceBindings' | 'accountComboId' | 'execConfigId' | 'dataSetIds'>>
+  & Partial<Pick<SchemeV2, 'dataSetIds'>>
 
 export async function createRunScheme(
   scenarioId: string, body: SchemeCreateBody,
@@ -684,34 +668,9 @@ export async function deleteRunScheme(
   await http.delete(`/scenarios/${enc(scenarioId)}/run-schemes/${enc(schemeId)}`)
 }
 
-// ── §20.3 修复命令(blocked → ready 的仅有入口;第三步第四片 P10 起工作台
-//    有入口 —— 此前只有后端端点,项目配置的账户组合模块把 blocked 的方案
-//    指到这里)────────────────────────────────────────────────────────
-// 两个命令都带 expectedRevision(CAS:与库里的当前版本比,不一致 409
-// scheme_revision_conflict —— 先刷新方案再重试)。回包 = 方案读面
-// (repairStatus 已是 ready、revision 已 +1)。
-// 错误码:403 not_owner;404 run_scheme_not_found / account_combo_not_found
-// (不可读与不存在不可区分);409 scheme_not_blocked(ready 方案的绑定变更
-// 走普通保存)/ project_not_active;422 account_combo_scope_mismatch /
-// account_combo_capability_disabled / confirm_reason_required。
-
-export async function rebindSchemeCombo(
-  scenarioId: string, schemeId: string,
-  body: { comboId: number; expectedRevision: number },
-): Promise<SchemeV2> {
-  const { data } = await http.post<SchemeV2>(
-    `/scenarios/${enc(scenarioId)}/run-schemes/${enc(schemeId)}/rebind-combo`, body)
-  return data
-}
-
-export async function confirmSchemeNoCombo(
-  scenarioId: string, schemeId: string,
-  body: { expectedRevision: number; reason: string },
-): Promise<SchemeV2> {
-  const { data } = await http.post<SchemeV2>(
-    `/scenarios/${enc(scenarioId)}/run-schemes/${enc(schemeId)}/confirm-no-combo`, body)
-  return data
-}
+// ── §20.3 修复命令:批 2(0086)随方案旧绑定三件套退役 —— 端点已删
+//    (404),前端客户端与修复横幅一并下线;blocked 的唯一成因(组合绑定)
+//    已不存在,迁移 0086 把存量 blocked 行清为 ready。
 
 // ── plate /convert 预校验 + 导出 ─────────────────────────────────
 export interface PreviewPlateResult {

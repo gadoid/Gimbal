@@ -830,7 +830,8 @@ async def delete_user(
     await db.execute(sa_text(
         "SET CONSTRAINTS fk_suite_members_suite_zone, "
         "fk_suite_members_scenario_zone, "
-        "fk_scheme_scenario_zone, fk_scheme_combo_zone DEFERRED"))
+        "fk_scheme_scenario_zone DEFERRED"))
+    # 批 2(0086):fk_scheme_combo_zone 随方案直绑组合列剥除,不在清单
     from ..models.project import Project as _Proj
 
     priv_ids = list((await db.execute(
@@ -921,29 +922,11 @@ async def delete_user(
     _blocked_scheme_uids: list[str] = []   # blocked 方案 UID(提交后撤销面)
 
     async def _sever_combo_bindings(sids: list[str]) -> None:
-        """组合绑定解离(UPC M2 §20.2/§13):迁出私有空间的方案,其绑定
-        组合留在随容器处置删除的旧私有区 —— 不解离则 fk_scheme_combo_
-        zone 在提交时拒绝(跨区失配/组合已删),管理员删除用户直接 500。
-        按 §20.3 状态机置 blocked(combo_missing)+ 行级修复事件,与
-        处置同事务;不猜测替代组合(受让人空间的重建走资产恢复通道)。"""
-        from ..models.scheme_repair import ACTION_DISPOSAL_BLOCKED, REASON_COMBO_MISSING
-        from ..services import scheme_repair as _repair
-
-        rows = (await db.execute(
-            select(ComposerRunScheme).where(
-                ComposerRunScheme.scenario_id.in_(sids),
-                ComposerRunScheme.account_combo_id.is_not(None))
-        )).scalars().all()
-        for _s in rows:
-            await _repair.mark_blocked(
-                db, _s, reason=REASON_COMBO_MISSING,
-                # §20.3 状态机边名与常量同源(处置动作码漂移收口)
-                action=ACTION_DISPOSAL_BLOCKED,
-                request_id=f"user-disposal:{target.id}",
-                actor_id=caller.id, actor_name=caller_label,
-                note=f"user disposal {disposal}: 私有区组合随容器处置,"
-                     "绑定解离待修复")
-            _blocked_scheme_uids.append(str(_s.scheme_uid))
+        """组合绑定解离(UPC M2 §20.2/§13)。批 2(0086)起方案不再
+        直绑组合(``account_combo_id`` 列已剥除),私有区随容器处置
+        不再有「跨区绑定失配 → 置 blocked」的路径 —— 本步空转。
+        保留函数形:publicize/transfer 两处调用点的迁移序不变。"""
+        return
 
     scenario_ids = list((await db.execute(
         select(ComposerScenario.scenario_id)

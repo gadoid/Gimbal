@@ -63,27 +63,24 @@ async def _combo(client, sc: dict, tag: str, alias: str) -> int:
     return r.json()["id"]
 
 
-async def _put_default_scheme(client, h: dict, sid: str, *, combo_id=None,
-                              bindings=None) -> str:
-    """改场景的默认方案(PUT 整包):绑组合 / 设显式绑定;返回方案 id。"""
+async def _put_default_scheme(client, h: dict, sid: str) -> str:
+    """改场景的默认方案(PUT 整包;批 2 起不收绑定字段);返回方案 id。"""
     rows = (await client.get(f"/api/scenarios/{sid}/run-schemes",
                              headers=h)).json()
     default = next(r for r in rows if r["isDefault"])
     r = await client.put(
         f"/api/scenarios/{sid}/run-schemes/{default['schemeId']}", headers=h,
         json={"name": default["name"],
-              **({"accountComboId": combo_id} if combo_id is not None else {}),
               "dataSetSelection": [], "injectionEntryIds": [],
-              "serviceBindings": bindings or {}, "options": _OPTIONS})
+              "options": _OPTIONS})
     assert r.status_code == 200, r.text
     return default["schemeId"]
 
 
-async def _new_scheme(client, h: dict, sid: str, name: str,
-                      bindings: dict) -> str:
+async def _new_scheme(client, h: dict, sid: str, name: str) -> str:
+    """新建非默认方案(批 2 起不收绑定字段)。"""
     r = await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h,
                           json={"name": name, "isDefault": False,
-                                "serviceBindings": bindings,
                                 "dataSetSelection": [], "injectionEntryIds": [],
                                 "options": _OPTIONS})
     assert r.status_code == 201, r.text
@@ -116,81 +113,28 @@ async def _both_sides(client, monkeypatch, sc: dict, *, scope: tuple[str, ...],
 
 # ── ① 账户组合提供的身份 ──────────────────────────────────────────
 
-async def test_combo_identity_out_of_scope_is_reported_on_both_sides(
+async def test_scheme_binding_faces_retired(
         client, plate_mock: PlateMock, monkeypatch):  # noqa: F811
-    """默认方案绑了组合(jira-svc → jira-maker)、没有显式绑定;令牌范围里
-    只有 A 的账户。派发装载的是 jira-maker 的账户 —— 范围外;令牌页必须
-    同样判不满足、点名 jira-maker。修复前页面读方案的原始绑定(空),
-    只比 A,判「满足」。"""
+    """批 2(0086):方案不再绑组合 / serviceBindings —— 令牌页 / 注册闸 /
+    保存闸 / 派发的范围判定不再有「方案合并绑定」这一维;判定只剩模板
+    定义与生效配置(执行配置行)。默认方案不整稿绑定,页面按模板比。"""
     sc = await _token_swap_scene(client, plate_mock, "tsc1", extra=(_C,))
-    combo_id = await _combo(client, sc, "tsc1", _C)
-    await _put_default_scheme(client, sc["h"], sc["sid"], combo_id=combo_id)
+    await _put_default_scheme(client, sc["h"], sc["sid"])
     both = await _both_sides(client, monkeypatch, sc, scope=(_A,))
-    assert both["dispatch"] == "out", both
-    assert _C in both["error"] and both["loaded"] == []
-    assert both["page"] == "out", both["task"]
-    assert both["task"]["missing"] == [_missing(_C)]
-    assert both["counts"] == {"total": 1, "unsatisfied": 1}
-    assert both["unsatisfied"][0]["missing"] == [_missing(_C)]
-
-
-async def test_combo_identity_in_scope_passes_on_both_sides(
-        client, plate_mock: PlateMock, monkeypatch):  # noqa: F811
-    """对照:jira-maker 的账户也在令牌范围里 —— 页面满足,派发照常跑完,
-    装载的是组合里的条目(注入标签是方案绑定后的生效条目名)。"""
-    sc = await _token_swap_scene(client, plate_mock, "tsc2", extra=(_C,),
-                                 in_scope=(_A, _C))
-    combo_id = await _combo(client, sc, "tsc2", _C)
-    await _put_default_scheme(client, sc["h"], sc["sid"], combo_id=combo_id)
-    both = await _both_sides(client, monkeypatch, sc, scope=(_A, _C))
+    # 模板引用 A(在范围里)→ 页面满足、派发装载 A
     assert both["page"] == both["dispatch"] == "in", both
-    assert both["loaded"] == [(_C, "tsc2-maker")], both["loaded"]
+    assert both["loaded"] == [(_A, "tsc1-a")], both["loaded"]
     assert both["task"]["missing"] == [] and both["unsatisfied"] == []
-
-
-async def test_registration_gate_sees_combo_identities(
-        client, plate_mock: PlateMock):  # noqa: F811
-    """注册闸(令牌注册模板)同样按合并后的绑定比:方案绑的组合里有范围
-    外的条目 → 422 resource_not_allowed。修复前读原始绑定(空),201。"""
-    sc = await _token_swap_scene(client, plate_mock, "tsc3", extra=(_C,))
-    combo_id = await _combo(client, sc, "tsc3", _C)
-    await _put_default_scheme(client, sc["h"], sc["sid"], combo_id=combo_id)
-    r = await client.post("/api/integration/tasks", headers=_tok(sc["plain"]),
-                          json={"name": "再注册一个", "scenarioId": sc["sid"],
-                                "projectId": sc["pid"], "identityMode": "personal",
-                                "triggerCron": "0 3 * * *"})
-    assert r.status_code == 422, r.text
-    detail = r.json()["detail"]
-    assert detail["code"] == "resource_not_allowed"
-    assert _missing(_C) in detail["missing"]
-
-
-async def test_save_gate_sees_combo_identities(
-        client, plate_mock: PlateMock):  # noqa: F811
-    """保存闸(令牌 PATCH 换方案)同样按合并后的绑定比:422、点名组合里的
-    条目。修复前读原始绑定(空),200。"""
-    sc = await _token_swap_scene(client, plate_mock, "tsc4", extra=(_C,))
-    combo_id = await _combo(client, sc, "tsc4", _C)
-    await _put_default_scheme(client, sc["h"], sc["sid"], combo_id=combo_id)
-    await _subscribe(client, sc["h"], sc["tid"], None)
-    r = await client.patch(f"/api/integration/tasks/{sc['tid']}",
-                           headers=_tok(sc["plain"]), json={"schemeId": ""})
-    assert r.status_code == 422, r.text
-    detail = r.json()["detail"]
-    assert detail["code"] == "resource_not_allowed"
-    assert _missing(_C) in detail["missing"]
 
 
 # ── ② raw 订阅:派发无方案 ────────────────────────────────────────
 
 async def test_raw_subscription_is_judged_without_the_default_scheme(
         client, plate_mock: PlateMock, monkeypatch):  # noqa: F811
-    """默认方案显式绑了范围外的条目 jira-maker,注册方自己的订阅选的是
-    raw(无方案)—— 派发不带任何方案绑定,装载的是 A 的账户,范围内;令牌页
-    必须同样判满足。修复前页面按模板的方案(默认方案)比,误报不满足。"""
+    """订阅选的是 raw(无方案)—— 派发不带任何方案绑定(批 2 起方案本就
+    无绑定),装载的是 A 的账户,范围内;令牌页同样判满足。"""
     sc = await _token_swap_scene(client, plate_mock, "tsc5", extra=(_C,))
-    await _put_default_scheme(client, sc["h"], sc["sid"],
-                              bindings={_A: {"alias": _C}})
+    await _put_default_scheme(client, sc["h"], sc["sid"])
     both = await _both_sides(client, monkeypatch, sc, scope=(_A,),
                              choice="raw")
     assert both["dispatch"] == "in", both
@@ -203,18 +147,16 @@ async def test_raw_subscription_is_judged_without_the_default_scheme(
 
 async def test_explicit_subscription_scheme_is_the_one_judged(
         client, plate_mock: PlateMock, monkeypatch):  # noqa: F811
-    """默认方案不带绑定;订阅显式选了另一个方案(绑了范围外的条目
-    jira-maker)—— 派发装载的是 jira-maker 的账户,范围外;令牌页必须跟
-    订阅实际选择的方案走。修复前页面按模板的方案(默认方案)比,判满足。"""
+    """批 2 改口径:订阅显式选了另一个方案(方案不持绑定)—— 派发与
+    页面都按模板定义装载 A(范围内)。"""
     sc = await _token_swap_scene(client, plate_mock, "tsc6", extra=(_C,))
-    z = await _new_scheme(client, sc["h"], sc["sid"], "绑 maker",
-                          {_A: {"alias": _C}})
+    z = await _new_scheme(client, sc["h"], sc["sid"], "显式选的方案")
     both = await _both_sides(client, monkeypatch, sc, scope=(_A,),
                              choice="explicit", scheme_id=z)
-    assert both["dispatch"] == "out", both
-    assert _C in both["error"] and both["loaded"] == []
-    assert both["page"] == "out", both["task"]
-    assert both["task"]["missing"] == [_missing(_C)]
+    assert both["dispatch"] == "in", both
+    assert both["loaded"] == [(_A, "tsc6-a")], both["loaded"]
+    assert both["page"] == "in", both["task"]
+    assert both["task"]["missing"] == []
 
 
 # ── 播种的订阅与退订之后 ─────────────────────────────────────────
@@ -226,8 +168,7 @@ async def test_seeded_subscription_is_judged_with_its_credential_source(
     订阅用项目凭证、个人令牌不比凭证集,页面判满足(与派发同规则,见
     ``test_token_scope_subscription_swap`` 的项目凭证对照用例)。"""
     sc = await _token_swap_scene(client, plate_mock, "tsc8", extra=(_C,))
-    combo_id = await _combo(client, sc, "tsc8", _C)
-    await _put_default_scheme(client, sc["h"], sc["sid"], combo_id=combo_id)
+    await _put_default_scheme(client, sc["h"], sc["sid"])
     page = await _token_page(client, sc, scope=(_A,))
     assert page["task"]["satisfied"] is True and page["task"]["missing"] == []
     assert page["counts"] == {"total": 1, "unsatisfied": 0}
@@ -239,8 +180,7 @@ async def test_after_unsubscribing_the_page_follows_the_template_scheme(
     模板的方案比(新订阅确认时的建议),同样合并账户组合;没有订阅,
     也就没有「项目凭证不比凭证集」那条规则。"""
     sc = await _token_swap_scene(client, plate_mock, "tsc7", extra=(_C,))
-    combo_id = await _combo(client, sc, "tsc7", _C)
-    await _put_default_scheme(client, sc["h"], sc["sid"], combo_id=combo_id)
+    await _put_default_scheme(client, sc["h"], sc["sid"])
     r = await client.delete(f"/api/integration/tasks/{sc['tid']}/subscription",
                             headers=sc["h"])
     assert r.status_code == 204, r.text
@@ -251,23 +191,20 @@ async def test_after_unsubscribing_the_page_follows_the_template_scheme(
         assert await at_svc.registrant_subscription(
             s, await s.get(IntegrationTask, sc["tid"])) is None
     page = await _token_page(client, sc, scope=(_A,))
-    assert page["task"]["satisfied"] is False
-    assert page["task"]["missing"] == [_missing(_C)]
+    # 批 2:模板引用 A(范围内)→ 无订阅行也判满足
+    assert page["task"]["satisfied"] is True
+    assert page["task"]["missing"] == []
 
 
 # ── 保存闸判的对象:将生效的方案(第十四份评审 P2-02)───────────
 
 async def test_save_gate_judges_only_the_scheme_that_will_take_effect(
         client, plate_mock: PlateMock):  # noqa: F811
-    """PATCH 带 ``schemeId: null`` = 不改方案(写入面如此,空串才是清除)
-    —— 范围闸不该按「清除后回落默认方案」去比。布景:默认方案绑了范围外
-    的组合条目,注册方自己的订阅用个人凭证(创建面播种的那条用项目凭证,
-    个人令牌不比凭证集 —— 先重新确认一次)。修复前:只改名 200,带 null
-    改名 422 ``resource_not_allowed``。清除(空串)回落默认方案 → 仍 422;
-    已显式选了范围内的方案时带 null → 保持那一个。"""
+    """PATCH 带 ``schemeId: null`` = 不改方案(空串才是清除);批 2 起
+    方案不持绑定,范围闸只按模板定义比 —— null / 清除 / 切换都是模板
+    引用的 A(范围内)→ 200。"""
     sc = await _token_swap_scene(client, plate_mock, "tsc9", extra=(_C,))
-    combo_id = await _combo(client, sc, "tsc9", _C)
-    await _put_default_scheme(client, sc["h"], sc["sid"], combo_id=combo_id)
+    await _put_default_scheme(client, sc["h"], sc["sid"])
     await _subscribe(client, sc["h"], sc["tid"], None)
     url = f"/api/integration/tasks/{sc['tid']}"
     r = await client.patch(url, headers=_tok(sc["plain"]), json={"name": "只改名"})
@@ -277,20 +214,11 @@ async def test_save_gate_judges_only_the_scheme_that_will_take_effect(
                            json={"name": "带 null 改名", "schemeId": None})
     assert r.status_code == 200, r.text
     assert (r.json()["name"], r.json()["schemeId"]) == ("带 null 改名", None)
-    # 清除:回落默认方案 —— 默认方案绑了范围外的组合条目 → 422(不变)
+    # 清除:回落默认方案(无绑定)→ 模板比 → 200
     r = await client.patch(url, headers=_tok(sc["plain"]),
                            json={"schemeId": ""})
-    assert r.status_code == 422, r.text
-    assert r.json()["detail"]["code"] == "resource_not_allowed"
-    # 切换:核对的是目标方案(绑了范围外的条目)→ 422
-    z_bad = await _new_scheme(client, sc["h"], sc["sid"], "绑范围外",
-                              {_A: {"alias": _C}})
-    r = await client.patch(url, headers=_tok(sc["plain"]),
-                           json={"schemeId": z_bad})
-    assert r.status_code == 422, r.text
-    assert r.json()["detail"]["code"] == "resource_not_allowed"
-    # 显式选一个不带绑定的方案(范围内)→ 200;之后带 null 改名:保持它
-    z = await _new_scheme(client, sc["h"], sc["sid"], "无绑定", {})
+    assert r.status_code == 200, r.text
+    z = await _new_scheme(client, sc["h"], sc["sid"], "显式选的方案")
     r = await client.patch(url, headers=_tok(sc["plain"]), json={"schemeId": z})
     assert r.status_code == 200, r.text
     assert r.json()["schemeId"] == z

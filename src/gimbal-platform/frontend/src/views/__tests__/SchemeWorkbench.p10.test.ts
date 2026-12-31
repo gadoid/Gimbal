@@ -1,15 +1,15 @@
 /**
  * SchemeWorkbench — 第三步第四片 P10(页面稿 P10「运行方案工作台」;台账
- * §3.155):编辑区四段重排之后,壳怎么把参与者区、账户组合卡、待修复横幅、
- * 另存弹窗、内嵌生效预览接起来。
+ * §3.155):编辑区分段之后,壳怎么把参与者区、另存弹窗、内嵌生效预览接起来。
+ *
+ * **批 2(0086,剥离兼容层)**:账户组合卡、待修复横幅、兼容区随方案旧绑定
+ * 三件套退役 —— 相关接线用例一并下线;存留的是通用接线。
  *
  * 组件各自的行为在 components/schemes/__tests__ 里;这里只测接线:
- * - 四个分组各装什么;默认方案的数据与参数只有运行参数
+ * - 三个分组各装什么;默认方案的数据与参数只有运行参数
  * - 参与者区与生效预览按**已保存**的方案解析(脏了标 stale),凭证来源共用一个值
- * - 预览 / 修复报方案对不上(409 / 404)→ 重取方案表;草稿脏时不冲掉未保存的修改
- * - 组合卡只在项目开了组合能力时出现;「应用」只写草稿,随「保存」落库
- * - 待修复:横幅置顶、运行禁用、修复后重新解析
- * - 另存为方案:先过弹窗,确认才建;脏态闸在确认这一步
+ * - 预览报方案对不上(409 / 404)→ 重取方案表;草稿脏时不冲掉未保存的修改
+ * - 另存为方案:先过弹窗,确认才建;脏态闸在确认这一步(恒转新,无二选一)
  * - 保存体不回传读面事实
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -38,9 +38,6 @@ import SchemeDataSection from '@/components/schemes/SchemeDataSection.vue'
 import SchemeInjectionSection from '@/components/schemes/SchemeInjectionSection.vue'
 import SchemeRunParamsSection from '@/components/schemes/SchemeRunParamsSection.vue'
 import SchemeParticipantsSection from '@/components/schemes/SchemeParticipantsSection.vue'
-import SchemeComboCard from '@/components/schemes/SchemeComboCard.vue'
-import SchemeExecConfigSection from '@/components/schemes/SchemeExecConfigSection.vue'
-import SchemeLegacyBindingsSection from '@/components/schemes/SchemeLegacyBindingsSection.vue'
 
 const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', async (importOriginal) => {
@@ -76,24 +73,17 @@ const OPTS = { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe
 
 const DEFAULT: SchemeV2 = {
   schemeId: 'rs-001', schemeUid: 'u-1', name: '默认方案', isDefault: true, revision: 3,
-  repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
-  options: OPTS, compatKind: 'new', compatReasons: [],
+  repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [],
+  options: OPTS,
 }
-/** 「冒烟」自带服务绑定 —— 按后端的分类(改造计划 S10)是旧兼容方案;S11 起存量绑定区、
- *  组合卡、固定提示这些原编辑入口只在兼容区出,这份夹具照读面标成 compat */
 const A: SchemeV2 = {
   schemeId: 'rs-002', schemeUid: 'u-2', name: '冒烟', isDefault: false, revision: 7,
   repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [],
-  serviceBindings: { 'svc-a': { alias: 'a-uat' } }, options: OPTS,
-  compatKind: 'compat', compatReasons: ['bindings'],
+  options: OPTS,
 }
-const BLOCKED: SchemeV2 = {
-  ...A, repairStatus: 'blocked', repairReason: 'combo_cross_zone', compatReasons: ['bindings', 'blocked'],
-}
-const READY: SchemeV2 = { ...BLOCKED, repairStatus: 'ready', repairReason: null, revision: 8, compatReasons: ['bindings'] }
-/** 新方案(无三类绑定):S11 的「只显示数据、注入、运行参数与只读生效资源」落在它身上 */
+/** 批 2(0086):所有方案都是新形态 —— 绑定三件套不存在,只有数据与参数 */
 const FRESH: SchemeV2 = {
-  ...A, serviceBindings: {}, compatKind: 'new', compatReasons: [],
+  ...A,
 }
 
 const PARTICIPANTS: ScenarioParticipant[] = [
@@ -193,10 +183,7 @@ const previewCalls = () =>
   vi.mocked(runs.previewEffectiveConfig).mock.calls.map((c) => c[0] as PreviewRequest)
 const saveDisabled = (w: Wrapper) =>
   (w.find(tid('save-scheme')).element as HTMLButtonElement).disabled
-const putBody = () => vi.mocked(api.updateRunScheme).mock.calls.at(-1)?.[2] as Record<string, unknown>
 const patchBody = () => vi.mocked(api.editRunScheme).mock.calls.at(-1)?.[2] as unknown as Record<string, unknown>
-/** 兼容区的段题(改造计划 S11:原「执行选项」,只对旧兼容方案出) */
-const COMPAT_GROUP = '兼容区:固定与存量绑定(原编辑入口)'
 /** 把草稿弄脏:运行参数区改每行次数(所有方案可见、可编辑) */
 async function makeDirty(w: Wrapper) {
   await w.find(tid('param-nruns')).setValue('3')
@@ -209,8 +196,7 @@ function groupOf(w: Wrapper, comp: never): string | undefined {
 }
 /** 「冒烟」按这个方案发起时的预览入参(项目场景、个人凭证) */
 const A_PREVIEW_BODY = {
-  scenarioId: 'sc-wb', schemeId: 'rs-002',
-  serviceBindings: { 'svc-a': { alias: 'a-uat' } },
+  scenarioId: 'sc-wb', schemeId: 'rs-002', serviceBindings: {},
   credentialSource: 'personal',
   expectedRevision: 7, expectedSchemeUid: 'u-2',
 }
@@ -220,23 +206,17 @@ beforeEach(() => { push.mockClear() })
 afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = '' })
 
 describe('SchemeWorkbench — 四段重排(P10)', () => {
-  it('旧兼容方案:编辑区四个分组按序:数据与参数 / 参与者与组合 / 兼容区 / 生效预览,各装各的', async () => {
+  it('批 2(0086):编辑区三个分组按序:数据与参数 / 生效资源(只读)/ 生效预览', async () => {
     const w = await mountWb()
     expect(w.findAll('.wb-group').map((g) => g.find('.group-title').text()))
-      .toEqual(['数据与参数', '参与者与组合', COMPAT_GROUP, '生效预览'])
+      .toEqual(['数据与参数', '生效资源(只读)', '生效预览'])
     expect(groupOf(w, SchemeDataSection as never)).toBe('数据与参数')
     expect(groupOf(w, SchemeInjectionSection as never)).toBe('数据与参数')
     expect(groupOf(w, SchemeRunParamsSection as never)).toBe('数据与参数')
-    expect(groupOf(w, SchemeParticipantsSection as never)).toBe('参与者与组合')
-    expect(groupOf(w, SchemeComboCard as never)).toBe('参与者与组合')
-    expect(groupOf(w, SchemeExecConfigSection as never)).toBe(COMPAT_GROUP)
-    expect(groupOf(w, SchemeLegacyBindingsSection as never)).toBe(COMPAT_GROUP)
-    // 编辑类分区各进一个禁用容器(数据与参数 / 组合卡 / 兼容区);参与者区是
-    // 只读视图,不进
+    expect(groupOf(w, SchemeParticipantsSection as never)).toBe('生效资源(只读)')
+    // 兼容区 / 组合卡 / 存量绑定区已随方案旧绑定退役;唯一禁用容器 = 数据与参数
     const fieldsets = w.findAll('fieldset.wb-editor-body')
-    expect(fieldsets).toHaveLength(3)
-    const comboEl = w.findComponent(SchemeComboCard as never).element
-    expect(fieldsets.some((f) => f.element.contains(comboEl))).toBe(true)
+    expect(fieldsets).toHaveLength(1)
     const participants = w.find(tid('scheme-participants-section')).element
     expect(fieldsets.every((f) => !f.element.contains(participants))).toBe(true)
     expect(w.find(tid('preview-dialog')).exists()).toBe(false)   // 生效预览默认收起
@@ -251,9 +231,7 @@ describe('SchemeWorkbench — 四段重排(P10)', () => {
     expect(data.text()).toContain('默认方案不可编辑数据区')
     expect(data.find(tid('scheme-run-params-section')).exists()).toBe(true)
     expect(w.find(tid('scheme-participants-section')).exists()).toBe(true)
-    // 默认方案不带三类绑定 = 新方案:固定 / 存量绑定区不出,只出一行说明
-    expect(w.find(tid('scheme-exec-config-section')).exists()).toBe(false)
-    expect(w.find(tid('scheme-compat-notice')).exists()).toBe(false)
+    // 批 2:固定 / 存量绑定区已退役;只出一行说明
     expect(w.find(tid('scheme-new-no-bindings')).exists()).toBe(true)
     w.unmount()
   })
@@ -276,24 +254,23 @@ describe('SchemeWorkbench — 参与者区按已保存的方案解析', () => {
     w.unmount()
   })
 
-  it('场景没有声明参与者、项目开了组合 → 也解析一次(组合卡要写明身份与映射来自哪里)', async () => {
+  it('场景没有声明参与者(批 2:组合卡退役,不再为它多解析一次)', async () => {
     const w = await mountWb({ participants: [] })
     expect(w.find(tid('scheme-participants-none-declared')).exists()).toBe(true)
     expect(w.find(tid('scheme-participant-table')).exists()).toBe(false)
-    expect(previewCalls()).toHaveLength(1)
-    expect(w.find(tid('scheme-combo-unbound')).text()).toContain('身份与映射来自 跟随项目默认 · 常设')
+    expect(previewCalls()).toHaveLength(0)
     w.unmount()
   })
 
-  it('草稿脏了:参与者区标「保存后更新」;重取时仍按已保存的那一版解析(不带草稿里改过的绑定)', async () => {
+  it('草稿脏了:参与者区标「保存后更新」;重取时仍按已保存的那一版解析', async () => {
     const w = await mountWb()
-    await w.find(tid('binding-alias')).setValue('a-prod')     // 草稿里的绑定改了,没保存
+    await w.find(tid('param-nruns')).setValue('3')            // 草稿改了运行参数,没保存
     await settle()
     expect(w.find(tid('scheme-participants-stale')).text()).toContain('有未保存的修改')
     await w.find(tid('scheme-credential-source')).setValue('project')   // 触发重取
     await settle()
     const last = previewCalls().at(-1)!
-    expect(last.serviceBindings).toEqual({ 'svc-a': { alias: 'a-uat' } })   // 已保存的那一版,不是 a-prod
+    expect(last.serviceBindings).toEqual({})                 // 恒空(方案不带绑定)
     expect(last).not.toHaveProperty('execConfigId')
     w.unmount()
   })
@@ -357,14 +334,11 @@ describe('SchemeWorkbench — 参与者区按已保存的方案解析', () => {
     w.unmount()
   })
 
-  it('没有绑定的方案:存量绑定区的指引卡指向同一处(项目场景 → 项目的执行配置模块)', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, { ...A, serviceBindings: {} }] })
-    expect(w.find(tid('binding-pointer')).exists()).toBe(true)
-    expect(w.find(tid('binding-pointer-link')).attributes('href')).toBe('/projects/7/exec-configs')
+  it('批 2:存量绑定区已退役,没有指引卡;说明行指去执行配置', async () => {
+    const w = await mountWb({ schemes: [DEFAULT, { ...A }] })
+    expect(w.find(tid('binding-pointer')).exists()).toBe(false)
+    expect(w.find(tid('scheme-new-no-bindings')).exists()).toBe(true)
     w.unmount()
-    const personal = await mountWb({ schemes: [DEFAULT, { ...A, serviceBindings: {} }], projectId: null })
-    expect(personal.find(tid('binding-pointer-link')).attributes('href')).toBe('/profile/exec-configs')
-    personal.unmount()
   })
 
   it('「去维护执行配置」:项目没开执行配置模块 → 个人配置页', async () => {
@@ -374,10 +348,10 @@ describe('SchemeWorkbench — 参与者区按已保存的方案解析', () => {
     w.unmount()
   })
 
-  it('「去维护执行配置」:方案固定的是本人的个人配置 → 个人配置页', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, { ...A, execConfigId: 5 }] })
+  it('批 2:方案固定不再存在 —— 场景在项目里就总是去项目的执行配置模块', async () => {
+    const w = await mountWb({ schemes: [DEFAULT, { ...A }] })
     await w.find(tid('scheme-participants-manage')).trigger('click')
-    expect(push).toHaveBeenCalledWith('/profile/exec-configs')
+    expect(push).toHaveBeenCalledWith('/projects/7/exec-configs')
     w.unmount()
   })
 
@@ -396,235 +370,6 @@ describe('SchemeWorkbench — 参与者区按已保存的方案解析', () => {
   })
 })
 
-describe('SchemeWorkbench — 账户组合卡(旧模式的兼容路径)', () => {
-  it('项目开了组合能力 → 出组合卡;清单取一次;「应用推荐」只写草稿 → 保存的 PUT 体带 accountComboId', async () => {
-    const w = await mountWb()
-    expect(w.find(tid('scheme-combo-section')).exists()).toBe(true)
-    expect(combosApi.listAccountCombos).toHaveBeenCalledTimes(1)
-    // 只取原有组合(第四步第一片):参与者组合不能绑方案,选择器从取数这一步就不列它
-    expect(combosApi.listAccountCombos).toHaveBeenCalledWith(7, 'service_alias')
-    expect(saveDisabled(w)).toBe(true)
-    await w.find(tid('scheme-combo-apply-recommended')).trigger('click')
-    expect(saveDisabled(w)).toBe(false)
-    await w.find(tid('save-scheme')).trigger('click')
-    await settle()
-    expect(putBody()).toMatchObject({ accountComboId: 1 })
-    w.unmount()
-  })
-
-  it('组合卡未绑定 → 写明身份与映射来自哪里(参与者区解析出的结论;方案固定了就是固定的那一套)', async () => {
-    const w = await mountWb()
-    expect(w.find(tid('scheme-combo-unbound')).text()).toContain('身份与映射来自 跟随项目默认 · 常设')
-    w.unmount()
-    const pinned = await mountWb({ schemes: [DEFAULT, { ...A, execConfigId: 5 }] })
-    expect(pinned.find(tid('scheme-combo-unbound')).text()).toContain('身份与映射来自 方案固定 · 我的 SIT')
-    pinned.unmount()
-  })
-
-  it('项目没开组合能力 → 不出组合卡,也不取清单', async () => {
-    const w = await mountWb({ comboCap: false })
-    expect(w.find(tid('scheme-combo-section')).exists()).toBe(false)
-    expect(combosApi.listAccountCombos).not.toHaveBeenCalled()
-    w.unmount()
-  })
-
-  it('项目上下文取不到 → 不出组合卡;参与者区、保存照常(不因一块取数失败整页不可用)', async () => {
-    const w = await mountWb({ ctxFails: true })
-    expect(w.find(tid('scheme-combo-section')).exists()).toBe(false)
-    expect(w.find(tid('scheme-participant-table')).exists()).toBe(true)
-    expect(w.find(tid('save-scheme')).exists()).toBe(true)
-    w.unmount()
-  })
-
-  it('组合清单读失败 → 组合卡报错(不是「项目没有组合」);重试再取', async () => {
-    const w = await mountWb({ combosFail: true })
-    expect(w.find(tid('scheme-combo-error')).text()).toContain('网关超时')
-    expect(w.find(tid('scheme-combo-empty')).exists()).toBe(false)
-    expect(w.find(tid('scheme-combo-recommended')).exists()).toBe(false)   // 读失败时不推荐
-    await w.find(tid('scheme-combo-retry')).trigger('click')
-    await settle()
-    expect(combosApi.listAccountCombos).toHaveBeenCalledTimes(2)
-    expect(w.find(tid('scheme-combo-error')).exists()).toBe(false)
-    expect(w.find(tid('scheme-combo-recommended')).exists()).toBe(true)
-    w.unmount()
-  })
-
-  it('方案引用了组合而项目没开组合 → 一句说明,不让引用悄悄不可见', async () => {
-    const w = await mountWb({ comboCap: false, schemes: [DEFAULT, { ...A, accountComboId: 42 }] })
-    expect(w.find(tid('scheme-combo-unavailable')).text()).toContain('组合 #42')
-    expect(w.find(tid('scheme-combo-unavailable')).text()).toContain('没有启用账户组合')
-    w.unmount()
-  })
-
-  it('「在项目配置里管理」→ 执行配置中心的「账户组合」页签(改造计划 S06 并入;旧模块路径由守卫改写)', async () => {
-    const w = await mountWb()
-    await w.find(tid('scheme-combo-manage')).trigger('click')
-    expect(push).toHaveBeenCalledWith('/projects/7/exec-configs?tab=combos')
-    w.unmount()
-  })
-
-  it('左栏:引用了账户组合的方案出「组合 · 某某」', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, { ...A, accountComboId: 1 }] })
-    const items = w.findAll(tid('scheme-item'))
-    expect(items[0]!.find(tid('scheme-item-combo')).exists()).toBe(false)
-    expect(items[1]!.find(tid('scheme-item-combo')).text()).toBe('组合 · 全员 UAT')
-    w.unmount()
-  })
-})
-
-describe('SchemeWorkbench — 待修复方案', () => {
-  it('待修复:左栏与编辑头出标识、横幅置顶说原因、运行禁用、不出组合卡、不解析预览', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, BLOCKED] })
-    expect(w.findAll(tid('scheme-item'))[1]!.find(tid('scheme-item-blocked')).text()).toBe('待修复')
-    expect(w.find(tid('scheme-editor-blocked')).text()).toBe('待修复')
-    expect(w.find(tid('scheme-repair-banner')).exists()).toBe(true)
-    expect(w.find(tid('scheme-repair-reason')).text()).toContain('别的项目或空间')
-    const run = w.find(tid('run-scheme')).element as HTMLButtonElement
-    expect(run.disabled).toBe(true)
-    expect(run.title).toContain('方案待修复')
-    expect(w.find(tid('scheme-combo-section')).exists()).toBe(false)
-    expect(w.find(tid('scheme-preview-blocked')).exists()).toBe(true)
-    expect(w.find(tid('scheme-preview-toggle')).exists()).toBe(false)
-    expect(w.find(tid('scheme-participants-blocked')).exists()).toBe(true)
-    expect(runs.previewEffectiveConfig).not.toHaveBeenCalled()
-    w.unmount()
-  })
-
-  it('换绑修复:带读取时的修订 → 重取方案表 → 横幅消失、可运行、生效预览展开重新解析', async () => {
-    const ok = vi.spyOn(toast, 'success').mockReturnValue(undefined as never)
-    const rebind = vi.spyOn(api, 'rebindSchemeCombo').mockResolvedValue(READY)
-    const w = await mountWb({ schemes: [DEFAULT, BLOCKED], schemesLater: [DEFAULT, READY] })
-    expect(w.find(tid('scheme-participants-blocked')).exists()).toBe(true)
-    await w.find(tid('scheme-repair-pick')).setValue('2')
-    await w.find(tid('scheme-repair-rebind')).trigger('click')
-    await settle()
-    expect(rebind).toHaveBeenCalledWith('sc-wb', 'rs-002', { comboId: 2, expectedRevision: 7 })
-    expect(api.listRunSchemes).toHaveBeenCalledTimes(2)
-    expect(w.find(tid('scheme-repair-banner')).exists()).toBe(false)
-    expect((w.find(tid('run-scheme')).element as HTMLButtonElement).disabled).toBe(false)
-    // 修复后重新预检:参与者区按新行解析 + 生效预览自动展开
-    expect(w.find(tid('preview-dialog')).exists()).toBe(true)
-    expect(previewCalls().length).toBeGreaterThanOrEqual(2)
-    expect(ok).toHaveBeenCalledWith('方案已修复')
-    w.unmount()
-  })
-
-  it('确认无组合:带修订与理由 → 重取方案表 → 回到可用', async () => {
-    const confirm = vi.spyOn(api, 'confirmSchemeNoCombo').mockResolvedValue(READY)
-    const w = await mountWb({ schemes: [DEFAULT, BLOCKED], schemesLater: [DEFAULT, READY] })
-    await w.find(tid('scheme-repair-confirm-toggle')).trigger('click')
-    await w.find(tid('scheme-repair-reason-input')).setValue('改用执行配置')
-    await w.find(tid('scheme-repair-confirm')).trigger('click')
-    await settle()
-    expect(confirm).toHaveBeenCalledWith('sc-wb', 'rs-002', { expectedRevision: 7, reason: '改用执行配置' })
-    expect(api.listRunSchemes).toHaveBeenCalledTimes(2)
-    expect(w.find(tid('scheme-repair-banner')).exists()).toBe(false)
-    w.unmount()
-  })
-
-  it('修复被判版本冲突 → 重取方案表并提示;仍待修复(以库里的为准)', async () => {
-    const err = vi.spyOn(toast, 'error').mockReturnValue(undefined as never)
-    vi.spyOn(api, 'rebindSchemeCombo')
-      .mockRejectedValue(new ApiError(409, 'scheme_revision_conflict', '方案版本不一致'))
-    const w = await mountWb({
-      schemes: [DEFAULT, BLOCKED], schemesLater: [DEFAULT, { ...BLOCKED, revision: 9 }],
-    })
-    await w.find(tid('scheme-repair-pick')).setValue('1')
-    await w.find(tid('scheme-repair-rebind')).trigger('click')
-    await settle()
-    expect(api.listRunSchemes).toHaveBeenCalledTimes(2)
-    expect(err).toHaveBeenCalledWith('方案已被他人修改,已刷新为最新内容')
-    expect(w.find(tid('scheme-repair-banner')).exists()).toBe(true)
-    expect(w.find(tid('scheme-repair-banner')).text()).toContain('修订 9')
-    w.unmount()
-  })
-
-  it('两个方案都待修复:切换后横幅整件重挂 —— 为上一个挑的组合 / 展开的确认不串到下一个(评审 P1-01)', async () => {
-    const BLOCKED2: SchemeV2 = {
-      ...BLOCKED, schemeId: 'rs-003', schemeUid: 'u-3', name: '另一案',
-      revision: 5, serviceBindings: {},
-    }
-    const rebind = vi.spyOn(api, 'rebindSchemeCombo')
-      .mockResolvedValue({ ...BLOCKED2, repairStatus: 'ready', revision: 6 })
-    const w = await mountWb({ schemes: [DEFAULT, BLOCKED, BLOCKED2] })
-    // 在 rs-002 上:挑组合 #2、展开确认并写了理由 —— 都不提交
-    await w.find(tid('scheme-repair-pick')).setValue('2')
-    await w.find(tid('scheme-repair-confirm-toggle')).trigger('click')
-    await w.find(tid('scheme-repair-reason-input')).setValue('组合已迁走')
-    // 切到同样待修复的 rs-003:重挂后的横幅是一张白纸
-    await w.findAll(tid('scheme-item'))[2]!.trigger('click')
-    await settle()
-    expect((w.find(tid('scheme-repair-pick')).element as HTMLSelectElement).value).toBe('')
-    expect(w.find(tid('scheme-repair-confirm-box')).exists()).toBe(false)
-    expect(w.find(tid('scheme-repair-banner')).text()).toContain('修订 5')
-    // 修复动作落在 rs-003:带它自己的修订,不是 rs-002 那一份
-    await w.find(tid('scheme-repair-pick')).setValue('1')
-    await w.find(tid('scheme-repair-rebind')).trigger('click')
-    await settle()
-    expect(rebind).toHaveBeenCalledWith('sc-wb', 'rs-003', { comboId: 1, expectedRevision: 5 })
-    w.unmount()
-  })
-
-  it('修复请求在途切去别的方案:回包行 ≠ 当前选中 —— 不冒「已修复」、不展开预览,只静默重取(评审 P1-01)', async () => {
-    const ok = vi.spyOn(toast, 'success').mockReturnValue(undefined as never)
-    let resolveRebind: (v: SchemeV2) => void = () => {}
-    vi.spyOn(api, 'rebindSchemeCombo')
-      .mockImplementation(() => new Promise<SchemeV2>((res) => { resolveRebind = res }))
-    const BLOCKED2: SchemeV2 = {
-      ...BLOCKED, schemeId: 'rs-003', schemeUid: 'u-3', name: '另一案',
-      revision: 5, serviceBindings: {},
-    }
-    const w = await mountWb({ schemes: [DEFAULT, BLOCKED, BLOCKED2] })
-    await w.find(tid('scheme-repair-pick')).setValue('2')
-    await w.find(tid('scheme-repair-rebind')).trigger('click')
-    // rs-002 的修复请求还在途,切到 rs-003
-    await w.findAll(tid('scheme-item'))[2]!.trigger('click')
-    await settle()
-    resolveRebind(READY)   // rs-002 修好了
-    await settle()
-    // 方案表静默重取(rs-002 的新行要到位),但 rs-003 不冒领这次修复
-    expect(api.listRunSchemes).toHaveBeenCalledTimes(2)
-    expect(ok).not.toHaveBeenCalled()
-    expect(w.find(tid('preview-dialog')).exists()).toBe(false)
-    expect(w.find(tid('scheme-repair-banner')).exists()).toBe(true)   // rs-003 仍待修复
-    w.unmount()
-  })
-
-  it('草稿脏着:横幅不给修复动作,说明先保存或放弃;放弃后恢复', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, BLOCKED] })
-    await makeDirty(w)
-    expect(w.find(tid('scheme-repair-pick')).exists()).toBe(false)
-    expect(w.find(tid('scheme-repair-deferred')).text()).toContain('先「保存」或「放弃」')
-    expect(w.find(tid('scheme-repair-reason')).text()).not.toContain('有编辑权限的成员')
-    await w.find(tid('discard-scheme')).trigger('click')
-    await settle()
-    expect(w.find(tid('scheme-repair-pick')).exists()).toBe(true)
-    expect(w.find(tid('scheme-repair-deferred')).exists()).toBe(false)
-    w.unmount()
-  })
-
-  it('只读(edit=false):横幅只说明怎么修,没有修复动作', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, BLOCKED], caps: { edit: false, run: true } })
-    expect(w.find(tid('scheme-repair-reason')).text()).toContain('有编辑权限的成员可以在这里修复')
-    expect(w.find(tid('scheme-repair-pick')).exists()).toBe(false)
-    expect(w.find(tid('scheme-repair-deferred')).exists()).toBe(false)
-    w.unmount()
-  })
-
-  it('只读可跑(edit=false, run=true):参与者区不在禁用容器里 —— 能换凭证来源、能解析生效预览;组合卡只看不操作', async () => {
-    const w = await mountWb({ caps: { edit: false, run: true } })
-    expect((w.find(tid('scheme-credential-source')).element as HTMLSelectElement).disabled).toBe(false)
-    expect(w.findAll('fieldset.wb-editor-body').every((f) => f.attributes('disabled') !== undefined)).toBe(true)
-    expect(w.find(tid('scheme-combo-pick')).exists()).toBe(false)
-    await w.find(tid('scheme-credential-source')).setValue('project')
-    await w.find(tid('scheme-preview-toggle')).trigger('click')
-    await settle()
-    expect(w.find(tid('preview-dialog')).exists()).toBe(true)
-    expect(previewCalls().at(-1)).toMatchObject({ credentialSource: 'project' })
-    w.unmount()
-  })
-})
-
 describe('SchemeWorkbench — 另存为方案', () => {
   const itemTexts = () => [...document.body.querySelectorAll(tid('scheme-saveas-item'))].map((e) => e.textContent)
   const confirmSaveAs = async () => {
@@ -633,33 +378,29 @@ describe('SchemeWorkbench — 另存为方案', () => {
   }
   const nameInput = () => q('scheme-saveas-name') as HTMLInputElement
 
-  it('左栏操作只打开弹窗;旧兼容方案二选一、没选不能确认(S11);选「保留兼容」列出六样,确认才建、选中新副本', async () => {
+  it('左栏操作只打开弹窗;批 2:没有二选一,清单恒三样,确认才建、选中新副本', async () => {
     const ok = vi.spyOn(toast, 'success').mockReturnValue(undefined as never)
-    const PINNED: SchemeV2 = { ...A, execConfigId: 1, accountComboId: 1, compatReasons: ['pin', 'combo', 'bindings'] }
-    const COPY = { ...PINNED, schemeId: 'rs-009', schemeUid: 'u-9', name: '冒烟 副本' }
+    const COPY = { ...A, schemeId: 'rs-009', schemeUid: 'u-9', name: '冒烟 副本' }
     const create = vi.spyOn(api, 'createRunScheme').mockResolvedValue(COPY)
-    const w = await mountWb({ schemes: [DEFAULT, PINNED], schemesLater: [DEFAULT, PINNED, COPY] })
-    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...PINNED })
+    const w = await mountWb({ schemes: [DEFAULT, A], schemesLater: [DEFAULT, A, COPY] })
+    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...A })
     await settle()
     expect(create).not.toHaveBeenCalled()                       // 没确认不建
     expect(nameInput().value).toBe('冒烟 副本')
-    // 还没选方式:确认键不可点,清单按转新只列三样
-    expect((q('scheme-saveas-confirm') as HTMLButtonElement).disabled).toBe(true)
+    // 没有方式选择;清单恒三样(数据 / 注入 / 运行参数),确认键可点
+    expect(q('scheme-saveas-mode')).toBeNull()
     expect(itemTexts()).toEqual(['全量基线', '无', '运行全部步骤 · 每行 1 次 · 并发 1'])
-    await new DOMWrapper(q('scheme-saveas-mode-keep')!).setValue()
-    await settle()
-    expect(itemTexts()).toEqual([
-      '全量基线', '无', '1 条', '运行全部步骤 · 每行 1 次 · 并发 1', '「常设」', '「全员 UAT」',
-    ])
+    expect((q('scheme-saveas-confirm') as HTMLButtonElement).disabled).toBe(false)
     await confirmSaveAs()
     expect(create).toHaveBeenCalledTimes(1)
     const [sid, body] = create.mock.calls[0]! as [string, Record<string, unknown>]
     expect(sid).toBe('sc-wb')
-    // 保留兼容:副本带走固定与组合引用(v0.27 落地时定的差别;绑定同一做法)
-    expect(body).toMatchObject({ name: '冒烟 副本', execConfigId: 1, accountComboId: 1 })
-    for (const k of READ_ONLY_FACTS) expect(body).not.toHaveProperty(k)
+    expect(body).toMatchObject({ name: '冒烟 副本' })
+    for (const k of [...READ_ONLY_FACTS, 'execConfigId', 'accountComboId', 'serviceBindings']) {
+      expect(body).not.toHaveProperty(k)
+    }
     expect(w.find('.scheme-item.selected').text()).toContain('冒烟 副本')
-    expect(ok).toHaveBeenCalledWith('已另存为方案(保留兼容)')
+    expect(ok).toHaveBeenCalledWith('已另存为新方案')
     w.unmount()
   })
 
@@ -807,23 +548,20 @@ describe('SchemeWorkbench — 「运行此方案」带上工作台里选的凭�
 })
 
 describe('SchemeWorkbench — 组合能力迟到(评审整改;台账 §3.156)', () => {
-  it('场景没声明参与者、项目上下文晚于方案回来:能力没回之前不解析;回了之后补解析一次,组合卡写明来源', async () => {
+  it('场景没声明参与者、项目上下文晚于方案回来(批 2:组合卡退役,上下文迟到不再触发补解析)', async () => {
     let resolveCtx!: (v: unknown) => void
     const w = await mountWb({
       participants: [],
       ctxLater: () => new Promise((r) => { resolveCtx = r }),
     })
     expect(w.find(tid('scheme-participants-none-declared')).exists()).toBe(true)
-    expect(runs.previewEffectiveConfig).not.toHaveBeenCalled()        // 没有声明、要不要来源还不知道
+    expect(runs.previewEffectiveConfig).not.toHaveBeenCalled()
     expect(combosApi.listAccountCombos).not.toHaveBeenCalled()
-    expect(w.find(tid('scheme-combo-section')).exists()).toBe(false)
 
     resolveCtx({ ...PROJECT_CTX, capabilities: { account_combo: true, project_exec_config: true } })
     await settle()
-    expect(combosApi.listAccountCombos).toHaveBeenCalledTimes(1)
-    expect(w.find(tid('scheme-combo-section')).exists()).toBe(true)
-    expect(previewCalls()).toHaveLength(1)                            // 迟到之后补上的那一次
-    expect(w.find(tid('scheme-combo-unbound')).text()).toContain('身份与映射来自 跟随项目默认 · 常设')
+    expect(combosApi.listAccountCombos).not.toHaveBeenCalled()
+    expect(previewCalls()).toHaveLength(0)
     w.unmount()
   })
 })
@@ -878,15 +616,15 @@ describe('SchemeWorkbench — 保存体与生效预览', () => {
     w.unmount()
   })
 
-  it('草稿脏着打开预览 → 仍按已保存的方案解析(不带草稿里改过的绑定)', async () => {
+  it('草稿脏着打开预览 → 仍按已保存的方案解析', async () => {
     const w = await mountWb()
-    await w.find(tid('binding-alias')).setValue('a-prod')
+    await w.find(tid('param-nruns')).setValue('3')
     await settle()
     const before = previewCalls().length
     await w.find(tid('scheme-preview-toggle')).trigger('click')
     await settle()
     expect(previewCalls()).toHaveLength(before + 1)
-    expect(previewCalls().at(-1)).toEqual(A_PREVIEW_BODY)   // a-uat,不是 a-prod
+    expect(previewCalls().at(-1)).toEqual(A_PREVIEW_BODY)
     w.unmount()
   })
 
@@ -900,24 +638,6 @@ describe('SchemeWorkbench — 保存体与生效预览', () => {
     await settle()
     expect(vi.mocked(api.listRunSchemes).mock.calls.length).toBe(before + 1)
     expect(err).toHaveBeenCalledWith('方案已被他人修改,已刷新为最新内容')
-    w.unmount()
-  })
-})
-
-describe('SchemeWorkbench — 固定个人配置的「共享」提示按项目种类判(自评审整改,台账 §3.169)', () => {
-  const PIN_PERSONAL = { schemes: [DEFAULT, { ...A, execConfigId: 5 }] }   // 5 = 本人的个人配置
-
-  it('协作项目:方案固定了本人的个人配置 → 提示其他执行人可能无法使用', async () => {
-    const w = await mountWb({ ...PIN_PERSONAL })
-    expect(w.find(tid('scheme-exec-config-section')).exists()).toBe(true)
-    expect(w.find(tid('scheme-pin-personal-warn')).exists()).toBe(true)
-    w.unmount()
-  })
-
-  it('私有空间(个人场景的缺省归属):同样固定个人配置,不提示', async () => {
-    const w = await mountWb({ ...PIN_PERSONAL, kind: 'private' })
-    expect(w.find(tid('scheme-exec-config-section')).exists()).toBe(true)
-    expect(w.find(tid('scheme-pin-personal-warn')).exists()).toBe(false)
     w.unmount()
   })
 })
@@ -1001,35 +721,18 @@ describe('本次执行配置的初值 = 场景所属项目的工作选择(改造
     w.unmount()
   })
 
-  it('旧兼容方案(带固定配置 / 组合 / 绑定)不套工作选择:初值按跟随(用它自己的条件);改选先确认(S11)、仍是「仅本次」', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, { ...A, compatKind: 'compat', compatReasons: ['pin'], execConfigId: 1 }] })
+  it('批 2:所有方案都套工作选择(没有旧兼容方案的例外与改选确认)', async () => {
+    const w = await mountWb({ schemes: [DEFAULT, { ...A }] })
     useProjectStore().setWorkingChoice(7, '5')
     await settle()
-    expect(pickerValue(w), '跟随:方案固定了(1)就用它自己的').toBe('')
-    expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(false)
-    vi.mocked(confirmAction).mockClear()
-    await w.get(tid('scheme-temporary-config')).setValue('5')
-    await settle()
-    // 在旧兼容方案上显式改选 = 用户明确动作:先问一句(不让工作偏好默默盖过它自己的条件)
-    expect(confirmAction).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(confirmAction).mock.calls[0]![0]).toContain('固定了执行配置')
     expect(pickerValue(w)).toBe('5')
+    vi.mocked(confirmAction).mockClear()
+    await w.get(tid('scheme-temporary-config')).setValue('1')
+    await settle()
+    // 不再弹「在旧兼容方案上改选执行配置」的确认
+    expect(confirmAction).not.toHaveBeenCalled()
+    expect(pickerValue(w)).toBe('1')
     expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(true)
-    w.unmount()
-  })
-
-  it('旧兼容方案上改选、取消确认 → 保持跟随(方案自己的条件),预览不变', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, { ...A, compatKind: 'compat', compatReasons: ['pin'], execConfigId: 1 }] })
-    useProjectStore().setWorkingChoice(7, '5')
-    await settle()
-    const before = previewCalls().length
-    vi.mocked(confirmAction).mockClear().mockResolvedValueOnce(false)
-    await w.get(tid('scheme-temporary-config')).setValue('5')
-    await settle()
-    expect(confirmAction).toHaveBeenCalledTimes(1)
-    expect(pickerValue(w)).toBe('')
-    expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(false)
-    expect(previewCalls().length).toBe(before)
     w.unmount()
   })
 
@@ -1070,7 +773,7 @@ describe('切换本次执行配置前先看哪些调整会失效(改造计划 S0
     await settle()
     expect(probe).toHaveBeenCalledTimes(1)
     expect(probe.mock.calls[0][0][0] as PrecheckItem).toMatchObject({
-      scenarioId: 'sc-wb', schemeId: 'rs-002', execConfigId: 1,
+      scenarioId: 'sc-wb', schemeId: 'rs-002',
       serviceBindings: {}, credentialSource: 'personal',
       participantOverrides: [TEMP],
       expectedRevision: 7, expectedSchemeUid: 'u-2',

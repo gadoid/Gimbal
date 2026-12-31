@@ -573,12 +573,6 @@ export interface CompositionMemberIn {
   scenarioId: unknown
 }
 
-// confirm_no_combo:明确确认无组合语义并提供理由(审计留痕)。
-export interface ConfirmNoComboIn {
-  expectedRevision: number
-  reason: unknown
-}
-
 export interface ConstantEntryCreateIn {
   description?: unknown
   entry_kind: "literal" | "generator"
@@ -1037,6 +1031,7 @@ export interface GraphSpec {
 
 // C5:编排单元 —— 一个平台场景在 graph 里的一个节点。
 export interface GraphUnitSpec {
+  execConfigId?: number | null
   injectionEntryIds?: Array<unknown>
   inputs?: Record<string, unknown>
   map?: Record<string, unknown>
@@ -1844,14 +1839,6 @@ export interface ReadIn {
   ids?: Array<number> | null
 }
 
-// rebind_combo:指定合法同区组合。目标组合的绑定授权在服务层复核
-// (存在 ∧ 可读 ∧ 同区);候选组合错误按 §20.3 脱敏(不可读 = 不存在,
-// 统一 404/422,不成为存在性探针)。
-export interface RebindComboIn {
-  comboId: number
-  expectedRevision: number
-}
-
 export interface RefBehavior {
   cells: Record<string, RefCell>
   frozenIn: Array<unknown>
@@ -2101,29 +2088,23 @@ export interface RunResponse {
 // 场景级运行方案(工作台一等实体,plate 零感知,spec §4)。
 // 
 // /run-schemes CRUD(方案唯一读写面)的请求/响应 wire 契约;
-// isDefault/options(M10 RunOptions)为工作台键。
+// isDefault/options(M10 RunOptions)为工作台键。批 2 起旧绑定三字段
+// 退役,带字面 → 422 指路。
 export interface RunScheme {
-  accountComboId?: number | null
   dataSetIds?: Array<unknown>
   dataSetSelection?: Array<DataSetSelection>
-  execConfigId?: number | null
   expectedRevision?: number | null
   injectionEntryIds?: Array<unknown>
   isDefault?: boolean
   logSub?: unknown
   name: unknown
   options?: Record<string, unknown>
-  serviceBindings?: Record<string, ServiceBinding>
 }
 
 // 方案读面响应模型(0071:从通用 object 改为带字段;payload
 // 投影的 options 形状随行,extra 放行)。schemeUid 是身份比较的
 // 唯一键(§11.5)。
 export interface RunSchemeOut {
-  accountComboId?: number | null
-  compatKind: "new" | "compat"
-  compatReasons?: Array<"pin" | "combo" | "bindings" | "blocked">
-  execConfigId?: number | null
   isDefault: boolean
   name: unknown
   repairReason?: unknown | null
@@ -2856,6 +2837,7 @@ export interface _CarryEntryValue {
 
 export interface _SuiteRunIn {
   credentialSource?: "personal" | "project" | null
+  execConfigId?: number | null
   only?: Array<unknown>
   participantOverrides?: Record<string, Array<ParticipantOverride>> | null
   toNode?: unknown | null

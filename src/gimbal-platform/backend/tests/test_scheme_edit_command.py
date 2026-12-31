@@ -1,18 +1,15 @@
-"""新编辑命令与兼容分类(改造计划 S10「新旧方案编辑」的后端一片;台账 §3.194)。
+"""新编辑命令(改造计划 S10「新旧方案编辑」的后端一片;台账 §3.194)。
 
 整稿 PUT 的隐患:界面隐藏绑定字段后照旧整稿提交,旧绑定就被清掉。S10 后端
-先行,两件事:
+先行。批 2(0086)起方案旧绑定三件套(固定配置 / 直绑组合 / 服务绑定)
+随列剥除,**兼容分类下线**:读面不再有 compatKind / compatReasons,所有
+方案都是新形态(绑定请写在执行配置行)。
 
-* **兼容分类** —— 方案读面每次按行上**实际存储的值**重新识别:``new``
-  (无固定配置 / 直绑组合 / 服务绑定,且 ``ready``)或 ``compat``(带
-  ``compatReasons``:pin / combo / bindings / blocked)。不落库、不重写数据;
-  旧客户端写回绑定,下一次读取就是 compat,清掉又回 new。
-* **新编辑命令** ``PATCH …/run-schemes/{scheme_id}`` —— 只收白名单字段
-  (名称、数据行选择、断言注入、运行选项),必带 ``expectedSchemeUid`` +
-  ``expectedRevision``;绑定三字段与别的字段 422 点名、不落库;只改给到的
-  字段,旧绑定(三类及混合形态)原值保留,修订 +1,审计行来源 ``edit``
-  (严格同事务);默认方案的数据限制不变 —— 想给默认方案塞名称 / 数据 /
-  注入就 422 点名,不悄悄丢。
+存留的是**新编辑命令** ``PATCH …/run-schemes/{scheme_id}`` —— 只收白名单
+字段(名称、数据行选择、断言注入、运行选项),必带 ``expectedSchemeUid`` +
+``expectedRevision``;没开放的字段 422 点名、不落库;只改给到的字段,
+修订 +1,审计行来源 ``edit``(严格同事务);默认方案的数据限制不变 ——
+想给默认方案塞名称 / 数据 / 注入就 422 点名,不悄悄丢。
 
 旧整稿 PUT 的语义不变(既有用例钉着);访问日志对账把 PATCH 归到 ``edit``
 (与整稿 PUT 分开数)。界面一侧在 S11。
@@ -25,12 +22,10 @@ import pytest
 from app.services import scheme_store, scheme_write_audit
 
 from .helpers import register_and_login
-from .test_access_tokens import _user_id
-from .test_precheck_dispatch_consistency import SVC, _config, _t21_pair
+from .test_precheck_dispatch_consistency import _t21_pair
 from .test_scheme_exec_config_pin import _body, _scheme_row
-from .test_scheme_write_audit import _audit_rows, _blocked_scheme, _combo_id, _timeline
+from .test_scheme_write_audit import _audit_rows, _timeline
 
-_FLAGS_ALL = ("pin", "combo", "bindings")
 _DS = [{"datasetId": "ds-1", "rowIndexes": [0, 2]}]
 _OPTS = {"step_from": None, "step_to": None, "n_runs": 3, "parallel": 2,
          "subscribe": None}
@@ -46,70 +41,22 @@ def _ev(scheme: dict, revision: int | None = None) -> dict:
             else revision}
 
 
-async def _bound_scheme(client, h, sid: str, name: str, *, cfg: int,
-                        combo: int) -> dict:
-    """带齐三类绑定的方案(混合形态)。"""
-    r = await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h,
-                          json=_body(name, execConfigId=cfg,
-                                     accountComboId=combo,
-                                     serviceBindings={SVC: {"alias": "t21-a"}}))
-    assert r.status_code == 201, r.text
-    return r.json()
-
-
 async def _listed(client, h, sid: str) -> dict[str, dict]:
     lst = (await client.get(f"/api/scenarios/{sid}/run-schemes",
                             headers=h)).json()
     return {x["schemeId"]: x for x in lst}
 
 
-# ── 兼容分类 ────────────────────────────────────────────────────
-
-
-async def test_read_face_classifies_schemes_by_stored_bindings(client):
-    """读面每次按存储值重新识别:无绑定且就绪 = new;带绑定 / 待修复 = compat
-    并点名原因;清掉绑定下一次读取就回 new(不落库、不重写)。"""
-    h, sid, default = await _t21_pair(client, "s10_kind", "sc-s10-kind")
-    uid = await _user_id("s10_kind")
-    cfg = await _config(uid, [{"service": SVC, "aliases": ["t21-a"]}])
-    combo = await _combo_id(client, h, uid, "分类组合")
-    mixed = await _bound_scheme(client, h, sid, "混合", cfg=cfg, combo=combo)
-    assert mixed["compatKind"] == "compat"
-    assert mixed["compatReasons"] == ["pin", "combo", "bindings"]
-
-    by_id = await _listed(client, h, sid)
-    assert by_id[default]["compatKind"] == "new"
-    assert by_id[default]["compatReasons"] == []
-    assert by_id[mixed["schemeId"]]["compatReasons"] == list(_FLAGS_ALL)
-
-    url = _url(sid, mixed["schemeId"])
-    # 旧客户端整稿 PUT 写回:只剩组合 → 只点名 combo;全清 → 回 new
-    r = await client.put(url, headers=h, json=_body("混合", accountComboId=combo))
-    assert r.status_code == 200, r.text
-    assert (r.json()["compatKind"], r.json()["compatReasons"]) == ("compat", ["combo"])
-    r = await client.put(url, headers=h, json=_body("混合", accountComboId=None))
-    assert r.status_code == 200, r.text
-    assert (r.json()["compatKind"], r.json()["compatReasons"]) == ("new", [])
-
-    # 待修复:即便三类绑定都空,也是 compat(先修复,不进新界面)
-    blocked = await _blocked_scheme(client, h, uid, sid, "待修")
-    by_id = await _listed(client, h, sid)
-    assert by_id[blocked]["compatKind"] == "compat"
-    assert by_id[blocked]["compatReasons"] == ["blocked"]
-
-
 # ── 新编辑命令 ──────────────────────────────────────────────────
 
 
-async def test_edit_changes_only_given_fields_and_keeps_bindings(client):
-    """混合形态方案:改名、改数据行、改注入、改选项一次提交;绑定三类原值
-    保留、分类不变;再只改选项,别的字段不动;每次修订 +1、审计来源 edit
-    且前后标记相同(绑定没动也是一次成功写入)。"""
+async def test_edit_changes_only_given_fields(client):
+    """方案:改名、改数据行、改注入、改选项一次提交;再只改选项,别的字段
+    不动;每次修订 +1、审计来源 edit(成功写入)。批 2 起绑定三字段
+    已退役,不再出现在响应里。"""
     h, sid, _default = await _t21_pair(client, "s10_edit", "sc-s10-edit")
-    uid = await _user_id("s10_edit")
-    cfg = await _config(uid, [{"service": SVC, "aliases": ["t21-a"]}])
-    combo = await _combo_id(client, h, uid, "编辑组合")
-    made = await _bound_scheme(client, h, sid, "原名", cfg=cfg, combo=combo)
+    made = (await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h,
+                              json=_body("原名"))).json()
     baseline = _timeline(await _audit_rows())
     url = _url(sid, made["schemeId"])
 
@@ -122,11 +69,12 @@ async def test_edit_changes_only_given_fields_and_keeps_bindings(client):
     assert out["dataSetSelection"] == _DS
     assert out["injectionEntryIds"] == ["inj-1"]
     assert out["options"] == _OPTS
-    assert out["execConfigId"] == cfg and out["accountComboId"] == combo
-    assert out["serviceBindings"] == {SVC: {"alias": "t21-a"}}
     assert out["revision"] == made["revision"] + 1
-    assert out["compatKind"] == "compat"
-    assert out["compatReasons"] == list(_FLAGS_ALL)
+    # 批 2(0086):读面不再下发 compatKind / compatReasons / 绑定字段
+    assert "compatKind" not in out and "compatReasons" not in out
+    assert "execConfigId" not in out and "accountComboId" not in out
+    # RunSchemeOut extra=allow:payload 残留键不投影,响应不含绑定面
+    assert not any(k in out for k in ("serviceBindings", "compatKind"))
 
     r = await client.patch(url, headers=h, json={
         **_ev(out), "options": {**_OPTS, "n_runs": 5}})
@@ -140,33 +88,31 @@ async def test_edit_changes_only_given_fields_and_keeps_bindings(client):
     rows = (await _audit_rows())[len(baseline):]
     assert _timeline(rows) == [("scheme.update", "edit")] * 2
     for x in rows:
+        # 批 2(0086):绑定三件套退役,审计前后标记恒空形态
         assert x.detail["before"] == x.detail["after"] == {
-            "hasPin": True, "hasCombo": True, "hasBindings": True}
+            "hasPin": False, "hasCombo": False, "hasBindings": False}
         assert x.resource_id == made["schemeId"]
 
-    # 库里确实没动:三处绑定与读面一致
     row = await _scheme_row(sid, made["schemeId"])
-    assert (row.exec_config_id, row.account_combo_id) == (cfg, combo)
-    assert row.payload["serviceBindings"] == {SVC: {"alias": "t21-a"}}
+    assert "serviceBindings" not in (row.payload or {})
 
 
-async def test_edit_refuses_binding_fields_and_unknown_fields(client):
-    """绑定三字段(即使与现值相同)→ 422 点名字段;别的没开放的字段同样 422
-    点名;修订不动、不落审计。"""
+async def test_edit_refuses_unknown_fields(client):
+    """没开放的字段(含旧绑定字面 —— 批 2 起一律 422)→ 422 点名字段;
+    修订不动、不落审计。"""
     h, sid, _default = await _t21_pair(client, "s10_refuse", "sc-s10-refuse")
-    uid = await _user_id("s10_refuse")
-    cfg = await _config(uid, [{"service": SVC, "aliases": ["t21-a"]}])
-    combo = await _combo_id(client, h, uid, "拒绝组合")
-    made = await _bound_scheme(client, h, sid, "原样", cfg=cfg, combo=combo)
+    made = (await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h,
+                              json=_body("原样"))).json()
     baseline = _timeline(await _audit_rows())
     url = _url(sid, made["schemeId"])
 
-    for field, value in (("execConfigId", cfg), ("execConfigId", None),
-                         ("accountComboId", combo), ("accountComboId", None),
+    for field, value in (("execConfigId", 1), ("execConfigId", None),
+                         ("accountComboId", 1), ("accountComboId", None),
                          ("serviceBindings", {}), ("serviceBindings", {"x": {"alias": "y"}})):
         r = await client.patch(url, headers=h, json={
             **_ev(made), "name": "不该生效", field: value})
         assert r.status_code == 422, (field, r.text)
+        # 批 2:BINDING_FIELDS 闸保留(PATCH 通道独立于 RunScheme 校验)
         assert r.json()["detail"]["code"] == "scheme_edit_binding_forbidden"
         assert r.json()["detail"]["fields"] == [field]
     for field in ("isDefault", "environmentId", "dataSetIds"):
@@ -233,7 +179,6 @@ async def test_edit_keeps_default_scheme_restrictions(client):
     assert out["options"] == _OPTS
     assert out["dataSetSelection"] == [] and out["injectionEntryIds"] == []
     assert out["isDefault"] is True and out["revision"] == cur["revision"] + 1
-    assert out["compatKind"] == "new"
 
 
 async def test_edit_gates_like_the_other_scheme_writes(client):
@@ -281,33 +226,12 @@ async def test_edit_audit_failure_takes_the_write_down_with_it(
     assert _timeline(await _audit_rows()) == [("scheme.create", "create")]
 
 
-# ── 分类是纯函数:只读行上的值 ──────────────────────────────────
+# ── 批 2(0086):兼容分类退役的回归钉 ────────────────────────────
 
 
-def test_compat_kind_reads_stored_values_only():
-    from app.models.composer_run_scheme import ComposerRunScheme
-
-    def _row(**kw) -> ComposerRunScheme:
-        base = {"scheme_id": "rs-1", "project_id": 1, "scenario_id": "sc-1",
-                "name": "x", "is_default": False, "repair_status": "ready",
-                "revision": 1, "payload": {}}
-        base.update(kw)
-        return ComposerRunScheme(**base)
-
-    assert scheme_store.compat_kind(_row()) == ("new", [])
-    assert scheme_store.compat_kind(_row(exec_config_id=3)) == ("compat", ["pin"])
-    assert scheme_store.compat_kind(_row(account_combo_id=3)) == ("compat", ["combo"])
-    assert scheme_store.compat_kind(
-        _row(payload={"serviceBindings": {"svc": {"alias": "a"}}})
-    ) == ("compat", ["bindings"])
-    assert scheme_store.compat_kind(_row(
-        exec_config_id=3, account_combo_id=4,
-        payload={"serviceBindings": {"svc": {"alias": "a"}}})) == (
-        "compat", ["pin", "combo", "bindings"])
-    assert scheme_store.compat_kind(_row(repair_status="blocked")) == ("compat", ["blocked"])
-    # 空 / "null" / 缺键都不算绑定;默认方案照样按值分类
-    for empty in ({}, "null", None):
-        assert scheme_store.compat_kind(
-            _row(payload={"serviceBindings": empty}))[0] == "new", empty
-    assert scheme_store.compat_kind(_row(is_default=True, exec_config_id=3)) == (
-        "compat", ["pin"])
+def test_compat_classification_retired():
+    """批 2:compat_kind 不再存在(读面分类随旧绑定三件套退役);
+    旧绑定字面写面 422 由 RunScheme 的 _reject_retired_bindings 钉
+    (见 test_run_schemes_crud_api)。这里钉「模块属性已下线」本身。"""
+    assert not hasattr(scheme_store, "compat_kind")
+    assert not hasattr(scheme_store, "COMPAT_KIND_NEW")

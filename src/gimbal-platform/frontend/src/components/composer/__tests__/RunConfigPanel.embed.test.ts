@@ -34,14 +34,13 @@ const aliasRow = (aliasName: string, baseService: string): ServiceAliasRow =>
 
 const DEFAULT_SCHEME: SchemeV2 = {
   schemeId: 'rs-def', name: '默认方案', isDefault: true,
-  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+  dataSetSelection: [], injectionEntryIds: [],
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
 }
 const CUSTOM_SCHEME: SchemeV2 = {
   schemeId: 'rs-1', name: '冒烟', isDefault: false,
   dataSetSelection: [{ datasetId: 'ds-1' }], injectionEntryIds: [],
-  serviceBindings: { fin: { alias: 'fin-maker' } },
-  options: { step_from: null, step_to: 1, n_runs: 2, parallel: 1, subscribe: null },
+    options: { step_from: null, step_to: 1, n_runs: 2, parallel: 1, subscribe: null },
 }
 
 type MountOpts = {
@@ -99,9 +98,8 @@ describe('RunConfigPanel 右栏内嵌:改动即发 change', () => {
     expect(changes(w)).toHaveLength(1)
     // 方案原值也显式带着(空绑定 / 全部步骤 / 1 次 / 1 并发是取值)
     expect(last(w)).toEqual({
-      schemeId: 'rs-def', schemeName: '默认方案',
-      serviceBindings: {}, stepTo: null, nRuns: 1, parallel: 1,
-      credentialSource: 'project',
+      schemeId: 'rs-def', schemeName: '默认方案', stepTo: null, nRuns: 1, parallel: 1,
+      serviceBindings: {}, credentialSource: 'project',
     })
     w.unmount()
   })
@@ -136,8 +134,7 @@ describe('RunConfigPanel 右栏内嵌:改动即发 change', () => {
     expect(last(w)).toEqual({
       schemeId: 'rs-1', schemeName: '冒烟',
       stepTo: 1, nRuns: 2,
-      serviceBindings: { fin: { alias: 'fin-maker' } },
-      credentialSource: 'project',
+            credentialSource: 'project',
     })
     expect(changes(w).at(-1)!.selection).toEqual([{ datasetId: 'ds-1' }])
     w.unmount()
@@ -166,8 +163,7 @@ describe('RunConfigPanel 右栏内嵌:从宿主回填(initialSchemeId / initialO
       initialOpts: {
         schemeId: 'rs-def', schemeName: '默认方案', credentialSource: 'project',
         nRuns: 3, parallel: 2, stepTo: 1,
-        serviceBindings: { fin: { alias: 'fin-maker' } },
-        debug: { pause: 'every_step', breakpoints: ['step-001:call_before'] },
+                debug: { pause: 'every_step', breakpoints: ['step-001:call_before'] },
       },
     })
     await flushPromises()
@@ -175,7 +171,8 @@ describe('RunConfigPanel 右栏内嵌:从宿主回填(initialSchemeId / initialO
     expect((w.get('[data-testid="credential-source"]').element as HTMLSelectElement).value).toBe('project')
     expect((w.get('[data-testid="n-runs"]').element as HTMLInputElement).value).toBe('3')
     expect((w.get('[data-testid="parallel"]').element as HTMLInputElement).value).toBe('2')
-    expect((w.get('[data-testid="binding-alias"]').element as HTMLSelectElement).value).toBe('fin-maker')
+    // 批 2:默认方案不再自带绑定 —— 右栏绑定行起步恒空
+    expect((w.get('[data-testid="binding-alias"]').element as HTMLSelectElement).value).toBe('')
     expect((w.get('[data-testid="debug-breakpoints"]').element as HTMLInputElement).value)
       .toBe('step-001:call_before')
 
@@ -183,7 +180,7 @@ describe('RunConfigPanel 右栏内嵌:从宿主回填(initialSchemeId / initialO
     expect(last(w)).toEqual({
       schemeId: 'rs-def', schemeName: '默认方案', credentialSource: 'project',
       stepTo: 1, nRuns: 1, parallel: 2,
-      serviceBindings: { fin: { alias: 'fin-maker' } },
+      serviceBindings: {},
       debug: { pause: 'every_step', breakpoints: ['step-001:call_before'] },
     })
     w.unmount()
@@ -208,12 +205,11 @@ describe('RunConfigPanel 右栏内嵌:完整编辑状态(2026-12-16 第三轮评
   /** 默认方案自带配置:一个绑定、停于第 2 步后、2 次 × 3 并发 */
   const OWN_SCHEME: SchemeV2 = {
     ...DEFAULT_SCHEME,
-    serviceBindings: { fin: { alias: 'fin-maker' } },
-    options: { step_from: null, step_to: 1, n_runs: 2, parallel: 3, subscribe: null },
+        options: { step_from: null, step_to: 1, n_runs: 2, parallel: 3, subscribe: null },
   }
   const CLEARED: RunConfirmOpts = {
-    schemeId: 'rs-def', schemeName: '默认方案',
-    serviceBindings: {}, stepTo: null, nRuns: 1, parallel: 1,
+    schemeId: 'rs-def', schemeName: '默认方案', stepTo: null, nRuns: 1, parallel: 1,
+    serviceBindings: {},
   }
   const val = (w: ReturnType<typeof mountPanel>, id: string): string =>
     ((w.get(`[data-testid="${id}"]`).element) as HTMLInputElement | HTMLSelectElement).value
@@ -232,7 +228,7 @@ describe('RunConfigPanel 右栏内嵌:完整编辑状态(2026-12-16 第三轮评
   it('清空默认方案自带的配置 → change 显式带空绑定 / 全部步骤 / 1 次 / 1 并发', async () => {
     const w = mountPanel({ schemes: [OWN_SCHEME, CUSTOM_SCHEME], stepCount: 2 })
     await flushPromises()
-    expect(val(w, 'binding-alias')).toBe('fin-maker')       // 方案原值起步
+    expect(val(w, 'binding-alias')).toBe('')                 // 批 2:方案不带绑定
     expect(val(w, 'n-runs')).toBe('2')
     await w.get('[data-testid="binding-alias"]').setValue('')
     await pickIndex(w, 'step-to', 0)                     // 运行全部步骤
@@ -263,7 +259,7 @@ describe('RunConfigPanel 右栏内嵌:完整编辑状态(2026-12-16 第三轮评
     })
     await flushPromises()
     expect(val(w, 'credential-source')).toBe('project')
-    expect(val(w, 'binding-alias')).toBe('fin-maker')
+    expect(val(w, 'binding-alias')).toBe('')
     expect((w.get('[data-testid="step-to"]').element as HTMLSelectElement).selectedIndex).toBe(2)
     expect(val(w, 'n-runs')).toBe('2')
     expect(val(w, 'parallel')).toBe('3')
@@ -338,8 +334,7 @@ describe('RunConfigPanel · 生效预览:默认方案也带方案号,绑定与�
   /** 默认方案自带一个绑定 */
   const OWN: SchemeV2 = {
     ...DEFAULT_SCHEME,
-    serviceBindings: { fin: { alias: 'fin-maker' } },
-  }
+      }
   const previewOf = (w: ReturnType<typeof mountPanel>) =>
     w.findComponent({ name: 'EffectivePreviewDialog' }).props()
 
@@ -347,24 +342,24 @@ describe('RunConfigPanel · 生效预览:默认方案也带方案号,绑定与�
     listAllAliasesMock.mockReset().mockResolvedValue([aliasRow('fin', 'fin'), aliasRow('fin-maker', 'fin')])
   })
 
-  it('默认方案:预览带 schemeId(此前是 undefined),绑定 = 会随发起下发的那一份', async () => {
+  it('默认方案:预览带 schemeId,绑定 = 会随发起下发的那一份(批 2:方案原值恒空)', async () => {
     const w = mountPanel({ schemes: [OWN, CUSTOM_SCHEME], stepCount: 2 })
     await flushPromises()
     expect(previewOf(w).schemeId).toBe('rs-def')
-    expect(previewOf(w).serviceBindings).toEqual({ fin: { alias: 'fin-maker' } })
-
-    // 清空绑定:预览送出的也是「不带」—— 后端不会把方案原值合并回来
-    await w.get('[data-testid="binding-alias"]').setValue('')
     expect(previewOf(w).serviceBindings).toEqual({})
-    expect(last(w).serviceBindings).toEqual({})             // 与发起载荷同一份
+
+    // 右栏显式选了别名:预览与发起载荷同一份,带上那一条
+    await w.get('[data-testid="binding-alias"]').setValue('fin-maker')
+    expect(previewOf(w).serviceBindings).toEqual({ fin: { alias: 'fin-maker' } })
+    expect(last(w).serviceBindings).toEqual({ fin: { alias: 'fin-maker' } })
     w.unmount()
   })
 
-  it('自建方案:照旧带 schemeId 与方案自己的绑定', async () => {
+  it('自建方案:预览带 schemeId;绑定 = 右栏显式改绑的那一份(批 2:方案不再自带)', async () => {
     const w = mountPanel({ schemes: [OWN, CUSTOM_SCHEME], initialSchemeId: 'rs-1', stepCount: 2 })
     await flushPromises()
     expect(previewOf(w).schemeId).toBe('rs-1')
-    expect(previewOf(w).serviceBindings).toEqual({ fin: { alias: 'fin-maker' } })
+    expect(previewOf(w).serviceBindings).toEqual({})
     w.unmount()
   })
 })

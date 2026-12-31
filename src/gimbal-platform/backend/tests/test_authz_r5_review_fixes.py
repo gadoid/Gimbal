@@ -386,7 +386,7 @@ class TestExportZoneRules:
             # §20.2:挂项目 = 专门事务(延迟复合 FK + 方案随迁)
             await s2.execute(_t(
                 "SET CONSTRAINTS fk_scheme_scenario_zone, "
-                "fk_scheme_combo_zone DEFERRED"))
+                "fk_scheme_scenario_zone DEFERRED"))
             row2 = (await s2.execute(_sel(_CS).where(
                 _CS.scenario_id == "sc-r5-proj"))).scalar_one()
             row2.project_id = pid

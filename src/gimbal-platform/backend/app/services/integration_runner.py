@@ -838,16 +838,12 @@ async def _scheme_identity_of(
     复核的同一取数实现(:func:`_load_exec_shape`),修订在两处看到同一值。"""
     if scheme is None:
         return None
-    from ..models.account_combo import AccountCombo
-
-    combo = (await db.get(AccountCombo, scheme.account_combo_id)
-             if scheme.account_combo_id is not None else None)
+    # 批 2(0086):方案直绑组合退役 —— combo 恒 None(键位保留,订阅
+    # 指纹形状不变;签名按 schemeUid/schemeRevision 照常参与)
     return {
         "schemeUid": scheme.scheme_uid,
         "schemeRevision": scheme.revision,
-        "combo": ({"id": combo.id, "name": combo.name,
-                   "revision": combo.revision}
-                  if combo is not None else None),
+        "combo": None,
     }
 
 
@@ -1041,18 +1037,19 @@ async def _scheme_bindings_of(
 async def _exec_shape_of_scheme(
     db, scen: ComposerScenario, scheme: ComposerRunScheme | None,
 ) -> tuple[dict, dict, dict, str | None]:
-    """按**已解析**的方案行装载执行形态:组合垫底(M3,v4 §3.2 ——
-    合并终值写回视图,不写回 ORM payload)+ 数据集首行(S0① 场景
-    归属收口)。``scheme=None`` → 空配方(raw / 无方案场景)。
-    ``_load_exec_shape``(模板建议寻址)与确认形态装载共用,不另开
-    漂移面。绑定取自 :func:`_scheme_bindings_of`(与令牌范围比对同源)。"""
+    """按**已解析**的方案行装载执行形态(批 2 起组合垫底退役 ——
+    生效绑定恒空,视图仍写 ``serviceBindings`` 键以稳形状)+ 数据集
+    首行(S0① 场景归属收口)。``scheme=None`` → 空配方(raw / 无方案
+    场景)。``_load_exec_shape``(模板建议寻址)与确认形态装载共用,
+    不另开漂移面。绑定取自 :func:`_scheme_bindings_of`(与令牌范围
+    比对同源)。"""
     from .run_prepare import find_dataset_by_id
 
     scheme_payload = (scheme.payload if scheme else {}) or {}
     bindings = await _scheme_bindings_of(db, scheme)
     if scheme is not None:
         scheme_payload = dict(scheme_payload)
-        scheme_payload["serviceBindings"] = dict(bindings)
+        scheme_payload["serviceBindings"] = dict(bindings)  # 恒空(批 2)
     # P1 取一行:首个选中数据集的首行;未选 = 裸基线
     row_dict: dict = {}
     dataset_name: str | None = None

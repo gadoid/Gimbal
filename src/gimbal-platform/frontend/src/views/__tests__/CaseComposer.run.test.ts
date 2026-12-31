@@ -77,13 +77,13 @@ const PRECHECK_PASS: PrecheckResult = {
 /** V2 fixture:listRunSchemes 保证 default 置顶 */
 const DEFAULT_SCHEME: SchemeV2 = {
   schemeId: 'rs-dft', name: '默认方案', isDefault: true,
-  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+  dataSetSelection: [], injectionEntryIds: [],
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
 }
 const SCHEME_B: SchemeV2 = {
   schemeId: 'rs-002', name: '冒烟', isDefault: false,
   dataSetSelection: [{ datasetId: 'ds-1', rowIndexes: [0] }],
-  injectionEntryIds: [], serviceBindings: { 'fin-service': { alias: 'qa1' } },
+  injectionEntryIds: [],
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
 }
 
@@ -225,7 +225,7 @@ describe('CaseComposer — RunDialog v2 对接(阶段③)', () => {
     // 是原地 patch,不会重挂;重挂后的那次预检是测试环境的现象,不是产品的
     expect(precheckRun.mock.calls.some(([items]) => JSON.stringify(items) === JSON.stringify([{
       scenarioId: 'sc-demo', schemeId: 'rs-dft',
-      serviceBindings: { 'fin-service': { alias: 'qa1' } },
+     
       credentialSource: 'personal',
     }]))).toBe(true)
     expect(runScenario).toHaveBeenCalledTimes(1)

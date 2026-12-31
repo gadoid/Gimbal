@@ -80,22 +80,19 @@ describe('precheckReasonLines · 一条结论的全部原因', () => {
     expect(lines[0].href).toBe('/profile/exec-configs')
   })
 
-  it('旧兼容方案(读面 compatKind = compat)而结论没带配置:说的是它自己解析到的那一行,去处是工作台的兼容区(改造计划 S11)', () => {
+  it('配置行不可用的两种口径(批 2:方案固定 / 兼容区退役,恒两种):项目默认 / 显式选定', () => {
     const p = base({ execConfigError: { code: 'exec_config_not_found', message: 'default exec config not found' } })
     const compat: PrecheckLineItem = {
-      ...item(p), schemes: [{ schemeId: 'rs-def', isDefault: true, compatKind: 'compat' }],
+      ...item(p), schemes: [{ schemeId: 'rs-def', isDefault: true }],
     }
-    expect(execConfigErrorText(compat)).toContain('这条旧兼容方案按自己的条件运行')
-    expect(execConfigErrorText(compat)).toContain('去方案工作台在「兼容区」给它固定一套')
-    expect(execConfigErrorText(compat)).not.toContain('显式选一套你有权使用的配置即可')
-    // 新方案 / 旧后端读面(没有 compatKind)照旧两种说法
+    // 批 2(006):旧兼容方案的分支下线 —— 跟新方案同一种说法
+    expect(execConfigErrorText(compat)).toContain('项目默认执行配置不可用')
+    expect(execConfigErrorText(compat)).not.toContain('旧兼容方案')
+    // 新方案 / 旧后端读面照旧两种说法
     expect(execConfigErrorText(item(p))).toContain('项目默认执行配置不可用')
     expect(execConfigErrorText({ ...item(p), precheckCfgId: '8' })).toContain('选定的执行配置不可用')
-    // 旧方案上这次带了配置(运行弹窗里显式改选了)= 按选定的说
+    // 这次带了配置(运行弹窗里显式改选了)= 按选定的说
     expect(execConfigErrorText({ ...compat, precheckCfgId: '8' })).toContain('选定的执行配置不可用')
-    // 方案固定的那一行不可用:仍是「重新固定或取消固定」那一句
-    const pinned = base({ execConfigError: { code: 'x', message: '方案固定的执行配置不可用' } })
-    expect(execConfigErrorText({ ...compat, precheck: pinned })).toContain('去方案工作台重新固定或取消固定')
   })
 
   it('其余结论:与 buildBlockingLines 逐行相同(含缺账户的去项目凭证登记)', () => {
@@ -150,7 +147,7 @@ describe('projectExecConfigHref · 去处直达项目配置那一行', () => {
     expect(line.href).toBe('/profile/exec-configs?projectId=7&configId=21')
     expect(line.link).toBe('去项目的这套配置里绑定 ↗')
 
-    const mine = item(base({ participantGaps: GAP, execConfigSource: 'personal', execConfigId: 3 }))
+    const mine = item(base({ participantGaps: GAP, execConfigSource: 'personal' }))
     const kept = precheckReasonLines(mine, ctx).find((l) => l.key === 'participants')!
     expect(kept.href).toBe('/profile/exec-configs')
   })

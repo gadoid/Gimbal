@@ -511,8 +511,7 @@ async def test_project_zone_carry_chain_with_project_config(
         from sqlalchemy import text as _text
         # §20.2:跨项目移动 = 专门事务(延迟复合 FK + 方案随迁)
         await s.execute(_text(
-            "SET CONSTRAINTS fk_scheme_scenario_zone, "
-            "fk_scheme_combo_zone DEFERRED"))
+            "SET CONSTRAINTS fk_scheme_scenario_zone DEFERRED"))
         await s.execute(sa.update(ComposerScenario).where(
             ComposerScenario.scenario_id == "sc-ec-pc"
         ).values(project_id=pid))

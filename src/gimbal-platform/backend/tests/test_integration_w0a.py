@@ -347,7 +347,6 @@ async def test_scheme_delete_recreate_same_content_reconfirms(
                "scenario_id": row.scenario_id,
                "project_id": row.project_id, "name": row.name,
                "is_default": True, "payload": dict(row.payload or {}),
-               "account_combo_id": row.account_combo_id,
                "repair_status": "ready", "revision": row.revision}
         await s.delete(row)
         await s.flush()
@@ -405,7 +404,6 @@ async def test_scheme_recreate_pauses_private_owner_self_subscription(
                "scenario_id": row.scenario_id,
                "project_id": row.project_id, "name": row.name,
                "is_default": True, "payload": dict(row.payload or {}),
-               "account_combo_id": row.account_combo_id,
                "repair_status": "ready", "revision": row.revision}
         await s.delete(row)
         await s.flush()
@@ -609,14 +607,14 @@ async def test_blocked_scheme_pauses_subscription_until_reconfirm(
         f"/api/integration/tasks/{tid}/subscription/resume", headers=u1)
     assert r.status_code == 409 and "resume_not_allowed" in r.text, r.text
 
-    # 修复(rebind 同区组合走 confirm_no_combo 语义;此处以服务层
-    # mark 修复态 ready 模拟修复完成)→ 重新确认订阅 → 恢复派发资格
+    # 修复(批 2:修复命令退役 —— 直接改行态模拟管理员修完)→
+    # 重新确认订阅 → 恢复派发资格
     async with db_module.SessionLocal() as s:
         row = (await s.execute(select(ComposerRunScheme).where(
             ComposerRunScheme.scheme_id == blocked_id))).scalar_one()
-        await scheme_repair.confirm_no_combo(
-            s, row, user=type("U", (), {"id": uid1})(),
-            reason="测试修复", expected_revision=row.revision)
+        row.repair_status = "ready"
+        row.repair_reason = None
+        row.revision += 1
         await s.commit()
     r = await _subscribe(client, u1, tid)
     assert r.status_code == 200, r.text

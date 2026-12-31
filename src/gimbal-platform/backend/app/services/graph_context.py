@@ -58,10 +58,9 @@ async def resolve_unit_contexts(
     标签在这里各解析一次;派发前判定(pre_dispatch_check)与校验 / 预览面的
     物化共用同一份,不再各写一遍。
 
-    执行配置:方案固定了就用固定的(Q04,按「显式」过 use 面 —— 固定的行
-    发起人用不了照拒),没有固定取**单元场景所属项目**的默认行(单元没有
-    请求显式选定的配置);方案显式绑定的账户组合已在 resolve_graph_units
-    垫进单元绑定,这里不再垫。领域结论与库场景派发面同码,抛
+    执行配置(批 2 口径):单元可带 ``execConfigId`` 请求显式选定(原
+    「方案固定」随 0086 剥列退役);没带取**单元场景所属项目**的默认行。
+    领域结论与库场景派发面同码,抛
     :class:`GraphDispatchError`(带 ``code`` 与单元 ref):执行配置不可用、
     绑定别名失效、参与者缺口 / 撞名 / 映射失效。参与者此前在这些入口上被
     整体拒绝(``participant_unsupported``),现在与库场景同一份结论。标签混拼
@@ -105,12 +104,14 @@ async def resolve_unit_contexts(
         ctx: EffectiveContext | None = None
         error: GraphDispatchError | None = None
         try:
+            _unit_cfg = r["unit"].get("execConfigId")
             ctx = await resolve_effective_context(
                 db, user_id=owner_id,
                 scenario_payload={"definition": r["composed"]},
                 project_id=r["scenario_row"].project_id,
                 scheme=r.get("scheme"),
                 request_bindings=unit_merged_bindings(graph_req, r["unit"]),
+                exec_config_id=int(_unit_cfg) if _unit_cfg is not None else None,
                 exec_cache=exec_cache,
                 participant_overrides=r["unit"].get("participantOverrides"))
         except CONTEXT_ERRORS as e:

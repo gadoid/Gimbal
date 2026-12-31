@@ -139,21 +139,10 @@ async def resolve_graph_units(
                 if entry is not None:
                     composed = compose_injection_scenario(composed, entry)
         unit = u
-        # M3 执行装配:组合垫底(Suite 图面,v4 §3.2「resolve_graph_units
-        # 取方案处垫底,图/单元覆盖自然在上」)—— 方案 serviceBindings
-        # 先垫组合条目(显式列 → 条目映射单源),再与单元级合并;
-        # 组合行缺失近不可达(FK NO ACTION + in-use 409),垫底空即
-        # 别名不解析 → 后续缺槽 fail-fast 兜底。
-        if scheme and (scheme.get("serviceBindings")
-                       or scheme.get("accountComboId") is not None):
-            from ..schemas.scenario_composer import scrub_retired_bindings
-            from .account_combo import combo_base, pad_bindings
-
-            scheme_b = pad_bindings(
-                scrub_retired_bindings(scheme.get("serviceBindings")),
-                await combo_base(db, scheme.get("accountComboId")))
-            unit = {**u, "serviceBindings": {
-                **scheme_b, **(u.get("serviceBindings") or {})}}
+        # M3 执行装配:组合垫底(**批 2 退役**):方案不再持绑定
+        # (serviceBindings / accountComboId 随 0086 剥列)—— 取方案处
+        # 的垫底不复存在,单元生效绑定只剩图/单元级;参与者与映射由
+        # 执行配置承载。
         resolved.append({
             "unit": unit,
             "scenario_row": scen,

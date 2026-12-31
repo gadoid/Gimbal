@@ -332,12 +332,11 @@ async def _visible_kinds(client, headers) -> dict[str, list[str]]:
 
 
 async def test_references_cover_scheme_binding_and_exec_config(client):
-    """模板里没写这个条目名、执行时同样取到它的两处(2026-12-26 评审 P2-01):
-    方案绑定选的条目(kind=scheme)、执行配置指到它的条目(kind=config)——
-    项目默认行按作用域报本项目全部场景,其余配置只在被方案固定时报(显式
-    选用发生在运行时,静态扫不到)。此前只扫模板与快照:场景经参与者映射
-    用这个条目、实际预检通过,反查却是零引用,换账户弹窗的影响范围漏报。
-    列表计数与侧板同口径;删除拦截同口径。"""
+    """模板里没写这个条目名、执行时同样取到它的两处(2026-12-26 评审 P2-01;
+    批 2 改口径):方案绑定选的条目(kind=scheme)、执行配置指到它的条目
+    (kind=config)—— 项目默认行按作用域报本项目全部场景,**非默认
+    配置行**的「被方案固定」触达面随 exec_config_id 列剥除(显式选用
+    发生在运行时,静态扫不到)。列表计数与侧板同口径;删除拦截同口径。"""
     from app.models.exec_config import ExecConfig
 
     from tests.helpers import scenario_project_id
@@ -358,22 +357,12 @@ async def test_references_cover_scheme_binding_and_exec_config(client):
             scheme_id="rs-own-2", scenario_id="sc-own-sch2", name="方案二",
             project_id=pid, is_default=False,
             payload={"serviceBindings": {"fin-service": {"alias": ALIAS}}}))
-        # 两套个人配置都指到 qa1:一套被方案固定(报得出),一套没有(显式选用
-        # 发生在运行时,静态扫不到)
-        pinned_cfg = ExecConfig(
-            principal_id=own_id, name="被固定", is_default=False,
-            payload={"systems": [{"service": "fin-service",
-                                  "participants": {"maker": ALIAS}}]})
-        s.add(pinned_cfg)
+        # 非默认配置指到 qa1:没有「被方案固定」维(批 2 剥列),
+        # 显式选用发生在运行时 —— 静态扫不到
         s.add(ExecConfig(
-            principal_id=own_id, name="没固定", is_default=False,
+            principal_id=own_id, name="非默认", is_default=False,
             payload={"systems": [{"service": "fin-service",
-                                  "bindings": {"t24-a": ALIAS}}]}))
-        await s.flush()
-        s.add(ComposerRunScheme(
-            scheme_id="rs-own-3", scenario_id="sc-own-cfg", name="方案二",
-            project_id=pid, is_default=False, exec_config_id=pinned_cfg.id,
-            payload={}))
+                                  "participants": {"maker": ALIAS}}]}))
         await s.commit()
 
     async def kinds_of() -> dict[str, list[str]]:
@@ -384,7 +373,7 @@ async def test_references_cover_scheme_binding_and_exec_config(client):
 
     kinds = await kinds_of()
     assert kinds["sc-own-sch2"] == ["scheme"]
-    assert kinds["sc-own-cfg"] == ["config"]
+    assert "sc-own-cfg" not in kinds     # 批 2:非默认配置行触达面退役
     # 原有三类不变;没被方案固定的那套个人配置静态扫不到(不算引用)
     assert kinds["sc-own-tpl"] == ["template"]
     assert kinds["sc-own-snap"] == ["snapshot"]
@@ -401,9 +390,14 @@ async def test_references_cover_scheme_binding_and_exec_config(client):
     kinds = await kinds_of()
     assert kinds["sc-clean"] == ["config"]
     assert kinds["sc-own-tpl"] == ["config", "template"]
-    # 列表计数 = 侧板里带运行依赖的场景数(快照除外):模板 3(own-tpl /
-    # other-pub / other-prv)+ 方案绑定 sc-own-sch2 + 配置 sc-own-cfg,以及
-    # 项目默认行作用域内的本人场景 sc-own-sch / sc-own-snap / sc-clean = 8
+    # 列表计数(批 2:非默认配置行的「被固定」触达面退役,sc-own-cfg
+    # 不再计入):模板 3(own-tpl / other-pub / other-prv)+ 方案绑定
+    # sc-own-sch2,以及项目默认行作用域内的本人场景 sc-own-sch /
+    # sc-own-snap / sc-clean = 7
+    # 列表计数:模板 3(own-tpl / other-pub / other-prv)+ 方案绑定
+    # sc-own-sch2 + 项目默认行作用域 = 本空间全部 5 场景(含 sc-own-cfg,
+    # kinds=config;快照 sc-own-snap 不计)= 8。「被方案固定」维(旧第 9
+    # 面)随批 2 剥列消失,默认行全域补上 sc-own-cfg,总数恰好不变。
     items = (await client.get("/api/auths", headers=own)).json()["items"]
     assert next(a for a in items if a["id"] == aid)["scenarioRefCount"] == 8
     # 删除拦截与计数同口径:本人场景里取到它的 6 个(他人空间的两条不在阻断集)
@@ -445,13 +439,9 @@ async def test_delete_blocked_by_own_runtime_refs_not_only_templates(client):
     assert "方案绑定" in detail["message"]
 
 
-async def test_references_cover_scheme_account_combo(client):
-    """方案固定的账户组合也是取用面(2026-12-26 第二轮评审 P2-01):条目没写进
-    模板、也没写进方案的 serviceBindings,只在方案固定的组合里 —— 此前反查
-    是零引用,实际预检通过、条目改指后预检即失败。合并口径与执行链同一套:
-    方案 serviceBindings 的既有键胜出,组合垫底。"""
-    from app.models.account_combo import AccountCombo
-
+async def test_references_combo_binding_retired(client):
+    """批 2(0086):方案直绑组合随列剥除 —— 组合条目不再经方案计入
+    反查(取用面只剩 serviceBindings 残留键与执行配置引用)。"""
     from tests.helpers import scenario_project_id
 
     own, _admin = await _setup(client)
@@ -464,18 +454,15 @@ async def test_references_cover_scheme_account_combo(client):
                     name=sid)),
                 owner="own_user", owner_id=own_id)
         pid = await scenario_project_id(s, "sc-own-combo")
-        combo = AccountCombo(project_id=pid, name="组合一", payload={
-            "entries": [{"service": "fin-service", "alias": ALIAS}]})
-        s.add(combo)
-        await s.flush()
+        # 方案侧 serviceBindings 残留键(升级窗口期防回写):仍计 scheme
         s.add(ComposerRunScheme(
             scheme_id="rs-own-c4", scenario_id="sc-own-combo", name="方案二",
-            project_id=pid, is_default=False, account_combo_id=combo.id,
-            payload={}))
-        # 同服务方案自己有绑定:既有键胜出 —— 组合里的这一条不生效,不报
+            project_id=pid, is_default=False,
+            payload={"serviceBindings": {"fin-service": {"alias": ALIAS}}}))
+        # 同服务换绑到别人:组合里那条不生效(没有组合了),qa9 也不报
         s.add(ComposerRunScheme(
             scheme_id="rs-own-c5", scenario_id="sc-own-over", name="方案二",
-            project_id=pid, is_default=False, account_combo_id=combo.id,
+            project_id=pid, is_default=False,
             payload={"serviceBindings": {"fin-service": {"alias": "qa9"}}}))
         await s.commit()
 

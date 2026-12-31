@@ -16,7 +16,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import * as yaml from 'js-yaml'
-import { previewPlateDraft } from '@/api/scenario-composer'
+import { previewPlateDraft, type RunOverlay } from '@/api/scenario-composer'
 import { copyText } from '@/utils/clipboard'
 import { downloadFile } from '@/utils/download'
 import { exportTimestamp } from '@/utils/datetime'
@@ -24,7 +24,6 @@ import { toast } from '@/utils/toast'
 import type { ScenarioDraft, Orchestration } from '@/types/scenario-composer'
 import type { ScenarioView } from '@/types/plate'
 import type { AssertionRegistry } from '@/types/assertion-registry'
-import type { RunOverlay, ServiceBinding } from '@/api/scenario-composer'
 
 interface DraftSnapshot {
   definition: ScenarioView
@@ -39,9 +38,11 @@ interface DraftSnapshot {
  *  serviceBindings — dataSetIds 有意不带(导出是场景级产物,行级展开
  *  是非目标)。 */
 export function schemeToOverlay(
-  s: { serviceBindings: Record<string, ServiceBinding> },
+  _s: unknown,
 ): RunOverlay {
-  return { serviceBindings: s.serviceBindings }
+  // 批 2(0086):方案不再自带服务绑定 —— overlay 恒零注入(与默认导出
+  // 同源;签名保留,既有调用面不必改)
+  return {}
 }
 
 /** 草稿 → plate /convert → 纯可执行结构(store 无关,列表页行级导出复用)。

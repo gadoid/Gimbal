@@ -125,8 +125,7 @@ beforeEach(() => {
   vi.mocked(listAccountCombos).mockReset().mockResolvedValue([])
   vi.mocked(listEnvironments).mockReset().mockResolvedValue([{ id: 1, name: 'SIT' }] as never)
   vi.mocked(listRunSchemes).mockReset().mockResolvedValue([{
-    schemeId: 'rs-1', name: '默认', isDefault: true, dataSetSelection: [], injectionEntryIds: [],
-    serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+    schemeId: 'rs-1', name: '默认', isDefault: true, dataSetSelection: [], injectionEntryIds: [], options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
   }] as never)
   vi.mocked(previewEffectiveConfig).mockReset().mockResolvedValue(MAPPED)
   vi.mocked(precheckRun).mockReset().mockResolvedValue([{ scenarioId: 'sc-1', schemeId: 'rs-1',

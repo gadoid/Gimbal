@@ -246,28 +246,26 @@ async def test_t21_failed_config_reported_not_skipped(
     assert good["schemeValid"] is True
 
 
-async def test_t21_scheme_pinned_state(
+async def test_t21_explicit_state(
     client, plate_mock: PlateMock,  # noqa: F811 — 形参沿用夹具名(pytest 惯用)
 ):
-    """第四态(Q04 方案固定):方案固定了配置、请求省略 —— 与显式选那一行
-    同一个结论(圈定同样生效、派发 409 同一组差集),并回传
-    ``execConfigSource=scheme``;``execConfigMode=project_default`` 明确跟随
-    项目默认,压过固定(派发照样按默认行判)。"""
+    """第四态(批 2 改口径:Q04 方案固定已退役):请求显式选了配置 ——
+    与那一行同一个结论(圈定生效、派发 409 同一组差集),回传
+    ``execConfigSource=personal``;``execConfigMode=project_default`` 明确
+    跟随项目默认(派发按默认行判)。"""
     h, sid, scheme_id = await _t21_pair(client, "b0_t21d", "sc-b0-t21d")
     uid = await _user_id("b0_t21d")
     pinned = await _config(uid, [{"service": SVC, "aliases": ["t21-a"]}])
-    async with db_module.SessionLocal() as s:
-        await scheme_store.update_scheme(
-            s, sid, scheme_id, name=None, payload=None, exec_config_id=pinned)
 
     _, det = await _dispatch_error(client, h, _run_payload(
-        scenarioId=sid, schemeId=scheme_id, dataSetIds=[]))
+        scenarioId=sid, schemeId=scheme_id, execConfigId=pinned,
+        dataSetIds=[]))
     assert det["code"] == "identity_not_circled"
     assert det["aliases"] == ["t21-b"]
 
-    out = await _precheck(client, h, sid, scheme_id)
+    out = await _precheck(client, h, sid, scheme_id, pinned)
     assert out["execConfigId"] == pinned
-    assert out["execConfigSource"] == "scheme"
+    assert out["execConfigSource"] == "personal"
     assert out["notCircled"] == ["t21-b"]
     assert out["schemeValid"] is False
 
@@ -476,12 +474,14 @@ async def test_t24_override_rescues_false_negative(
     的条目后,派发能过 —— 此前预检仍按方案原值判「跑不了」,启动键禁用。"""
     h, _uid, sid, _default, _env = await _t24_pair(client, "b0_t24b", "sc-b0-t24b")
     await _project_default_config(await _scenario_project_id(sid), ["t24-a"])
-    scheme_id = await _scheme(sid, "映到B", {
-        "serviceBindings": {SVC: {"alias": "t24-b"}}})
+    # 批 2(0086):方案不再携带绑定 ——「原值绑到未圈定条目」的语义
+    # 由请求面携带同一份绑定承接(预检与派发认同一份)
+    scheme_id = await _scheme(sid, "映到B", {})
     await _capture_fanout(monkeypatch)
     bound = {"alias": "t24-b"}
 
-    plain = await _precheck(client, h, sid, scheme_id)
+    plain = await _precheck(client, h, sid, scheme_id,
+                            serviceBindings={SVC: bound})
     assert plain["schemeValid"] is False
     assert plain["notCircled"] == ["t24-b"]
     _, det = await _dispatch_error(client, h, _run_payload(

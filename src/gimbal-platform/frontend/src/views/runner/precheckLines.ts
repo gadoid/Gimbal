@@ -23,8 +23,7 @@ import { effectiveConfigLabel, isRunnableResult } from '@/utils/run-precheck'
 export interface PrecheckLineItem {
   scenarioId: string
   schemeId: string
-  /** compatKind(改造计划 S11)可选:队列条与运行弹窗给的是整行;旧后端没有 = 按新方案看 */
-  schemes: Array<Pick<SchemeV2, 'schemeId' | 'isDefault'> & Partial<Pick<SchemeV2, 'compatKind'>>>
+  schemes: Array<Pick<SchemeV2, 'schemeId' | 'isDefault'>>
   precheck: PrecheckResult | null
   precheckCfgId: string
   credentialSource: 'personal' | 'project'
@@ -73,18 +72,8 @@ export function hasReadonlyScheme(item: PrecheckLineItem): boolean {
  *  预检所带的配置分两种 —— 显式选定的那套不可用 / 没选时项目默认行不可用
  *  (默认行没有使用权限同样拒绝,不降为无配置)。 */
 export function execConfigErrorText(item: PrecheckLineItem): string {
-  // 方案固定的那一行不可用(Q04):后端的话已说明原因,这里补去处 —— 重新固定
-  // 或取消固定在方案工作台;弹窗里也可以直接选「跟随项目默认」绕过
-  if (/方案固定/.test(item.precheck?.execConfigError?.message ?? '')) {
-    return '方案固定的执行配置不可用(已不存在,或你无权使用)— 发起会被同样拒绝;去方案工作台重新固定或取消固定,或在执行配置里选「跟随项目默认」'
-  }
-  // 旧兼容方案(带固定 / 组合 / 服务绑定的;读面 compatKind = compat)在执行器里不套
-  // 启动条的执行配置、预检不带配置键(改造计划 S11):配置不可用说的是它自己解析到的
-  // 那一行(没固定 = 项目默认行)—— 既不是「选定的那套」,也不能靠在这里改选解决
-  const scheme = item.schemes.find((s) => s.schemeId === item.schemeId)
-  if (scheme?.compatKind === 'compat' && !item.precheckCfgId) {
-    return '这条旧兼容方案按自己的条件运行,解析到的执行配置不可用(不存在或你无权使用)— 发起会被同样拒绝;去方案工作台在「兼容区」给它固定一套你有权使用的配置,或另存转为新方案(新方案才按这里选的配置解析)'
-  }
+  // 批 2(006):方案固定与旧兼容分支退役 —— 恒按「选定的 / 项目默认」
+  // 两种口径(方案不再带固定行,也不再有兼容区)
   return item.precheckCfgId
     ? '选定的执行配置不可用(不存在或你无权使用)— 发起会被同样拒绝;换一套配置或改回「(默认链)」即可'
     : '项目默认执行配置不可用(你无权使用)— 发起会被同样拒绝;显式选一套你有权使用的配置即可'
@@ -158,18 +147,16 @@ function participantGapLine(
 
 /** 生效上下文不可用(预检 contextError,码同派发面 409):按码说清是哪一处的
  *  选择不成立、去哪改 —— 都不是「方案跑不了」。后端 message 只点名到哪个
- *  别名 / 哪条规则,去处由这里补。绑定分两种:payload 为空 = 绑定是方案
- *  自带的(读方案不洗已删的别名条目,只剥退役字段),右栏临时改绑能发起,
- *  要改方案本身得去方案工作台;payload 非空 = 右栏临时换的,改右栏。 */
+ *  别名 / 哪条规则,去处由这里补。批 2(006)起方案不再自带绑定 —— 别名
+ *  失效只可能来自本次的显式改绑(右栏 / 运行弹窗),落点恒在「用户与
+ *  服务」一节,不再分「方案自带 / 右栏临时」两支。 */
 export function contextErrorText(item: PrecheckLineItem): string {
   const err = item.precheck?.contextError
   if (!err) return ''
   const rejected = ' — 发起会被同样拒绝'
   if (err.code === 'binding_alias_unknown' || err.code === 'binding_alias_mismatch') {
     const what = err.message ?? `服务 ${err.service} 的别名 ${err.alias}`
-    return item.payload
-      ? `这里改的绑定无效:${what}${rejected};在「用户与服务」改绑,或改回「用服务键本身」`
-      : `方案里的绑定已失效:${what}${rejected};在「用户与服务」临时改绑即可发起,要改方案本身去方案工作台`
+    return `这里改的绑定无效:${what}${rejected};在「用户与服务」改绑,或改回「用服务键本身」`
   }
   if (err.code === 'identity_combo_missing') {
     return `方案绑定的账户组合已不存在${rejected};去方案工作台重新绑定组合`
@@ -232,8 +219,8 @@ export function contextErrorFixHref(item: PrecheckLineItem): string | null {
   }
   // 临时调整不合法:页内动作(恢复),不给外链
   if (err.code === 'participant_override_invalid') return null
-  const binding = err.code === 'binding_alias_unknown' || err.code === 'binding_alias_mismatch'
-  return binding && !item.payload ? scenarioSchemesUrl(item.scenarioId, item.schemeId) : null
+  // 批 2:方案不再自带绑定 —— 别名失效落点在面板「用户与服务」,不给外链
+  return null
 }
 
 export function contextErrorFixLabel(item: PrecheckLineItem): string {

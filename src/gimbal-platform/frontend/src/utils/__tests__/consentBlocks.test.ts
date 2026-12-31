@@ -15,11 +15,10 @@ describe('describeConsentBlock — 组块小抄压成一行', () => {
     expect(describeConsentBlock('scenario', { steps: 1, plate: {} })).toBe('未标注版本 · 1 步')
   })
 
-  it('方案内容:服务绑定 + 数据集;都没有 = 按场景声明;绑定对象取 alias', () => {
+  it('方案内容:数据集(批 2 起方案不再自带绑定);什么都没有 = 按场景声明', () => {
     expect(describeConsentBlock('scheme', {
-      serviceBindings: { erp: { alias: 'erp-uat' }, jira: 'jira-svc' },
       dataSetIds: ['ds-1', 'ds-2'], dataSetSelection: [],
-    })).toBe('绑定 erp→erp-uat、jira→jira-svc · 数据集 ds-1、ds-2')
+    })).toBe('数据集 ds-1、ds-2')
     expect(describeConsentBlock('scheme', { serviceBindings: {}, dataSetIds: [] }))
       .toBe('按场景声明')
   })

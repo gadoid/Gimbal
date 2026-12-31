@@ -23,7 +23,7 @@
         testid="debug-exec-config"
         :personal="debug.personalConfigs.value"
         :project="debug.projectConfigs.value"
-        :pinned="debug.pinned.value"
+        :pinned="null"
       />
       <button
         v-if="execOverridden"
@@ -42,7 +42,7 @@
         testid="debug-exec-config"
         :personal="debug.personalConfigs.value"
         :project="debug.projectConfigs.value"
-        :pinned="debug.pinned.value"
+        :pinned="null"
       />
       <!-- 改选过(与项目工作选择不同):给「恢复」回到工作选择(改造计划 S06) -->
       <button

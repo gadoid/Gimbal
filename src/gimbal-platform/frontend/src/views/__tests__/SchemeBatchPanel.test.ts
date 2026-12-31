@@ -22,8 +22,7 @@ vi.mock('@/api/scenario-composer', () => ({
 vi.mock('@/utils/toast', () => ({ toast: { success: vi.fn(), warning: vi.fn() } }))
 
 function scheme(i: number): SchemeV2 {
-  return { schemeId: 'rs-' + i, name: '方案' + i, schemeUid: 'uid-' + i, revision: i,
-    compatKind: 'new', isDefault: false, serviceBindings: {},
+  return { schemeId: 'rs-' + i, name: '方案' + i, schemeUid: 'uid-' + i, revision: i, isDefault: false,
     dataSetSelection: [{ datasetId: 'ds-' + i, rowIndexes: [i] }],
     injectionEntryIds: ['inj-' + i], options: { n_runs: i, parallel: i, step_to: i } }
 }
@@ -41,7 +40,7 @@ function result(item: PrecheckItem, patch: Partial<PrecheckResult> = {}): Preche
     unboundServices: [], deadDatasetIds: [], danglingEntryIds: [], ...patch }
 }
 const tid = (name: string) => '[data-testid="batch-' + name + '"]'
-const schemes = [scheme(1), scheme(2), scheme(3), { ...scheme(4), compatKind: 'compat' as const }]
+const schemes = [scheme(1), scheme(2), scheme(3), scheme(4)]
 async function open() {
   const w = mount(SchemeBatchPanel, { props: { scenarioId: 'sc-1', schemes, workingChoice: '',
     personal: [], project: [], choice: '', credentialSource: 'personal', overrides: [], projectId: 1, disabled: false } })
@@ -69,7 +68,9 @@ afterEach(() => { execContract.enabled = false; execContract.schemeBatch = false
 
 it('同场景三条共用当前执行条件，方案、输入凭据、数据和注入各自独立，重复点击只发一次', async () => {
   const w = await open()
-  expect(w.get(tid('pick-rs-4')).attributes('disabled')).toBeDefined()
+  // 批 2(006):方案不再分新旧形态 —— 第四条同样可勾(旧的「新旧
+  // 不能混选」闸随方案旧绑定退役)
+  expect(w.get(tid('pick-rs-4')).attributes('disabled')).toBeUndefined()
   await w.setProps({ choice: '3', credentialSource: 'project', overrides: [over] })
   await click(w, 'review')
   expect(w.text()).toContain('预计执行 3 次')
@@ -82,11 +83,11 @@ it('同场景三条共用当前执行条件，方案、输入凭据、数据和�
   for (const [j, r] of calls.entries()) {
     const i = j + 1
     expect(check.mock.calls[1][0][j]).toMatchObject({ schemeBatch: true,
-      expectedSchemeUid: 'uid-' + i, expectedRevision: i, participantOverrides: [over], execConfigId: 3 })
+      expectedSchemeUid: 'uid-' + i, expectedRevision: i, participantOverrides: [over] })
     expect(r).toMatchObject({ scenarioId: 'sc-1', schemeId: 'rs-' + i, expectedSchemeUid: 'uid-' + i,
       expectedRevision: i, execConfigContract: 'v2', expectedScenarioRevision: 0,
       expectedResourceVersion: '3.1/-+c7.2', inputCredential: 'token-rs-' + i + '-2',
-      credentialSource: 'project', execConfigId: 3, participantOverrides: [over],
+      credentialSource: 'project', participantOverrides: [over],
       dataSetSelection: scheme(i).dataSetSelection, injectionEntryIds: ['inj-' + i] })
     expect(r.runOptions?.n_runs ?? 1).toBe(i)
     expect(r.runOptions?.parallel ?? 1).toBe(i)

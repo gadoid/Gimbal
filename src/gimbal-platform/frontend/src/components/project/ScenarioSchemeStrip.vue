@@ -15,7 +15,6 @@
       :can-edit="canEdit"
       :can-run="canRun"
       :last-run="runs.lastRunOfScheme(scenarioId, sc.schemeId)"
-      :pinned-name="sc.execConfigId != null ? execConfigNameOf(sc.execConfigId) : null"
       :choose-pool="kind === 'normal'"
       :source-label="defaultSource"
       :last-check="checks[checkKey(sc)]"
@@ -65,7 +64,7 @@ import { useScenarioRuns } from '@/composables/useScenarioRuns'
 import { useExecConfigNames } from '@/composables/useExecConfigNames'
 import {
   EXEC_CHOICE_FOLLOW, buildPrecheckItem, execChoiceToRequest, isRunnableResult,
-  schemeKeepsOwnConfig, selectedVersion, type ExecChoice,
+  selectedVersion, type ExecChoice,
 } from '@/utils/run-precheck'
 import { contractFields, evidenceFields } from '@/utils/exec-contract'
 import { composerRunSchemeUrl, scenarioSchemesUrl } from '@/utils/links'
@@ -108,10 +107,10 @@ watch(() => props.projectId, (pid) => { if (pid != null) projectStore.ensureRead
  *  与证据;授权请求成功前 / 没有项目 = null → 兜底(关) */
 const entries = computed(() => (props.projectId != null
   ? projectStore.entriesOf(props.projectId) : null))
-/** 这个方案按哪套配置发起(请求键):新方案 = 工作选择;旧兼容方案 = 它自己的 */
-const execOf = (scheme: SchemeV2) => (schemeKeepsOwnConfig(scheme) ? {} : execChoiceToRequest(working.value, entries.value))
+/** 这个方案按哪套配置发起(请求键)= 工作选择(批 2:没有旧兼容方案的例外) */
+const execOf = (_scheme: SchemeV2) => execChoiceToRequest(working.value, entries.value)
 const defaultSource = computed(() => {
-  // 显式的工作选择:来源如实写「我选的配置」(新方案才套,见 execOf)
+  // 显式的工作选择:来源如实写「我选的配置」
   const id = Number(working.value)
   if (Number.isInteger(id) && id > 0) {
     return `我选的配置 · ${execConfigNameOf(id) || `配置 #${id}`}`

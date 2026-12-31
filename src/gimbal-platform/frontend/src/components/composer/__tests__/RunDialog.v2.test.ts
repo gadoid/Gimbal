@@ -28,13 +28,13 @@ vi.mock('@/api/service-aliases', async (importOriginal) => {
 
 const DEFAULT_SCHEME: SchemeV2 = {
   schemeId: 'rs-001', name: '默认方案', isDefault: true,
-  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+  dataSetSelection: [], injectionEntryIds: [],
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
 }
 const SCHEME_A: SchemeV2 = {
   schemeId: 'rs-002', name: '冒烟', isDefault: false,
   dataSetSelection: [{ datasetId: 'ds-001', rowIndexes: [0, 1] }],
-  injectionEntryIds: ['inj-1'], serviceBindings: { 'svc-a': { alias: 'alias-1' } },
+  injectionEntryIds: ['inj-1'],
   options: { step_from: null, step_to: 2, n_runs: 3, parallel: 2, subscribe: null },
 }
 
@@ -103,14 +103,14 @@ describe('RunDialog v2 — 两路径', () => {
     await w.find('[data-testid="scheme-chip-rs-002"]').trigger('click')
     expect(w.text()).toContain('冒烟')
     expect(w.text()).toContain('DS-001')                        // 概要含数据集(名;id 兜底)
-    expect(w.text()).toContain('alias-1')                       // 概要含绑定(svc-a → alias-1)
+    expect(w.text()).toContain('执行配置承载(方案不再自带)')   // 概要绑定行(批 2 口径)
     expect(w.findAll('.rd-bind-row select').length).toBe(0)     // 绑定只读(无编辑控件)
     await w.find('[data-testid="run-confirm"]').trigger('click')
     const [sel, opts] = w.emitted('confirm')!.at(-1)!
     expect(sel).toEqual(SCHEME_A.dataSetSelection)              // 方案原样
     expect(opts).toMatchObject({
       schemeId: 'rs-002', schemeName: '冒烟',
-      injectionEntryIds: ['inj-1'], serviceBindings: SCHEME_A.serviceBindings,
+      injectionEntryIds: ['inj-1'],
       stepTo: 2, nRuns: 3, parallel: 2,
     })
   })
@@ -156,18 +156,19 @@ describe('RunDialog v2 — 两路径', () => {
     expect(w.find('[data-testid="run-confirm"]').attributes('disabled')).toBeDefined()
   })
 
-  // ── I-3:自建方案概要绑定 chip 降级标注(spec §9,口径同默认态 degraded)──
-  it('自建方案绑定已删别名 → 概要绑定 chip 标红提示,原别名可见且不禁跑', async () => {
-    // SCHEME_A 绑定 svc-a → alias-1;注册表清空 → alias-1 视为已删(M2a S6)
+  // ── I-3 退役(批 2):方案不再自带绑定 —— 概要绑定行没有「已删别名」可标 ──
+  it('自建方案概要绑定行:方案不再自带绑定(批 2 口径),不再有降级标注', async () => {
+    // 注册表清空也不会标红:方案没有绑定,别名存亡与概要无关
     listAllAliasesMock.mockResolvedValueOnce([])
     const w = mountDialog()
     await flushPromises()
     await w.find('[data-testid="scheme-chip-rs-002"]').trigger('click')
-    const chip = w.find('.rd-sum-bind.is-degraded')
+    const chip = w.find('.rd-sum-bind')
     expect(chip.exists()).toBe(true)
-    expect(chip.text()).toContain('alias-1')                       // 原别名仍可见
-    expect(w.text()).toContain('别名已删,去工作台重选')
-    // 不禁跑:alias 降级是警示不是失效(dispatch 侧 fail-fast 兜底语义不变)
+    expect(chip.text()).toContain('执行配置承载')
+    expect(chip.classes()).not.toContain('is-degraded')
+    expect(w.text()).not.toContain('别名已删,去工作台重选')
+    // 不禁跑:绑定承载迁移后,这条方案与注册表别名无关
     expect(w.find('[data-testid="run-confirm"]').attributes('disabled')).toBeUndefined()
   })
 })

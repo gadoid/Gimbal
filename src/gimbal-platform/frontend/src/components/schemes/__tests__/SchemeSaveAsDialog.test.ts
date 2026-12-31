@@ -18,7 +18,7 @@ const bodyText = () => document.body.textContent ?? ''
 
 const SCHEME: SchemeV2 = {
   schemeId: 'rs-002', schemeUid: 'uid-2', name: '冒烟', isDefault: false, revision: 4,
-  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+  dataSetSelection: [], injectionEntryIds: [],
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
 }
 const ITEMS = [

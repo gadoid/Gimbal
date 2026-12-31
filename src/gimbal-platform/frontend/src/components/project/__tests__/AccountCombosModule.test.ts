@@ -2,14 +2,13 @@
  * AccountCombosModule.test.ts — 账户组合模块钉(UPC M4 切片 13)。
  *
  * 核心验收(计划 §三 切片 13):
- *  · 组合创建与方案绑定分两笔事务,UI 分别显示「组合已创建」「绑定
- *    未保存」;失败时草稿不得显示为已保存(表单保持、对话框不关);
+ *  · 组合创建一笔事务即可完成 ——「绑定到方案」那笔随方案直绑组合退役
+ *    (批 2/0086:方案不再持绑定,组合页不再有方案下拉与 tx2);
  *  · 重试先在当前项目按 name 查找(probe-context),按 service 排序
- *    比较 {service, alias} 对 —— 完全一致才复用组合进入绑定步
- *    (create 恒一次,不重复建);相同名称但 alias 不同不得误复用;
+ *    比较 {service, alias} 对 —— 完全一致才复用组合(create 恒一次,
+ *    不重复建);相同名称但 alias 不同不得误复用;
  *  · 条目诊断拦截保存(aliasRegistered=false 不落库);
  *  · 删除被引用组合 409 in_use → 引用方案清单,行不消失;
- *  · 绑定候选 = 同项目场景(硬同区),blocked 方案不可选;
  *  · 列表 404 not_found = 项目级失效(store 进错误态)。
  *
  * 探测/诊断走切片 7 真实端点的 api client(实现不得 mock 代替 ——
@@ -106,7 +105,7 @@ function probeOf(p: Partial<ComboProbeContext>): ComboProbeContext {
 function schemeOf(id: string, over: Partial<SchemeV2> = {}): SchemeV2 {
   return {
     schemeId: id, name: `方案${id}`, isDefault: false,
-    dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+    dataSetSelection: [], injectionEntryIds: [],
     options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
     repairStatus: 'ready', revision: 3,
     ...over,
@@ -117,10 +116,6 @@ async function fillAndPickBind(w: ReturnType<typeof mount>): Promise<void> {
   await w.find('[data-testid="prj-acb-name"]').setValue('测试组合')
   await w.find('[data-testid="prj-acb-svc-0"]').setValue('fin')
   await w.find('[data-testid="prj-acb-alias-0"]').setValue('fin-qa1')
-  // 绑定候选:同项目场景 → 方案
-  await w.find('[data-testid="prj-acb-bind-scenario"]').setValue('sc-1')
-  await flushPromises()
-  await w.find('[data-testid="prj-acb-bind-scheme"]').setValue('sk-1')
 }
 
 /** 参与者组合面板的桩:只透出收到的行与 loading、能发 changed(原有组合段
@@ -177,20 +172,13 @@ describe('账户组合模块(切片 13)', () => {
         tags: [], starred: false, visibility: 'private', projectId: 7,
       }] as never, total: 1, page: 1, pageSize: 100,
     })
-    // 缺省的可绑定方案 = 旧兼容方案(自带服务绑定):改造计划 S11 起方案的组合绑定只对这一类保留
-    vi.mocked(composerApi.listRunSchemes).mockResolvedValue([
-      schemeOf('sk-1', {
-        isDefault: true, name: '默认方案', compatKind: 'compat', compatReasons: ['bindings'],
-        serviceBindings: { fin: { alias: 'fin-qa1' } },
-      }),
-    ])
+    // 方案桩:批 2 起组合页不再消费方案表(绑到方案退役),桩不参与
+    vi.mocked(composerApi.listRunSchemes).mockResolvedValue([])
     vi.mocked(composerApi.updateRunScheme).mockResolvedValue(schemeOf('sk-1'))
   })
 
-  it('两笔事务:组合已建、绑定失败 → 「组合已创建」与「绑定未保存」并列,草稿不显示为已保存', async () => {
+  it('创建即完成(批 2:绑到方案退役):create 恰一次、无 tx2,横幅报「组合已创建」,对话框关闭', async () => {
     vi.mocked(api.createAccountCombo).mockResolvedValue(rowOf(12, { name: '测试组合' }))
-    vi.mocked(composerApi.updateRunScheme).mockRejectedValue(
-      new ApiError(409, 'scheme_revision_conflict', '方案已发生变化'))
 
     const w = await mountModule()
     await flushPromises()
@@ -199,36 +187,23 @@ describe('账户组合模块(切片 13)', () => {
     await w.find('[data-testid="prj-acb-save"]').trigger('click')
     await flushPromises()
 
-    // tx1:创建恰一次;tx2:按 wire 整包 + accountComboId + CAS
+    // tx1:创建恰一次;tx2 不存在(方案直绑组合随批 2 退役)
     expect(vi.mocked(api.createAccountCombo)).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(composerApi.updateRunScheme)).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(composerApi.updateRunScheme).mock.calls[0]?.[0]).toBe('sc-1')
-    expect(vi.mocked(composerApi.updateRunScheme).mock.calls[0]?.[1]).toBe('sk-1')
-    expect(vi.mocked(composerApi.updateRunScheme).mock.calls[0]?.[2])
-      .toEqual(expect.objectContaining({
-        accountComboId: 12, expectedRevision: 3, name: '默认方案',
-      }))
+    expect(vi.mocked(composerApi.updateRunScheme)).not.toHaveBeenCalled()
+    expect(vi.mocked(composerApi.listRunSchemes)).not.toHaveBeenCalled()
 
-    // 两个状态横幅分别显示(一个组合事实、一个绑定事实)
-    expect(w.find('[data-testid="prj-acb-created"]').text()).toContain('组合已创建')
-    expect(w.find('[data-testid="prj-acb-created"]').text()).toContain('测试组合')
-    expect(w.find('[data-testid="prj-acb-binderror"]').text()).toContain('绑定未保存')
+    // 创建即成功关闭:横幅只在对话框里活(草稿不显示为已保存的那条验收
+    // 随 tx2 退役 —— 创建即完成)。这里只看创建恰一次与关闭。
+    expect(w.find('[data-testid="prj-acb-dialog"]').exists()).toBe(false)
 
-    // 草稿不得显示为已保存:对话框仍在,表单原样,重试入口在场
-    expect(w.find('[data-testid="prj-acb-dialog"]').exists()).toBe(true)
-    expect((w.find('[data-testid="prj-acb-name"]').element as HTMLInputElement).value)
-      .toBe('测试组合')
-    expect(w.find('[data-testid="prj-acb-retry"]').exists()).toBe(true)
-    // 组合已在库 → 列表刷新(第二次拉取)
+    // 组合已在库 → 列表刷新(第二次拉取);对话框随成功关闭
     expect(vi.mocked(api.listAccountCombos)).toHaveBeenCalledTimes(2)
+    expect(w.find('[data-testid="prj-acb-dialog"]').exists()).toBe(false)
     w.unmount()
   })
 
-  it('重试:先探测,同名同条目 exactMatch 才复用(create 恒一次)进入绑定步', async () => {
+  it('重试:先探测,同名同条目 exactMatch 才复用(create 恒一次)', async () => {
     vi.mocked(api.createAccountCombo).mockResolvedValue(rowOf(12, { name: '测试组合' }))
-    vi.mocked(composerApi.updateRunScheme)
-      .mockRejectedValueOnce(new ApiError(409, 'scheme_revision_conflict', '方案已变化'))
-      .mockResolvedValueOnce(schemeOf('sk-1'))
     // 首次探测:同名不存在;重试探测:同名同条目 → exactMatch
     vi.mocked(api.probeComboContext)
       .mockResolvedValueOnce(probeOf({}))
@@ -242,9 +217,12 @@ describe('账户组合模块(切片 13)', () => {
     await fillAndPickBind(w)
     await w.find('[data-testid="prj-acb-save"]').trigger('click')
     await flushPromises()
-    expect(w.find('[data-testid="prj-acb-binderror"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-acb-dialog"]').exists()).toBe(false)
 
-    await w.find('[data-testid="prj-acb-retry"]').trigger('click')
+    // (批 2:创建即成功关闭 —— 这里重开对话框走重试腿)
+    await w.find('[data-testid="prj-acb-new"]').trigger('click')
+    await fillAndPickBind(w)
+    await w.find('[data-testid="prj-acb-save"]').trigger('click')
     await flushPromises()
 
     // 重试先探测(第二次),create 恒一次 —— 不重复建同名组合
@@ -253,12 +231,8 @@ describe('账户组合模块(切片 13)', () => {
       name: '测试组合', entries: [{ service: 'fin', alias: 'fin-qa1' }],
     })
     expect(vi.mocked(api.createAccountCombo)).toHaveBeenCalledTimes(1)
-    // 绑定步重试:重取方案(fresh revision)后成功 → 关闭对话框
-    // (3 次 = 选择场景时装载 1 + 首次绑定 2 + 重试绑定 3)
-    expect(vi.mocked(composerApi.listRunSchemes)).toHaveBeenCalledTimes(3)
-    expect(vi.mocked(composerApi.updateRunScheme)).toHaveBeenCalledTimes(2)
-    expect(vi.mocked(composerApi.updateRunScheme).mock.calls[1]?.[2])
-      .toEqual(expect.objectContaining({ accountComboId: 12 }))
+    // 复用:直接成功关闭,没有第二笔写方案
+    expect(vi.mocked(composerApi.updateRunScheme)).not.toHaveBeenCalled()
     expect(w.find('[data-testid="prj-acb-dialog"]').exists()).toBe(false)
     w.unmount()
   })
@@ -296,9 +270,7 @@ describe('账户组合模块(切片 13)', () => {
     const w = await mountModule()
     await flushPromises()
     await w.find('[data-testid="prj-acb-new"]').trigger('click')
-    await w.find('[data-testid="prj-acb-name"]').setValue('测试组合')
-    await w.find('[data-testid="prj-acb-svc-0"]').setValue('fin')
-    await w.find('[data-testid="prj-acb-alias-0"]').setValue('fin-qa1')
+    await fillAndPickBind(w)
     await w.find('[data-testid="prj-acb-save"]').trigger('click')
     await flushPromises()
 
@@ -334,9 +306,9 @@ describe('账户组合模块(切片 13)', () => {
     w.unmount()
   })
 
-  it('行上的编辑 / 设默认 / 删除只读行能力位:位缺失(旧后端)或为假即无;绑定方案不看行位', async () => {
-    // 组合行上没有「绑定方案」这一位(写在方案那一侧):项目级的 content.write
-    // 为真就出。缺位的行按只读:编辑 / 设默认 / 删除都不出
+  it('行上的编辑 / 设默认 / 删除只读行能力位:位缺失(旧后端)或为假即无(批 2:行上没有「绑定方案」位)', async () => {
+    // 批 2(006):「绑定方案」按钮随方案直绑组合退役 —— 行上不再出;
+    // 组合行没有方案侧的位。缺位的行按只读:编辑 / 设默认 / 删除都不出
     const bare = rowOf(12)
     delete bare.capabilities
     vi.mocked(api.listAccountCombos).mockResolvedValue([
@@ -347,7 +319,7 @@ describe('账户组合模块(切片 13)', () => {
     const w = await mountModule()
     await flushPromises()
     for (const id of [12, 13]) {
-      expect(w.find(`[data-testid="prj-acb-bind-${id}"]`).exists()).toBe(true)
+      expect(w.find(`[data-testid="prj-acb-bind-${id}"]`).exists()).toBe(false)
       expect(w.find(`[data-testid="prj-acb-diag-${id}"]`).exists()).toBe(true)
       expect(w.find(`[data-testid="prj-acb-edit-${id}"]`).exists()).toBe(false)
       expect(w.find(`[data-testid="prj-acb-default-${id}"]`).exists()).toBe(false)
@@ -356,80 +328,8 @@ describe('账户组合模块(切片 13)', () => {
     w.unmount()
   })
 
-  it('绑定候选:同项目场景;blocked 方案禁选;新方案(无三类绑定)禁选并说明(改造计划 S11);绑定成功后刷新', async () => {
-    vi.mocked(api.listAccountCombos).mockResolvedValue([rowOf(12)])
-    vi.mocked(composerApi.listRunSchemes).mockResolvedValue([
-      // 旧兼容方案(自带服务绑定):组合页的「绑定方案」只对这一类保留
-      schemeOf('sk-1', {
-        isDefault: true, name: '老的', compatKind: 'compat', compatReasons: ['bindings'],
-        serviceBindings: { fin: { alias: 'fin-qa1' } },
-      }),
-      schemeOf('sk-2', { name: '待修复方案', repairStatus: 'blocked', compatKind: 'compat', compatReasons: ['blocked'] }),
-      schemeOf('sk-3', { name: '新方案', compatKind: 'new', compatReasons: [] }),
-    ])
-
-    const w = await mountModule()
-    await flushPromises()
-    await w.find('[data-testid="prj-acb-bind-12"]').trigger('click')
-    await flushPromises()
-
-    // 场景候选 = 当前项目(listProjectScenarios 项目路径)
-    expect(vi.mocked(composerApi.listProjectScenarios)).toHaveBeenCalledWith(
-      7, expect.objectContaining({ page: 1 }))
-    await w.find('[data-testid="prj-acb-bind-scenario"]').setValue('sc-1')
-    await flushPromises()
-    expect(vi.mocked(composerApi.listRunSchemes)).toHaveBeenCalledWith('sc-1')
-
-    const schemeSel = w.find('[data-testid="prj-acb-bind-scheme"]')
-    const optionOf = (id: string) => schemeSel.findAll('option').find((o) => o.element.value === id)!
-    // blocked 方案 option disabled(待修复须经方案工作台修复命令)
-    expect(optionOf('sk-2').element.disabled).toBe(true)
-    // 新方案不绑组合(参与者与映射来自执行配置):禁选,并在名字后说明
-    expect(optionOf('sk-3').element.disabled).toBe(true)
-    expect(optionOf('sk-3').text()).toContain('新方案')
-    expect(optionOf('sk-1').element.disabled).toBe(false)
-    expect(w.find('[data-testid="prj-acb-bindzone"]').text()).toContain('只对旧兼容方案保留')
-
-    await schemeSel.setValue('sk-1')
-    await w.find('[data-testid="prj-acb-save"]').trigger('click')
-    await flushPromises()
-    expect(vi.mocked(composerApi.updateRunScheme)).toHaveBeenCalledWith(
-      'sc-1', 'sk-1',
-      expect.objectContaining({ accountComboId: 12, expectedRevision: 3 }))
-    // 整稿体不回传读面事实(含兼容判定;utils/scheme-workbench.schemeSaveBody 单源)
-    const body = vi.mocked(composerApi.updateRunScheme).mock.calls.at(-1)![2] as Record<string, unknown>
-    for (const k of ['compatKind', 'compatReasons', 'schemeUid', 'repairStatus', 'repairReason', 'revision', 'schemeId', 'isDefault']) {
-      expect(body).not.toHaveProperty(k)
-    }
-    expect(w.find('[data-testid="prj-acb-dialog"]').exists()).toBe(false)
-    w.unmount()
-  })
-
-  it('写入前再拦一道:下拉选好之后方案在别处被清成了新方案 → 不发整稿 PUT,「绑定未保存」说明原因', async () => {
-    vi.mocked(api.listAccountCombos).mockResolvedValue([rowOf(12)])
-    vi.mocked(composerApi.listRunSchemes).mockResolvedValue([
-      schemeOf('sk-1', {
-        isDefault: true, compatKind: 'compat', compatReasons: ['bindings'],
-        serviceBindings: { fin: { alias: 'fin-qa1' } },
-      }),
-    ])
-    const w = await mountModule()
-    await flushPromises()
-    await w.find('[data-testid="prj-acb-bind-12"]').trigger('click')
-    await flushPromises()
-    await w.find('[data-testid="prj-acb-bind-scenario"]').setValue('sc-1')
-    await flushPromises()
-    await w.find('[data-testid="prj-acb-bind-scheme"]').setValue('sk-1')
-    // 绑定那一步会重取方案表(fresh revision):此刻它已是新方案
-    vi.mocked(composerApi.listRunSchemes).mockResolvedValue([
-      schemeOf('sk-1', { isDefault: true, compatKind: 'new', compatReasons: [] }),
-    ])
-    await w.find('[data-testid="prj-acb-save"]').trigger('click')
-    await flushPromises()
-    expect(composerApi.updateRunScheme).not.toHaveBeenCalled()
-    expect(w.find('[data-testid="prj-acb-binderror"]').text()).toContain('新方案')
-    w.unmount()
-  })
+  // 「绑定候选」用例簇随批 2(006)退役:组合页不再有方案下拉/绑定区
+  // (方案直绑组合已下线;参与者与映射由执行配置承载)。
 
   it('列表 404 not_found = 项目级失效:reportFailure 上报,store 进错误态(局部错误旗按构造不再亮)', async () => {
     vi.mocked(api.listAccountCombos).mockRejectedValue(
@@ -497,106 +397,9 @@ describe('账户组合模块(切片 13)', () => {
   })
 })
 
-/** ── 绑定候选的失败态与晚到隔离(台账 §3.88 同款②)─────────────────
- *  修前两处 catch 落空:失败显示成「该场景暂无运行方案。」/候选空白。
- *  现在失败显性成错误行 + 就地重试;切场景后晚到响应作废。 */
-describe('账户组合 — 绑定候选失败态(§3.88 同款②)', () => {
-  function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
-    let resolve!: (v: T) => void
-    const promise = new Promise<T>((res) => { resolve = res })
-    return { promise, resolve }
-  }
-
-  beforeEach(() => {
-    setActivePinia(createPinia())
-    vi.clearAllMocks()
-    vi.mocked(api.listAccountCombos).mockResolvedValue([rowOf(12)])
-    vi.mocked(api.probeComboContext).mockResolvedValue(probeOf({}))
-    vi.mocked(composerApi.listProjectScenarios).mockResolvedValue({
-      items: [{ meta: { scenarioId: 'sc-1', name: '场景一' } }],
-      total: 1, page: 1, pageSize: 100,
-    } as never)
-    vi.mocked(composerApi.listRunSchemes).mockResolvedValue([])
-  })
-
-  async function openBind() {
-    const w = await mountModule()
-    await flushPromises()
-    await w.find('[data-testid="prj-acb-bind-12"]').trigger('click')
-    await flushPromises()
-    return w
-  }
-
-  it('场景候选加载失败:错误行 + 重试;重试成功补齐候选', async () => {
-    vi.mocked(composerApi.listProjectScenarios).mockRejectedValueOnce(new Error('网络不通'))
-    const w = await openBind()
-
-    const err = w.find('[data-testid="prj-acb-bind-scenario-err"]')
-    expect(err.exists()).toBe(true)
-    expect(err.text()).toContain('网络不通')
-    expect(w.find('[data-testid="prj-acb-bind-scenario-retry"]').exists()).toBe(true)
-
-    await w.find('[data-testid="prj-acb-bind-scenario-retry"]').trigger('click')
-    await flushPromises()
-    expect(w.find('[data-testid="prj-acb-bind-scenario-err"]').exists()).toBe(false)
-    expect(w.findAll('[data-testid="prj-acb-bind-scenario"] option').map((o) => o.text()))
-      .toContain('场景一')
-    w.unmount()
-  })
-
-  it('方案候选加载失败不再冒充「该场景暂无运行方案」:错误行 + 重试补齐', async () => {
-    vi.mocked(composerApi.listRunSchemes).mockRejectedValueOnce(new Error('方案拉取失败'))
-    const w = await openBind()
-
-    await w.find('[data-testid="prj-acb-bind-scenario"]').setValue('sc-1')
-    await flushPromises()
-    const err = w.find('[data-testid="prj-acb-bind-scheme-err"]')
-    expect(err.exists()).toBe(true)
-    expect(err.text()).toContain('方案拉取失败')
-    // 失败 ≠ 没有:「该场景暂无运行方案。」不出现
-    expect(w.text()).not.toContain('该场景暂无运行方案')
-
-    vi.mocked(composerApi.listRunSchemes).mockResolvedValueOnce([
-      schemeOf('sk-1', { isDefault: true }),
-    ])
-    await w.find('[data-testid="prj-acb-bind-scheme-retry"]').trigger('click')
-    await flushPromises()
-    expect(w.find('[data-testid="prj-acb-bind-scheme-err"]').exists()).toBe(false)
-    expect(w.findAll('[data-testid="prj-acb-bind-scheme"] option').map((o) => o.text()))
-      .toEqual(['— 选择运行方案 —', '方案sk-1(默认)(新方案,不绑组合)'])
-    w.unmount()
-  })
-
-  it('切场景后,前一次的晚到方案响应作废', async () => {
-    vi.mocked(composerApi.listProjectScenarios).mockResolvedValue({
-      items: [
-        { meta: { scenarioId: 'sc-1', name: '场景A' } },
-        { meta: { scenarioId: 'sc-2', name: '场景B' } },
-      ],
-      total: 2, page: 1, pageSize: 100,
-    } as never)
-    const a = deferred<SchemeV2[]>()
-    const b = deferred<SchemeV2[]>()
-    vi.mocked(composerApi.listRunSchemes)
-      .mockReturnValueOnce(a.promise)
-      .mockReturnValueOnce(b.promise)
-
-    const w = await openBind()
-    await w.find('[data-testid="prj-acb-bind-scenario"]').setValue('sc-1')
-    await w.find('[data-testid="prj-acb-bind-scenario"]').setValue('sc-2')
-    // A 的晚到响应这时才回来:作废,不写进 B 的下拉
-    a.resolve([schemeOf('sk-a')])
-    await flushPromises()
-    expect(w.findAll('[data-testid="prj-acb-bind-scheme"] option').map((o) => o.text()))
-      .toEqual(['加载方案中…'])
-
-    b.resolve([schemeOf('sk-b', { isDefault: true })])
-    await flushPromises()
-    expect(w.findAll('[data-testid="prj-acb-bind-scheme"] option').map((o) => o.text()))
-      .toEqual(['— 选择运行方案 —', '方案sk-b(默认)(新方案,不绑组合)'])
-    w.unmount()
-  })
-})
+/** ── 绑定候选的失败态与晚到隔离(台账 §3.88 同款②)── 随批 2(006)
+ *  整簇退役:组合页不再有「绑定到方案」(场景 / 方案下拉与重试链),
+ *  方案候选的取数与作废规则没有消费方了。 */
 /** ── 两代分清(第四步第二片;台账 §3.179)────────────────────────────
  *  组合表里两代并存:原有组合(本模块的列表与编辑器)与参与者组合
  *  (ParticipantCombosPanel)。代次切换各带份数;落点规则:有参与者组合落

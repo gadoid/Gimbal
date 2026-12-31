@@ -14,7 +14,7 @@ async def _setup(client, username="alice"):
 
 def _body(name="冒烟", **over):
     b = {"name": name, "dataSetSelection": [], "injectionEntryIds": [],
-         "serviceBindings": {}, "options": {"step_from": None, "step_to": None, "n_runs": 1, "parallel": 1, "subscribe": None}}
+         "options": {"step_from": None, "step_to": None, "n_runs": 1, "parallel": 1, "subscribe": None}}
     b.update(over)
     return b
 

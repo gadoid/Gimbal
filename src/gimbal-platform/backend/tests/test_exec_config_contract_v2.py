@@ -50,7 +50,6 @@ from tests.test_precheck_dispatch_consistency import (
 from tests.test_query_face_debug_context import _capture, _query
 from tests.test_run_m1_capabilities import _patch_launch_capture, _run_payload
 from tests.test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
-from tests.test_scheme_exec_config_pin import _body
 
 V2 = {"execConfigContract": "v2"}
 
@@ -72,11 +71,9 @@ async def _scene(client, tag: str) -> dict:
         await _instance(e)
     sid = f"sc-{tag}"
     await _scenario(client, h, sid, [x])
+    # 批 2(0086):方案不再持 serviceBindings —— 「把服务绑到 X」由
+    # 下游 _post 的请求绑定承载(派发只认请求,行为不变)
     scheme = await _default_scheme_id(sid)
-    r = await client.put(f"/api/scenarios/{sid}/run-schemes/{scheme}", headers=h,
-                         json=_body("默认方案", isDefault=True,
-                                    serviceBindings={SVC: {"alias": x}}))
-    assert r.status_code == 200, r.text
     return {"h": h, "uid": uid, "sid": sid, "scheme": scheme,
             "pid": await _scenario_project_id(sid),
             "e1": e1, "e2": e2, "x": x, "y": y}

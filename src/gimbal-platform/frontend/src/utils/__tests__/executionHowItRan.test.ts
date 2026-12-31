@@ -12,11 +12,12 @@ import type { ExecConfigRow } from '@/api/execConfigs'
 
 const FULL: ExecutionConfig = {
   scenarioId: 'sc-1',
+  execConfigId: 12,
   execSlotMap: { maker: 'maker-zhang', checker: 'checker-li' },
   execCarryOverrides: { erp: { region: 'sh', retry: 2 } },
   execCarryRemovals: { crm: { legacy: true } },
   execCircledAliases: ['checker-li', 'maker-zhang'],
-  execConfigId: 12,
+ 
   execConfigSource: 'scheme',
   credentialSource: 'project',
   credentialProjectId: 4,
@@ -59,7 +60,7 @@ describe('executionHowItRan — 新行:七行照实', () => {
     expect(byKey(howItRanRows({ ...FULL, execConfigSource: undefined }, names)).execConfig.value)
       .toBe('配置 #12')
     expect(byKey(howItRanRows({
-      ...FULL, execConfigSource: 'project', execConfigId: 13,
+      ...FULL, execConfigId: 13, execConfigSource: 'project',
     }, names)).execConfig.value).toBe('项目配置 · 我的配置')
   })
 

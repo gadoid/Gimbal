@@ -171,12 +171,8 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
   const envNames = ref<Record<number, string>>({})
   const schemes = ref<SchemeV2[]>([])
   const scheme = computed(() => pickScheme(schemes.value))
-  /** 默认方案固定的执行配置(Q04;选择器用) */
-  const pinned = computed(() => {
-    const id = scheme.value?.execConfigId
-    return id == null ? null
-      : { id, name: allConfigs.value.find((c) => c.id === id)?.name ?? `配置 #${id}` }
-  })
+  /** 方案固定的执行配置:批 2(0086)随方案固定列退役 —— 恒 null(形状保留) */
+  const pinned = computed(() => null)
   /** 本项目的参与者组合(改造计划 S07):当前配置的引用条目要靠它展开候选;读不到
    *  = 空表,那一条标 unavailable(页面如实说「引用的组合读不到」) */
   const combos = ref<ParticipantComboRow[]>([])
@@ -228,14 +224,9 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
   /** 当前配置:选择器的值 → 那一行。跟随时方案固定了配置就是固定的那一行(与后端
    *  解析同一优先级:请求显式 > 方案固定 > 项目默认),否则项目默认行;清单还没到 /
    *  不在清单里 = null(没有候选)。 */
-  const currentConfig = computed(() => {
-    const pin = pinned.value
-    if (conditions.execChoice === EXEC_CHOICE_FOLLOW && pin) {
-      return allConfigs.value.find((c) => c.id === pin.id) ?? null
-    }
-    return currentConfigOf(conditions.execChoice,
-      { personal: personalConfigs.value, project: projectConfigs.value })
-  })
+  const currentConfig = computed(() =>
+    currentConfigOf(conditions.execChoice,
+      { personal: personalConfigs.value, project: projectConfigs.value }))
   /** 这个服务上的候选:当前配置的生效映射 − 场景已在这个服务上声明的键。
    *  只读配置与组合,不发请求;未保存的场景一样有。 */
   function candidatesFor(
@@ -403,7 +394,7 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
   watch(
     () => JSON.stringify([deps.scenarioId(), conditionsKey.value, deps.savedStamp(),
       scheme.value?.schemeId, scheme.value?.revision ?? null,
-      scheme.value?.execConfigId ?? null, scheme.value?.serviceBindings ?? null]),
+      scheme.value?.schemeUid ?? null]),
     () => { schedule() },
     { immediate: true },
   )
@@ -507,7 +498,6 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
       ? { id: preview.value.execConfigId, source: preview.value.execConfigSource }
       : null],
     explicitId: execChoiceToRequest(conditions.execChoice).execConfigId,
-    pinnedId: scheme.value?.execConfigId,
     defaultId: projectConfigs.value.find((c) => c.isDefault)?.id,
     configs: allConfigs.value,
   }))

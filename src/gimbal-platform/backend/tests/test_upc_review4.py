@@ -186,7 +186,7 @@ async def _seed_exec_suite(client, tag: str):
                               json={"name": "单元方案", "isDefault": False,
                                     "dataSetSelection": [],
                                     "injectionEntryIds": [],
-                                    "serviceBindings": {}, "options": {
+                                    "options": {
                                         "step_from": None, "step_to": None,
                                         "n_runs": 1, "parallel": 1,
                                         "subscribe": None}})
@@ -333,7 +333,7 @@ async def test_save_and_repair_concurrent_no_500(client: AsyncClient):
                           json={"name": "待修", "isDefault": False,
                                 "dataSetSelection": [],
                                 "injectionEntryIds": [],
-                                "serviceBindings": {}, "options": {
+                                "options": {
                                     "step_from": None, "step_to": None,
                                     "n_runs": 1, "parallel": 1,
                                     "subscribe": None}})
@@ -350,10 +350,11 @@ async def test_save_and_repair_concurrent_no_500(client: AsyncClient):
             actor_id=uid, actor_name="seed")
         await s.commit()
 
+    # 批 2(0086):PUT 不收 accountComboId(422);rebind 端点 404 ——
+    # 结果集 {422, 404},仍无死锁 500
     put_body = {"name": "待修", "isDefault": False,
-                "accountComboId": combo_id,
                 "dataSetSelection": [], "injectionEntryIds": [],
-                "serviceBindings": {}, "options": {
+                "options": {
                     "step_from": None, "step_to": None, "n_runs": 1,
                     "parallel": 1, "subscribe": None}}
     r1, r2 = await asyncio.gather(
@@ -364,7 +365,7 @@ async def test_save_and_repair_concurrent_no_500(client: AsyncClient):
                     json={"comboId": combo_id, "expectedRevision": 2}))
     for r in (r1, r2):
         assert r.status_code != 500, f"并发出现 500(锁环): {r.text}"
-    assert {r1.status_code, r2.status_code} <= {200, 409}
+    assert {r1.status_code, r2.status_code} <= {200, 422, 404}
 
 
 # ── P2-8:成员管理在途并发(真交错,无死锁 500)─────────────────────

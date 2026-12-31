@@ -219,17 +219,12 @@ async def _apply_scheme_recipe(
         body.expected_revision = int(scheme.revision or 0)
         body.expected_scheme_uid = str(scheme.scheme_uid)
     payload = (scheme.payload if scheme is not None else {}) or {}
+    # 批 2(0086):方案不再持绑定 —— 令牌面覆写源恒空(schema 已拒
+    # serviceBindings 字面;旧 payload 的残留键经 scrub 剥净)
     from ..schemas.scenario_composer import scrub_retired_bindings
-    # ── M3 执行装配:组合垫底(令牌面,v4 §3.2「覆写源 = {**组合,
-    #    **方案} —— 装载时合并,覆写前垫请求会被整体覆写冲掉」)────
-    # scheme_bindings_with_combo 单源读取(显式列 → 条目映射);
-    # 请求级配方已被 M1 配方禁令拒绝,此处就是完整覆写源。
-    if scheme is not None:
-        from ..services.account_combo import scheme_bindings_with_combo
-        _merged_bindings = await scheme_bindings_with_combo(db, scheme)
-    else:
-        _merged_bindings = scrub_retired_bindings(
-            payload.get("serviceBindings"))
+    _merged_bindings = ({} if scheme is not None
+                         else scrub_retired_bindings(
+                             payload.get("serviceBindings")))
     body.service_bindings = {
         k: ServiceBinding(**v) for k, v in _merged_bindings.items()
     }

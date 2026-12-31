@@ -470,7 +470,7 @@ async def _setup_scenario(
 
 async def _make_scheme(client: AsyncClient, headers: dict, name: str, **over) -> str:
     body = {"name": name, "dataSetSelection": [], "injectionEntryIds": [],
-            "serviceBindings": {},
+            
             "options": {"step_from": None, "step_to": None, "n_runs": 1,
                         "parallel": 1, "subscribe": None}}
     body.update(over)

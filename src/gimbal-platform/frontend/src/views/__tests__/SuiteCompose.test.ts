@@ -624,7 +624,7 @@ describe('SuiteCompose — 检查器方案清单读不到', () => {
 
     vi.mocked(composerApi.listRunSchemes).mockResolvedValueOnce([{
       schemeId: 'sk-1', name: '方案一', isDefault: true,
-      dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+      dataSetSelection: [], injectionEntryIds: [],
       options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
       repairStatus: 'ready', revision: 1,
     } as never])
@@ -723,14 +723,14 @@ describe('SuiteCompose — 数据集晚到不串当前单元', () => {
       if (sid === 'sc-ds-a') {
         return Promise.resolve([{
           schemeId: 'sk-a', name: 'A方案', isDefault: true, dataSetIds: ['ds-a'],
-          dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+          dataSetSelection: [], injectionEntryIds: [],
           options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
           repairStatus: 'ready', revision: 1,
         } as never])
       }
       return Promise.resolve([{
         schemeId: 'sk-b', name: 'B方案', isDefault: true, dataSetIds: ['ds-b'],
-        dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+        dataSetSelection: [], injectionEntryIds: [],
         options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
         repairStatus: 'ready', revision: 1,
       } as never])

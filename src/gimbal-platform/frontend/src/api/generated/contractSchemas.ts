@@ -807,20 +807,8 @@ export const CONTRACT_SCHEMA_DOC =
         "type": "object"
       },
       "RunScheme": {
-        "description": "场景级运行方案(工作台一等实体,plate 零感知,spec §4)。\n\n/run-schemes CRUD(方案唯一读写面)的请求/响应 wire 契约;\nisDefault/options(M10 RunOptions)为工作台键。",
+        "description": "场景级运行方案(工作台一等实体,plate 零感知,spec §4)。\n\n/run-schemes CRUD(方案唯一读写面)的请求/响应 wire 契约;\nisDefault/options(M10 RunOptions)为工作台键。批 2 起旧绑定三字段\n退役,带字面 → 422 指路。",
         "properties": {
-          "accountComboId": {
-            "anyOf": [
-              {
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Accountcomboid"
-          },
           "dataSetIds": {
             "items": {
               "type": "string"
@@ -834,18 +822,6 @@ export const CONTRACT_SCHEMA_DOC =
             },
             "title": "Datasetselection",
             "type": "array"
-          },
-          "execConfigId": {
-            "anyOf": [
-              {
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Execconfigid"
           },
           "expectedRevision": {
             "anyOf": [
@@ -884,13 +860,6 @@ export const CONTRACT_SCHEMA_DOC =
             "additionalProperties": true,
             "title": "Options",
             "type": "object"
-          },
-          "serviceBindings": {
-            "additionalProperties": {
-              "$ref": "#/$defs/ServiceBinding"
-            },
-            "title": "Servicebindings",
-            "type": "object"
           }
         },
         "required": [
@@ -903,49 +872,6 @@ export const CONTRACT_SCHEMA_DOC =
         "additionalProperties": true,
         "description": "方案读面响应模型(0071:从通用 object 改为带字段;payload\n投影的 options 形状随行,extra 放行)。schemeUid 是身份比较的\n唯一键(§11.5)。",
         "properties": {
-          "accountComboId": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Accountcomboid"
-          },
-          "compatKind": {
-            "enum": [
-              "new",
-              "compat"
-            ],
-            "title": "Compatkind",
-            "type": "string"
-          },
-          "compatReasons": {
-            "items": {
-              "enum": [
-                "pin",
-                "combo",
-                "bindings",
-                "blocked"
-              ],
-              "type": "string"
-            },
-            "title": "Compatreasons",
-            "type": "array"
-          },
-          "execConfigId": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Execconfigid"
-          },
           "isDefault": {
             "title": "Isdefault",
             "type": "boolean"
@@ -988,8 +914,7 @@ export const CONTRACT_SCHEMA_DOC =
           "name",
           "isDefault",
           "repairStatus",
-          "revision",
-          "compatKind"
+          "revision"
         ],
         "title": "RunSchemeOut",
         "type": "object"
@@ -1068,23 +993,6 @@ export const CONTRACT_SCHEMA_DOC =
           "expectedRevision"
         ],
         "title": "SchemeEditIn",
-        "type": "object"
-      },
-      "ServiceBinding": {
-        "additionalProperties": false,
-        "description": "服务键 → 别名(authz M2a S6,consolidated §4.1「方案只做选择,\n不存值」):``{\"alias\": \"fin-maker\"}`` = 服务键 ``fin`` 用别名\n``fin-maker`` —— 条目默认与 carry 别名键随之切换;地址只由环境\n决定(同基础服务校验在 ``service_aliases.validate_binding_aliases``)。\n\n``url`` / ``authAlias`` 已退役 → 422 ``binding_field_retired``;\n其它未知键 422(extra=forbid)。",
-        "properties": {
-          "alias": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Alias",
-            "type": "string"
-          }
-        },
-        "required": [
-          "alias"
-        ],
-        "title": "ServiceBinding",
         "type": "object"
       },
       "SystemSubConfig": {

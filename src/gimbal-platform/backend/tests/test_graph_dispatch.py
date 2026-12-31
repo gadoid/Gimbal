@@ -323,15 +323,15 @@ class TestGraphCompositionInline:
         ds_id = r.json()["datasetId"]
         _scheme = {"name": "带绑定", "dataSetSelection": [],
                    "injectionEntryIds": [],
-                   "serviceBindings": {"fin.order": {"url": "http://fin:1"}},
                    "options": {"step_from": None, "step_to": None,
                                "n_runs": 1, "parallel": 1, "subscribe": None}}
-        # S6:方案绑定带 url → 422(地址由环境部署表给出)
+        # 批 2(0086):方案不收 serviceBindings(带字面 —— 任何形态 ——
+        # 恒 422 binding_field_retired 指路)
         r = await client.post("/api/scenarios/sc-gi-a/run-schemes", headers=h,
-                              json=_scheme)
+                              json={**_scheme, "serviceBindings": {
+                                  "fin.order": {"url": "http://fin:1"}}})
         assert r.status_code == 422, r.text
         assert "binding_field_retired" in r.text
-        _scheme["serviceBindings"] = {}
         r = await client.post("/api/scenarios/sc-gi-a/run-schemes", headers=h,
                               json=_scheme)
         assert r.status_code == 201, r.text

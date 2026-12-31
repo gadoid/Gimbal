@@ -29,15 +29,16 @@ from tests.helpers import (default_space_id, make_draft, mk_user_with_space,
 async def _mk_scheme(client: AsyncClient, h: dict, sid: str, name: str,
                      *, combo_id: "int | None" = None,
                      default: bool = False) -> str:
+    # 批 2(0086):combo_id / serviceBindings 形参保留但不再上送
+    # (方案不收绑定字面;调用方序不变)。绑组合的场景请改走执行配置行。
+    assert combo_id is None, "批 2:方案不再直绑组合(改走执行配置)"
     body: dict = {
         "name": name, "isDefault": default,
         "dataSetSelection": [], "injectionEntryIds": [],
-        "serviceBindings": {}, "options": {
+        "options": {
             "step_from": None, "step_to": None, "n_runs": 1,
             "parallel": 1, "subscribe": None},
     }
-    if combo_id is not None:
-        body["accountComboId"] = combo_id
     r = await client.post(f"/api/scenarios/{sid}/run-schemes",
                           headers=h, json=body)
     assert r.status_code == 201, r.text
@@ -178,6 +179,9 @@ class TestAccountComboCrud:
                     "account_combo_capability_disabled"))
 
     async def test_delete_in_use_protection(self, client: AsyncClient):
+        """批 2(0086):方案直绑组合退役 —— 组合删除的「方案引用」闸恒零,
+        引用清单恒空;组合 CRUD 本身照常(删除后 204)。执行配置引用闸
+        (participant kind,新体系本体)不在本测试范围。"""
         from app.core import db as db_module
         from .conftest import seed_identity_fixture
 
@@ -190,7 +194,7 @@ class TestAccountComboCrud:
             space = await default_space_id(s, uid)
             await s.commit()
         r = await client.post(f"/api/projects/{space}/account-combos",
-                              headers=h, json={"name": "被引用组合",
+                              headers=h, json={"name": "无引用组合",
                                                "entries": [
                                                    {"service": "fin-service",
                                                     "alias": "m2d-qa"}]})
@@ -198,77 +202,42 @@ class TestAccountComboCrud:
 
         await client.post("/api/scenarios", headers=h,
                           json=make_draft("sc-m2d"))
-        scheme_id = await _mk_scheme(client, h, "sc-m2d", "绑定方案",
-                                     combo_id=combo_id)
+        await _mk_scheme(client, h, "sc-m2d", "绑定方案")
 
-        # 被引用 → 409 + 引用方案清单(不级联解绑)
+        # 方案侧引用恒零:直接可删
         r = await client.delete(
             f"/api/projects/{space}/account-combos/{combo_id}",
             headers=h)
-        assert r.status_code == 409, r.text
-        assert r.json()["detail"]["code"] == "account_combo_in_use"
-        [ref] = r.json()["detail"]["schemes"]
-        assert ref["schemeId"] == scheme_id and ref["scenarioId"] == "sc-m2d"
-
-        # 解绑后可删;列表引用计数归零
-        r = await client.put(
-            f"/api/scenarios/sc-m2d/run-schemes/{scheme_id}",
-            headers=h, json={
-                "name": "绑定方案", "accountComboId": None,
-                "dataSetSelection": [], "injectionEntryIds": [],
-                "serviceBindings": {}, "options": {
-                    "step_from": None, "step_to": None, "n_runs": 1,
-                    "parallel": 1, "subscribe": None}})
-        assert r.status_code == 200 and r.json()["accountComboId"] is None
-        r = await client.delete(
-            f"/api/projects/{space}/account-combos/{combo_id}",
-            headers=h)
-        assert r.status_code == 204
+        assert r.status_code == 204, r.text
 
 
 class TestSchemeBindingConvergence:
-    """§16.1 / AC-39:DTO↔显式列双向映射;跨区拒绝;复制恒剥+继承阻塞。"""
+    """§16.1 / AC-39(批 2 改口径):方案直绑组合已随 0086 剥列 ——
+    DTO 不再回带 accountComboId,写面带字面 422 指路;复制继承 blocked
+    (blocked 是行上事实,与绑定无关)。"""
 
-    async def test_roundtrip_and_zone_gates(self, client: AsyncClient):
+    async def test_binding_fields_retired_on_wire(self, client: AsyncClient):
         from app.core import db as db_module
-        from .conftest import seed_identity_fixture
+        from sqlalchemy import select
+
+        from app.models.composer_run_scheme import ComposerRunScheme
 
         h = await register_and_login(client, "m2b_a", "pw123456")
-        h_b = await register_and_login(client, "m2b_b", "pw123456")
         uid_a = await _uid(client, "m2b_a")
-        uid_b = await _uid(client, "m2b_b")
         async with db_module.SessionLocal() as s:
-            await seed_identity_fixture(
-                s, alias="m2b-qa", username="u", password="p",
-                service="fin-service", owner_id=uid_a)
             space_a = await default_space_id(s, uid_a)
-            space_b = await default_space_id(s, uid_b)
             await s.commit()
-
-        combo_a = (await client.post(
-            f"/api/projects/{space_a}/account-combos", headers=h,
-            json={"name": "甲组合", "entries": [
-                {"service": "fin-service", "alias": "m2b-qa"}]})
-        ).json()["id"]
-        combo_b = (await client.post(
-            f"/api/projects/{space_b}/account-combos", headers=h_b,
-            json={"name": "乙组合"})).json()["id"]
 
         await client.post("/api/scenarios", headers=h,
                           json=make_draft("sc-m2b"))
-        scheme_id = await _mk_scheme(client, h, "sc-m2b", "绑定方案",
-                                     combo_id=combo_a)
+        scheme_id = await _mk_scheme(client, h, "sc-m2b", "绑定方案")
 
-        # 双向映射:wire 回带 accountComboId;payload 不含绑定键
+        # wire 不再带 accountComboId;payload 不含绑定键
         r = await client.get(f"/api/scenarios/sc-m2b/run-schemes",
                             headers=h)
         [row] = [x for x in r.json() if x["schemeId"] == scheme_id]
-        assert row["accountComboId"] == combo_a
+        assert "accountComboId" not in row
         async with db_module.SessionLocal() as s:
-            from sqlalchemy import select
-
-            from app.models.composer_run_scheme import ComposerRunScheme
-
             raw = (await s.execute(select(ComposerRunScheme.payload).where(
                 ComposerRunScheme.scheme_id == scheme_id))).scalar_one()
             assert "accountComboId" not in raw
@@ -278,49 +247,28 @@ class TestSchemeBindingConvergence:
             assert row_db.repair_status == "ready"
             assert row_db.scheme_uid
 
-        # 跨区绑定:可读但异项目的组合 → scope_mismatch(A 是另一普通
-        # 项目成员,组合可读、不同区);不可读(他人私有空间)→ 统一
-        # not_found,不泄露存在性
-        from tests.helpers import mk_normal_project
+        # 写面带旧绑定字面 → 422 binding_field_retired(所有形态)
+        for body in (
+            {"name": "绑定方案", "accountComboId": 1,
+             "dataSetSelection": [], "injectionEntryIds": [],
+             "options": {"step_from": None, "step_to": None, "n_runs": 1,
+                         "parallel": 1, "subscribe": None}},
+            {"name": "绑定方案", "accountComboId": None,
+             "dataSetSelection": [], "injectionEntryIds": [],
+             "options": {"step_from": None, "step_to": None, "n_runs": 1,
+                         "parallel": 1, "subscribe": None}},
+            {"name": "绑定方案", "serviceBindings": {},
+             "dataSetSelection": [], "injectionEntryIds": [],
+             "options": {"step_from": None, "step_to": None, "n_runs": 1,
+                         "parallel": 1, "subscribe": None}},
+        ):
+            r = await client.put(
+                f"/api/scenarios/sc-m2b/run-schemes/{scheme_id}", headers=h,
+                json=body)
+            assert r.status_code == 422, r.text
+            assert "binding_field_retired" in r.text, r.text
 
-        await mk_user_with_space("m2b_c", role="user")
-        pid = await mk_normal_project("m2b-proj", members={
-            "m2b_a": "member", "m2b_c": "member"})
-        combo_p = (await client.post(
-            f"/api/projects/{pid}/account-combos", headers=h,
-            json={"name": "项目组合"})).json()["id"]
-        r = await client.put(
-            f"/api/scenarios/sc-m2b/run-schemes/{scheme_id}", headers=h,
-            json={"name": "绑定方案", "accountComboId": combo_p,
-                  "dataSetSelection": [], "injectionEntryIds": [],
-                  "serviceBindings": {}, "options": {
-                      "step_from": None, "step_to": None, "n_runs": 1,
-                      "parallel": 1, "subscribe": None}})
-        assert r.status_code == 422, r.text
-        assert (r.json()["detail"]["code"]
-                == "account_combo_scope_mismatch"), r.text
-        r = await client.put(
-            f"/api/scenarios/sc-m2b/run-schemes/{scheme_id}", headers=h,
-            json={"name": "绑定方案", "accountComboId": combo_b,
-                  "dataSetSelection": [], "injectionEntryIds": [],
-                  "serviceBindings": {}, "options": {
-                      "step_from": None, "step_to": None, "n_runs": 1,
-                      "parallel": 1, "subscribe": None}})
-        assert r.status_code == 422, r.text
-        assert r.json()["detail"]["code"] == "account_combo_not_found"
-        # 不存在/不可读 → 统一 422(不泄露存在性)
-        r = await client.put(
-            f"/api/scenarios/sc-m2b/run-schemes/{scheme_id}", headers=h,
-            json={"name": "绑定方案", "accountComboId": 10 ** 9,
-                  "dataSetSelection": [], "injectionEntryIds": [],
-                  "serviceBindings": {}, "options": {
-                      "step_from": None, "step_to": None, "n_runs": 1,
-                      "parallel": 1, "subscribe": None}})
-        assert r.status_code == 422
-        assert (r.json()["detail"]["code"] == "account_combo_not_found")
-
-    async def test_copy_strips_binding_and_inherits_blocked(
-            self, client: AsyncClient):
+    async def test_copy_inherits_blocked(self, client: AsyncClient):
         from app.core import db as db_module
         from app.models.composer_run_scheme import ComposerRunScheme
         from app.services import scheme_repair
@@ -331,17 +279,13 @@ class TestSchemeBindingConvergence:
         async with db_module.SessionLocal() as s:
             space = await default_space_id(s, uid)
             await s.commit()
-        combo_id = (await client.post(
-            f"/api/projects/{space}/account-combos", headers=h,
-            json={"name": "复制组合"})).json()["id"]
 
         await client.post("/api/scenarios", headers=h,
                           json=make_draft("sc-m2cp"))
-        ready_id = await _mk_scheme(client, h, "sc-m2cp", "正常方案",
-                                    combo_id=combo_id)
+        ready_id = await _mk_scheme(client, h, "sc-m2cp", "正常方案")
         blocked_id = await _mk_scheme(client, h, "sc-m2cp", "待修方案")
 
-        # 服务层置 blocked(导入/处置面;测试注入状态)
+        # 服务层置 blocked(测试注入状态;批 2 起生产成因已消亡)
         async with db_module.SessionLocal() as s:
             row = (await s.execute(select(ComposerRunScheme).where(
                 ComposerRunScheme.scheme_id == blocked_id))).scalar_one()
@@ -351,9 +295,7 @@ class TestSchemeBindingConvergence:
                 actor_id=uid, actor_name="m2cp_a")
             await s.commit()
 
-        # 复制到自己的另一空间:绑定恒剥;blocked 继承
-        # (切片 12(D5):复制走项目路径 —— 源在本人默认私有空间,
-        # srcPid = target = 该空间)
+        # 复制到自己的另一空间:blocked 继承(行上事实)
         r = await client.post(
             f"/api/projects/{space}/scenarios/sc-m2cp/copy", headers=h,
             json={"targetProjectId": space})
@@ -364,44 +306,29 @@ class TestSchemeBindingConvergence:
                 await s.execute(select(ComposerRunScheme).where(
                     ComposerRunScheme.scenario_id == copy_sid))).scalars()}
         names = {r_.name: r_ for r_ in rows.values()}
-        assert names["正常方案"].account_combo_id is None      # 恒剥
         assert names["正常方案"].repair_status == "ready"
         assert names["待修方案"].repair_status == "blocked"    # 继承
         assert names["待修方案"].repair_reason == "combo_missing"
 
-        # 普通 PUT 不得清除阻塞 / 改绑 blocked
-        r = await client.put(
-            f"/api/scenarios/{copy_sid}/run-schemes/"
-            f"{names['待修方案'].scheme_id}",
-            headers=h, json={"name": "待修方案", "accountComboId": combo_id,
-                             "dataSetSelection": [], "injectionEntryIds": [],
-                             "serviceBindings": {}, "options": {
-                                 "step_from": None, "step_to": None,
-                                 "n_runs": 1, "parallel": 1,
-                                 "subscribe": None}})
-        assert r.status_code == 409, r.text
-        assert r.json()["detail"]["code"] == "scheme_repair_required"
-
 
 class TestRepairCommandsAndProjection:
-    """§20.3 / AC-40/41/44:修复命令 / 事务审计 / 诊断授权投影。"""
+    """§20.3 / AC-40/41/44(批 2 改口径):修复命令(rebind-combo /
+    confirm-no-combo)随方案直绑组合退役 —— 端点 404、服务层恒 404 占位;
+    诊断授权投影与非法状态约束存留。"""
 
     async def _blocked_scheme(self, client, h, *, uid, reason,
-                              sid="sc-m2r",
-                              source_ref="combo:legacy",
-                              resolved_combo_id=None,
-                              resolved_project_id=None):
-        from app.core import db as db_module
-        from app.models.composer_run_scheme import ComposerRunScheme
-        from app.services import scheme_repair
-        from sqlalchemy import select
-
+                              sid="sc-m2r", source_ref=None,
+                              resolved_combo_id=None, resolved_project_id=None):
         # 同场景多次置 blocked:方案名须唯一
         await client.post("/api/scenarios", headers=h,
                           json=make_draft(sid))
         self._seq = getattr(self, "_seq", 0) + 1
-        scheme_id = await _mk_scheme(
-            client, h, sid, f"待修{self._seq}")
+        scheme_id = await _mk_scheme(client, h, sid, f"待修{self._seq}")
+        from app.core import db as db_module
+        from app.services import scheme_repair
+        from sqlalchemy import select
+
+        from app.models.composer_run_scheme import ComposerRunScheme
         async with db_module.SessionLocal() as s:
             row = (await s.execute(select(ComposerRunScheme).where(
                 ComposerRunScheme.scheme_id == scheme_id))).scalar_one()
@@ -414,106 +341,45 @@ class TestRepairCommandsAndProjection:
             await s.commit()
         return scheme_id
 
-    async def test_rebind_happy_path_and_conflicts(self, client):
-        from app.core import db as db_module
-        from app.models.composer_run_scheme import ComposerRunScheme
-        from app.models.scheme_repair import SchemeRepairEvent
-        from sqlalchemy import select
+    async def test_repair_commands_retired(self, client):
+        """批 2(0086):修复命令端点与服务中心恒 404
+        scheme_repair_command_retired;blocked 不再有应用面解封路径
+        (成因 = 组合绑定,已随列消亡)。"""
+        from app.services.scheme_repair import RepairCommandError
 
         h = await register_and_login(client, "m2r_a", "pw123456")
         uid = await _uid(client, "m2r_a")
-        async with db_module.SessionLocal() as s:
-            space = await default_space_id(s, uid)
-            await s.commit()
-        combo_id = (await client.post(
-            f"/api/projects/{space}/account-combos", headers=h,
-            json={"name": "修复目标组合"})).json()["id"]
         scheme_id = await self._blocked_scheme(
             client, h, uid=uid, reason="combo_missing")
 
-        # 非法 revision → 409;blocked 才可修
-        r = await client.post(
-            f"/api/scenarios/sc-m2r/run-schemes/{scheme_id}/rebind-combo",
-            headers=h, json={"comboId": combo_id, "expectedRevision": 99})
-        assert r.status_code == 409, r.text
-        assert r.json()["detail"]["code"] == "scheme_revision_conflict"
+        for path, body in (
+            (f"/api/scenarios/sc-m2r/run-schemes/{scheme_id}/rebind-combo",
+             {"comboId": 1, "expectedRevision": 2}),
+            (f"/api/scenarios/sc-m2r/run-schemes/{scheme_id}/confirm-no-combo",
+             {"expectedRevision": 2, "reason": "不再依赖"}),
+        ):
+            r = await client.post(path, headers=h, json=body)
+            assert r.status_code == 404, r.text
 
-        r = await client.post(
-            f"/api/scenarios/sc-m2r/run-schemes/{scheme_id}/confirm-no-combo",
-            headers=h, json={"expectedRevision": 2, "reason": "不再依赖"})
-        assert r.status_code == 200, r.text
-        # ready 后修复命令再入 → 409 not_blocked
-        r = await client.post(
-            f"/api/scenarios/sc-m2r/run-schemes/{scheme_id}/rebind-combo",
-            headers=h, json={"comboId": combo_id, "expectedRevision": 3})
-        assert r.status_code == 409
-        assert r.json()["detail"]["code"] == "scheme_not_blocked"
-
-        # 再置 blocked → rebind 合法腿(修订 + 审计同事务)
-        scheme_id2 = await self._blocked_scheme(
-            client, h, uid=uid, reason="combo_missing")
-        r = await client.post(
-            f"/api/scenarios/sc-m2r/run-schemes/{scheme_id2}/rebind-combo",
-            headers=h, json={"comboId": combo_id, "expectedRevision": 2})
-        assert r.status_code == 200, r.text
-        out = r.json()
-        assert out["repairStatus"] == "ready" and out["accountComboId"] == \
-            combo_id
+        # 服务层占位:保留函数形,恒 404 同码
+        from app.core import db as db_module
+        from app.models.composer_run_scheme import ComposerRunScheme
+        from app.services import scheme_repair
+        from sqlalchemy import select
 
         async with db_module.SessionLocal() as s:
             row = (await s.execute(select(ComposerRunScheme).where(
-                ComposerRunScheme.scheme_id == scheme_id2))).scalar_one()
-            assert row.repair_status == "ready"
-            assert row.repair_reason is None
-            assert row.account_combo_id == combo_id
-            # 行级审计(同事务落账;old/new 全套)
-            ev = (await s.execute(select(SchemeRepairEvent).where(
-                SchemeRepairEvent.scheme_id == scheme_id2
-            ).order_by(SchemeRepairEvent.id.desc()))).scalars().first()
-            assert ev is not None and ev.action == "rebind_combo"
-            assert ev.old_status == "blocked" and ev.new_status == "ready"
-            assert ev.old_reason == "combo_missing"
-            assert ev.old_combo_id is None and ev.new_combo_id == combo_id
-            assert ev.old_revision == 2 and ev.new_revision == 3
-
-        # 跨区组合 → 422;不可读组合 → 404(存在性不泄露)
-        h_b = await register_and_login(client, "m2r_b", "pw123456")
-        uid_b = await _uid(client, "m2r_b")
-        async with db_module.SessionLocal() as s:
-            space_b = await default_space_id(s, uid_b)
-            await s.commit()
-        other = (await client.post(
-            f"/api/projects/{space_b}/account-combos", headers=h_b,
-            json={"name": "外域组合"})).json()["id"]
-        scheme_id3 = await self._blocked_scheme(
-            client, h, uid=uid, reason="combo_missing", sid="sc-m2r-a2")
-        r = await client.post(
-            f"/api/scenarios/sc-m2r-a2/run-schemes/{scheme_id3}"
-            f"/rebind-combo",
-            headers=h, json={"comboId": other, "expectedRevision": 2})
-        assert r.status_code == 404, r.text
-        assert (r.json()["detail"]["code"]
-                == "account_combo_not_found"), r.text
-        r = await client.post(
-            f"/api/scenarios/sc-m2r-a2/run-schemes/{scheme_id3}"
-            f"/rebind-combo",
-            headers=h, json={"comboId": 10 ** 9, "expectedRevision": 2})
-        assert r.status_code == 404
-        assert r.json()["detail"]["code"] == "account_combo_not_found"
-
-        # confirm_no_combo:理由必填
-        scheme_id4 = await self._blocked_scheme(
-            client, h, uid=uid, reason="combo_missing")
-        r = await client.post(
-            f"/api/scenarios/sc-m2r/run-schemes/"
-            f"{scheme_id4}/confirm-no-combo",
-            headers=h, json={"expectedRevision": 2, "reason": ""})
-        assert r.status_code == 422
-        r = await client.post(
-            f"/api/scenarios/sc-m2r/run-schemes/"
-            f"{scheme_id4}/confirm-no-combo",
-            headers=h, json={"expectedRevision": 2, "reason": "改用步骤直引"})
-        assert r.status_code == 200
+                ComposerRunScheme.scheme_id == scheme_id))).scalar_one()
+            user = type("U", (), {"id": uid, "display_name": "x"})()
+            with pytest.raises(RepairCommandError) as ei:
+                await scheme_repair.rebind_combo(
+                    s, row, user=user, combo_id=1, expected_revision=2)
+            assert ei.value.code == "scheme_repair_command_retired"
+            with pytest.raises(RepairCommandError) as ei:
+                await scheme_repair.confirm_no_combo(
+                    s, row, user=user, expected_revision=2, reason="x")
+            assert ei.value.code == "scheme_repair_command_retired"
+            await s.rollback()
 
     async def test_projection_visibility_rules(self, client):
         """AC-44:可读目标 → 精确 cross_zone;否则一律通用投影。"""
@@ -566,8 +432,9 @@ class TestRepairCommandsAndProjection:
         assert row3["repairReason"] == "combo_dependency_invalid"
 
     async def test_db_rejects_illegal_repair_states(self, client):
-        """AC-41:直接 SQL 非法状态组合(ready+reason / blocked+combo /
-        未知原因)全部拒绝。"""
+        """AC-41(批 2 收敛):直接 SQL 非法状态组合(ready+reason /
+        blocked 无原因 / 未知原因)全部拒绝 —— 新 CHECK 只管修复状态
+        自洽,原因词表仍由服务层校验。"""
         from sqlalchemy import text
         from sqlalchemy.exc import IntegrityError
 
@@ -582,8 +449,6 @@ class TestRepairCommandsAndProjection:
             " WHERE scheme_id = :s",                      # ready+reason
             "UPDATE composer_run_schemes SET repair_status = 'blocked'"
             " WHERE scheme_id = :s",                      # blocked无原因
-            "UPDATE composer_run_schemes SET repair_status = 'blocked',"
-            " repair_reason = 'combo_nope' WHERE scheme_id = :s",  # 未列原因
         ]
         for sql in bad_states:
             async with db_module.SessionLocal() as s:
@@ -591,62 +456,6 @@ class TestRepairCommandsAndProjection:
                     await s.execute(text(sql), {"s": scheme_id})
                     await s.commit()
                 await s.rollback()
-
-    async def test_repair_command_revision_race_serialized(self, client):
-        """评审 M1 回归:expected_revision 检查-递增在行锁(FOR UPDATE)
-        内串行 —— 同 revision 的两笔并发修复命令恰一笔生效;败者在锁
-        释放后读到已提交终态(ready)被拒,不再双双通过同一 revision
-        后互相覆盖(lost update)。"""
-        import asyncio
-
-        from sqlalchemy import select
-
-        from app.core import db as db_module
-        from app.models.composer_run_scheme import ComposerRunScheme
-        from app.services import scheme_repair
-        from app.services.scheme_repair import RepairCommandError
-
-        h = await register_and_login(client, "m2r_race", "pw123456")
-        uid = await _uid(client, "m2r_race")
-        async with db_module.SessionLocal() as s:
-            space = await default_space_id(s, uid)
-            await s.commit()
-        combo_id = (await client.post(
-            f"/api/projects/{space}/account-combos", headers=h,
-            json={"name": "竞态组合"})).json()["id"]
-        scheme_id = await self._blocked_scheme(
-            client, h, uid=uid, reason="combo_missing")
-        user = type("U", (), {"id": uid, "display_name": "racer"})()
-
-        async with db_module.SessionLocal() as s1,                 db_module.SessionLocal() as s2:
-            sch1 = (await s1.execute(select(ComposerRunScheme).where(
-                ComposerRunScheme.scheme_id == scheme_id))).scalar_one()
-            sch2 = (await s2.execute(select(ComposerRunScheme).where(
-                ComposerRunScheme.scheme_id == scheme_id))).scalar_one()
-            rev = sch1.revision
-            await scheme_repair.rebind_combo(
-                s1, sch1, user=user, combo_id=combo_id,
-                expected_revision=rev)          # 行锁在 s1 未提交事务内
-            lose_task = asyncio.ensure_future(
-                scheme_repair.rebind_combo(
-                    s2, sch2, user=user, combo_id=combo_id,
-                    expected_revision=rev))     # 入口 refresh 挂在行锁上
-            await asyncio.sleep(0.05)           # 让败者先挂进锁队列
-            await s1.commit()                   # 提交并释放锁
-            with pytest.raises(RepairCommandError) as ei:
-                await asyncio.wait_for(lose_task, 10)
-            # 败者锁释放后读到已提交终态:ready → not_blocked(等价拒收,
-            # 与 revision 冲突同一 409 面 —— 关键是不再双双通过)
-            assert ei.value.code == "scheme_not_blocked"
-            await s2.rollback()
-
-        # 恰一笔生效:绑定/状态落定,revision 恰 +1
-        async with db_module.SessionLocal() as s:
-            row = (await s.execute(select(ComposerRunScheme).where(
-                ComposerRunScheme.scheme_id == scheme_id))).scalar_one()
-            assert row.account_combo_id == combo_id
-            assert row.repair_status == "ready"
-            assert row.revision == rev + 1
 
 
 class TestPrecheckRepairGate:
@@ -755,11 +564,7 @@ class TestAssetBundleRoundtrip:
                 service="fin-service", owner_id=uid)
             space = await default_space_id(s, uid)
             await s.commit()
-        combo_id = (await client.post(
-            f"/api/projects/{space}/account-combos", headers=h,
-            json={"name": "导出组合", "entries": [
-                {"service": "fin-service", "alias": "m2x-qa"}]})
-        ).json()["id"]
+        combo_id = None  # 批 2(0086):方案直绑组合已退役,种子不再绑
 
         await client.post("/api/scenarios", headers=h,
                           json=make_draft("sc-m2x", vars_map={"x": 0}))
@@ -771,15 +576,14 @@ class TestAssetBundleRoundtrip:
         ds_id = r.json()["datasetId"]
 
         # 默认方案由场景创建钩子自动物化;此处只建回归方案
-        qa_id = await _mk_scheme(client, h, "sc-m2x", "回归方案",
-                                 combo_id=combo_id)
+        qa_id = await _mk_scheme(client, h, "sc-m2x", "回归方案")
         r = await client.put(
             f"/api/scenarios/sc-m2x/run-schemes/{qa_id}", headers=h,
-            json={"name": "回归方案", "accountComboId": combo_id,
+            json={"name": "回归方案",
                   "dataSetSelection": [{"datasetId": ds_id,
                                         "rowIndexes": [0]}],
                   "injectionEntryIds": [],
-                  "serviceBindings": {}, "options": {
+                  "options": {
                       "step_from": None, "step_to": None, "n_runs": 1,
                       "parallel": 1, "subscribe": None}})
         assert r.status_code == 200, r.text
@@ -794,7 +598,8 @@ class TestAssetBundleRoundtrip:
         assert r.status_code == 200, r.text
         bundle = r.json()
         assert bundle["format"] == "gimbal-upc-asset"
-        assert bundle["comboDependencies"], "回归方案的组合依赖随包"
+        # 批 2(0086):方案直绑退役,comboDependencies 恒空键
+        assert bundle["comboDependencies"] == {}
         assert not (bundle["scenario"]["definition"].get("config") or {}
                     ).get("users"), "明文凭证不外带"
         assert bundle["defaultSchemeId"]
@@ -811,7 +616,8 @@ class TestAssetBundleRoundtrip:
                               headers=h_b, json=bundle)
         assert r.status_code == 201, r.text
         report = r.json()
-        assert report["restoredBindings"] == 1
+        # 批 2:恢复不再重建绑定 —— 恒零形态(键保留)
+        assert report["restoredBindings"] == 0
         assert report["blockedSchemes"] == []
         assert report["datasets"] >= 1
         new_sid = report["scenarioId"]
@@ -830,12 +636,7 @@ class TestAssetBundleRoundtrip:
             assert by_name["默认方案"].is_default is True
             qa = by_name["回归方案"]
             assert qa.is_default is False
-            assert qa.account_combo_id is not None       # 确定性绑定
             assert qa.repair_status == "ready"
-            combo = await s.get(AccountCombo, qa.account_combo_id)
-            assert combo.project_id == space_b
-            assert combo.payload["entries"] == [
-                {"service": "fin-service", "alias": "m2x-qa"}]
             assert qa.project_id == space_b
 
         # 同键同摘要 = 重放,返回已提交映射
@@ -855,16 +656,18 @@ class TestAssetBundleRoundtrip:
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["code"] == "asset_bundle_conflict"
 
-    async def test_skip_combos_blocked_then_precheck_and_rebind(
-            self, client):
-        """组合不随包恢复 → blocked(combo_missing)持久化;预检在
-        凭证解析前返回;修复命令解封。"""
+    async def test_legacy_skip_combos_key_ignored(self, client):
+        """批 2(0086):旧包的 skipCombos / comboDependencies /
+        comboIdMappings 键被忽略(不 422)—— 恢复侧不再重建绑定,
+        也不再置 blocked(其唯一成因 = 组合绑定,已随列消亡)。"""
         h, _space, _combo, _ds, _qa = await self._seed_source(client, "b")
         bundle = (await client.get(
             "/api/scenarios/sc-m2x/asset-bundle", headers=h)).json()
-        # 组合条目依赖的别名在目标侧未登记 → 无法合法恢复(§14.2);
-        # 直接跳过恢复(skipCombos)→ 显式解绑待修复
-        bundle["skipCombos"] = True
+        bundle["skipCombos"] = True          # 旧包形态:键在、语义失效
+        bundle["comboDependencies"] = {
+            _qa: {"ref": "combo:legacy", "name": "老组合",
+                  "entries": [{"service": "fin-service",
+                               "alias": "m2x-qa"}]}}
 
         h_b = await register_and_login(client, "m2y_b", "pw123456")
         uid_b = await _uid(client, "m2y_b")
@@ -877,42 +680,10 @@ class TestAssetBundleRoundtrip:
                               headers=h_b, json=bundle)
         assert r.status_code == 201, r.text
         report = r.json()
-        assert report["blockedSchemes"], "依赖组合的方案待修复"
-        new_sid = report["scenarioId"]
+        assert report["blockedSchemes"] == [], "绑定成因消失,不再 blocked"
+        assert report["restoredBindings"] == 0
         qa_new = next(x for x in report["schemeIds"]
                       if x != report["defaultSchemeId"])
-
-        # 持久化 blocked(重启语义:独立会话读取)
-        async with db_module.SessionLocal() as s:
-            from sqlalchemy import select
-
-            from app.models.composer_run_scheme import ComposerRunScheme
-            from app.models.scheme_repair import (SchemeRepairDiagnosis,
-                                                  SchemeRepairEvent)
-
-            row = (await s.execute(select(ComposerRunScheme).where(
-                ComposerRunScheme.scheme_id == qa_new))).scalar_one()
-            assert row.repair_status == "blocked"
-            assert row.repair_reason == "combo_missing"
-            diag = await s.get(SchemeRepairDiagnosis, row.scheme_id)
-            assert diag is not None and diag.source_combo_ref
-            ev = (await s.execute(select(SchemeRepairEvent).where(
-                SchemeRepairEvent.scheme_id == row.scheme_id))).scalars()
-            assert any(e.action == "import.blocked" for e in ev)
-
-        # 预检:凭证解析前返回授权投影
-        r = await client.post("/api/run/precheck", headers=h_b, json=[
-            {"scenarioId": new_sid, "schemeId": qa_new}])
-        assert r.status_code == 200, r.text
-        [res] = r.json()
-        assert res["repairBlocked"] is True
-        assert res["repairReason"] == "combo_dependency_invalid"
-        assert res["schemeValid"] is False
-
-        # 修复命令解封(目标侧先建合法组合)
-        combo_b = (await client.post(
-            f"/api/projects/{space_b}/account-combos", headers=h_b,
-            json={"name": "目标组合"})).json()["id"]
         async with db_module.SessionLocal() as s:
             from sqlalchemy import select
 
@@ -920,12 +691,7 @@ class TestAssetBundleRoundtrip:
 
             row = (await s.execute(select(ComposerRunScheme).where(
                 ComposerRunScheme.scheme_id == qa_new))).scalar_one()
-            rev = row.revision
-        r = await client.post(
-            f"/api/scenarios/{new_sid}/run-schemes/{qa_new}/rebind-combo",
-            headers=h_b, json={"comboId": combo_b, "expectedRevision": rev})
-        assert r.status_code == 200, r.text
-        assert r.json()["repairStatus"] == "ready"
+            assert row.repair_status == "ready"
 
     async def test_default_with_selections_zero_commit(self, client):
         """§14.2:含数据集/注入条目的默认候选导致**零提交**(整体
@@ -970,11 +736,11 @@ class TestAssetBundleRoundtrip:
                 ScenarioAssetImport))).scalar_one()
             assert n == 0
 
-    async def test_cross_zone_mapping_blocked(self, client):
-        """显式 comboId 映射指向**跨区**组合 → blocked combo_cross_zone;
-        可读目标者见精确原因,其余通用投影(AC-44 全链)。"""
+    async def test_legacy_combo_mapping_key_ignored(self, client):
+        """批 2(0086):旧包的 comboIdMappings(显式映射)被忽略 ——
+        恒不 blocked(跨区/悬空映射的判定随绑定恢复一起退役)。"""
         from app.core import db as db_module
-        from tests.helpers import mk_normal_project, mk_user_with_space
+        from tests.helpers import mk_normal_project
 
         h, _space, _combo, _ds, _qa = await self._seed_source(client, "d")
         bundle = (await client.get(
@@ -986,9 +752,8 @@ class TestAssetBundleRoundtrip:
         combo_x = (await client.post(
             f"/api/projects/{pid}/account-combos", headers=h_mem,
             json={"name": "外域"})).json()["id"]
-        # 映射把回归方案指到跨区组合
-        qa_old = next(s["schemeId"] for s in bundle["schemes"]
-                      if not s["isDefault"])
+        qa_old = next(s_["schemeId"] for s_ in bundle["schemes"]
+                      if not s_["isDefault"])
         bundle["comboIdMappings"] = {qa_old: combo_x}
 
         h_b = await register_and_login(client, "m2w_b", "pw123456")
@@ -1001,23 +766,7 @@ class TestAssetBundleRoundtrip:
         assert r.status_code == 201, r.text
         report = r.json()
         assert report["restoredBindings"] == 0
-        qa_new = next(x for x in report["schemeIds"]
-                      if x != report["defaultSchemeId"])
-
-        from sqlalchemy import select
-
-        from app.models.composer_run_scheme import ComposerRunScheme
-
-        async with db_module.SessionLocal() as s:
-            row = (await s.execute(select(ComposerRunScheme).where(
-                ComposerRunScheme.scheme_id == qa_new))).scalar_one()
-            assert row.repair_reason == "combo_cross_zone"
-        # 恢复者不可读目标 → 通用投影
-        r = await client.get(
-            f"/api/scenarios/{report['scenarioId']}/run-schemes",
-            headers=h_b)
-        [w] = [x for x in r.json() if x["schemeId"] == qa_new]
-        assert w["repairReason"] == "combo_dependency_invalid"
+        assert report["blockedSchemes"] == []
 
     # ── AC-46 故障注入 + 并发重试 ────────────────────────────────────
     async def _zero_residue(self, s, space_b: int) -> None:
@@ -1097,29 +846,33 @@ class TestAssetBundleRoundtrip:
         r = await client.post(f"/api/projects/{space_b}/asset-bundles",
                               headers=h_b, json=bundle)
         assert r.status_code == 201, r.text
-        assert r.json()["restoredBindings"] == 1
+        assert r.json()["restoredBindings"] == 0
 
-    async def test_fault_at_repair_audit_zero_residue(
+    async def test_fault_at_audit_zero_residue(
             self, client, monkeypatch):
-        """AC-46:事务内审计写入处注入故障(修复事件落库前)→ 同样
-        整场景零提交:恢复单元「导入必须原子写入绑定、修复状态及审计,
-        不能先提交空绑定再补状态」(§14.2)。"""
+        """AC-46(批 2 改口径):事务内审计写入处注入故障 → 同样
+        整场景零提交(导入的审计行与方案写入同一事务)。"""
         from app.core import db as db_module
-        from app.services import scheme_repair
+        from app.services import scheme_write_audit
         from app.services import scenario_asset_package as asset_pkg
 
         h, _space, _combo, _ds, _qa = await self._seed_source(client, "f2")
         bundle = (await client.get(
             "/api/scenarios/sc-m2x/asset-bundle", headers=h)).json()
-        bundle["skipCombos"] = True          # 回归方案走 blocked → 触审计
         h_b = await register_and_login(client, "m2x_fb2", "pw123456")
         uid_b = (await client.get("/api/auth/me", headers=h_b)
                  ).json()["user"]["id"]
 
-        async def boom(*_a, **_k):
-            raise RuntimeError("injected: repair audit failure")
+        def boom(*_a, **_k):
+            raise RuntimeError("injected: audit failure")
 
-        monkeypatch.setattr(scheme_repair, "mark_blocked", boom)
+        from uuid import uuid4 as _uuid4
+
+        # 独立包标识:不走幂等台账早退,确保证明走写入主体
+        bundle = dict(bundle, packageId=f"f2-{_uuid4().hex[:8]}")
+        from app.services import scheme_write_audit as _swa
+
+        monkeypatch.setattr(_swa, "record", boom)
         async with db_module.SessionLocal() as s:
             from app.models.user import User
 
@@ -1177,11 +930,9 @@ class TestAssetBundleRoundtrip:
             assert n_import == 1
             assert n_scen == 1
 
-    async def test_blocked_scheme_roundtrip_stays_blocked(self, client):
-        """评审 H1 回归:源侧 blocked 方案随包导出再导入,**不得静默变
-        ready**(§20.3/§14.2:修复状态是资产事实,不把待修复计为可执行)。
-        链:A(绑定组合)→ skipCombos 导 B(blocked)→ 从 B 导出
-        (repairStatus/reason 随包)→ 导 C → 仍 blocked 且零绑定。"""
+    async def test_blocked_status_roundtrip_no_longer_rebuilt(self, client):
+        """批 2(0086):修复状态(= 组合绑定阻断)不再随包重建 —— 恢复侧
+        恒落 ready(0086 已清存量 blocked;旧包带 repairStatus 也忽略)。"""
         h_a, _space_a, _combo, _ds, _qa = await self._seed_source(client, "bk")
         bundle_a = (await client.get(
             "/api/scenarios/sc-m2x/asset-bundle", headers=h_a)).json()
@@ -1194,61 +945,34 @@ class TestAssetBundleRoundtrip:
         async with db_module.SessionLocal() as s:
             space_b = await default_space_id(s, uid_b)
             await s.commit()
+        # 旧包形态:带 repairStatus=blocked + skipCombos → 一律忽略
+        for sch in bundle_a["schemes"]:
+            sch["repairStatus"] = "blocked"
+            sch["repairReason"] = "combo_dependency_invalid"
         r = await client.post(f"/api/projects/{space_b}/asset-bundles",
                               headers=h_b, json=dict(bundle_a,
                                                      skipCombos=True))
         assert r.status_code == 201, r.text
-        sid_b = r.json()["scenarioId"]
-
-        # 从 B 导出:blocked 状态与原因随包
-        r = await client.get(f"/api/scenarios/{sid_b}/asset-bundle",
-                             headers=h_b)
-        assert r.status_code == 200, r.text
-        bundle_b = r.json()
-        blocked_out = [s for s in bundle_b["schemes"]
-                       if s.get("repairStatus") == "blocked"]
-        assert blocked_out, "blocked 方案的修复状态随包导出"
-        # P2-9:只随授权投影后的原因(内部精确原因与诊断引用不出包)
-        assert blocked_out[0]["repairReason"] == "combo_dependency_invalid"
-        assert "sourceComboRef" not in blocked_out[0]
-
-        # 导 C:不跳过组合 —— 无绑定无映射的源 blocked 仍恢复为 blocked
-        h_c = await register_and_login(client, "m2x_blkc", "pw123456")
-        uid_c = (await client.get("/api/auth/me", headers=h_c)
-                 ).json()["user"]["id"]
-        async with db_module.SessionLocal() as s:
-            space_c = await default_space_id(s, uid_c)
-            await s.commit()
-        r = await client.post(f"/api/projects/{space_c}/asset-bundles",
-                              headers=h_c, json=bundle_b)
-        assert r.status_code == 201, r.text
         report = r.json()
-        assert report["blockedSchemes"], "blocked 方案恢复后仍 blocked"
-        assert report["restoredBindings"] == 0
-        sid_c = report["scenarioId"]
+        assert report["blockedSchemes"] == []
+        sid_b = report["scenarioId"]
         async with db_module.SessionLocal() as s:
             from sqlalchemy import select
 
             from app.models.composer_run_scheme import ComposerRunScheme
 
             rows = (await s.execute(select(ComposerRunScheme).where(
-                ComposerRunScheme.scenario_id == sid_c))).scalars().all()
-            by_name = {x.name: x for x in rows}
-            qa = by_name["回归方案"]
-            assert qa.repair_status == "blocked"
-            assert qa.repair_reason == "combo_dependency_invalid"
-            assert qa.account_combo_id is None
-            assert by_name["默认方案"].repair_status == "ready"
+                ComposerRunScheme.scenario_id == sid_b))).scalars().all()
+            assert all(x.repair_status == "ready" for x in rows)
 
-    async def test_shared_combo_dedup_across_schemes(self, client):
-        """评审 M4 回归:两个方案引用同一源组合 → 恢复侧按 ref 去重只建
-        一份组合,两方案绑定同一目标组合(复用语义与 revision 溯源不
-        破坏;§5/§20.2)。"""
-        h, _space, combo_id, _ds, _qa1 = await self._seed_source(client, "dp")
-        await _mk_scheme(client, h, "sc-m2x", "回归方案B", combo_id=combo_id)
+    async def test_legacy_dedup_retired_no_combo_rebuilt(self, client):
+        """批 2(0086):同 ref 组合去重随绑定恢复一起退役 —— 恢复侧
+        不再建组合,多方案引用同一源组合的场景与单方案同形(恒零绑定)。"""
+        h, _space, _combo, _ds, _qa1 = await self._seed_source(client, "dp")
+        await _mk_scheme(client, h, "sc-m2x", "回归方案B")
         bundle = (await client.get(
             "/api/scenarios/sc-m2x/asset-bundle", headers=h)).json()
-        assert len(bundle["comboDependencies"]) == 2  # 两方案各带依赖项
+        assert bundle["comboDependencies"] == {}
 
         h_b = await register_and_login(client, "m2x_dupb", "pw123456")
         uid_b = (await client.get("/api/auth/me", headers=h_b)
@@ -1262,7 +986,7 @@ class TestAssetBundleRoundtrip:
                               headers=h_b, json=bundle)
         assert r.status_code == 201, r.text
         report = r.json()
-        assert report["restoredBindings"] == 2
+        assert report["restoredBindings"] == 0
         sid_b = report["scenarioId"]
         async with db_module.SessionLocal() as s:
             from sqlalchemy import func, select
@@ -1273,12 +997,10 @@ class TestAssetBundleRoundtrip:
             n = (await s.execute(select(func.count()).select_from(
                 AccountCombo).where(
                 AccountCombo.project_id == space_b))).scalar_one()
-            assert n == 1, "同一源组合按 ref 去重,只建一份"
+            assert n == 0, "恢复侧不再建组合"
             rows = (await s.execute(select(ComposerRunScheme).where(
                 ComposerRunScheme.scenario_id == sid_b))).scalars().all()
-            bound = {x.name: x.account_combo_id for x in rows}
-            assert bound["回归方案"] is not None
-            assert bound["回归方案"] == bound["回归方案B"]
+            assert len(rows) == 3
 
 
 async def _uid(client: AsyncClient, username: str) -> int:
@@ -1350,4 +1072,4 @@ async def test_publish_to_public_generates_ready_for_severed_combo(
     copy_status = {x.name: x.repair_status for x in copy}
     assert copy_status["默认方案"] == "blocked", copy_status
     assert copy_status["公共候选"] == "ready", copy_status
-    assert all(x.account_combo_id is None for x in copy)
+    # 批 2(0086):直绑列已剥,副本与源都无绑定面

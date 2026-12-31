@@ -22,9 +22,6 @@ import type { SchemeV2 } from '@/api/scenario-composer'
 import type { PreviewRequest } from '@/api/runs'
 import type { ServiceAliasComboRow } from '@/api/accountCombos'
 import SchemeWorkbench from '@/views/SchemeWorkbench.vue'
-import SchemeExecConfigSection from '@/components/schemes/SchemeExecConfigSection.vue'
-import SchemeLegacyBindingsSection from '@/components/schemes/SchemeLegacyBindingsSection.vue'
-import SchemeComboCard from '@/components/schemes/SchemeComboCard.vue'
 
 const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', async (importOriginal) => {
@@ -54,18 +51,13 @@ const OPTS = { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe
 
 const DEFAULT: SchemeV2 = {
   schemeId: 'rs-001', schemeUid: 'u-1', name: '默认方案', isDefault: true, revision: 3,
-  repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
-  options: OPTS, compatKind: 'new', compatReasons: [],
+  repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [],
+  options: OPTS,
 }
 const FRESH: SchemeV2 = {
   schemeId: 'rs-002', schemeUid: 'u-2', name: '新流程', isDefault: false, revision: 7,
-  repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
-  options: OPTS, compatKind: 'new', compatReasons: [],
-}
-const LEGACY: SchemeV2 = {
-  ...FRESH, name: '老流程', execConfigId: 2, accountComboId: 1,
-  serviceBindings: { 'svc-b': { alias: 'bob' } },
-  compatKind: 'compat', compatReasons: ['pin', 'combo', 'bindings'],
+  repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [],
+  options: OPTS,
 }
 const COMBOS: ServiceAliasComboRow[] = [{
   id: 1, projectId: 7, name: '全员 UAT', description: '', isDefault: false, revision: 2,
@@ -165,34 +157,20 @@ describe('SchemeWorkbench — 改造计划 S15:新入口按项目开放', () => 
     open.unmount()
   })
 
-  it('新方案编辑关着 = 回退到原编辑入口:新方案也出固定区 / 存量绑定区 / 组合卡与说明;左栏不标「兼容」', async () => {
+  it('新方案编辑关着(批 2):没有原编辑入口可回退 —— 只出一行「保存与重命名按整稿提交」说明', async () => {
     const w = await mountWb({ entries: EDIT_CLOSED })
-    expect(titles(w)).toEqual(['数据与参数', '参与者与组合', '兼容区:固定与存量绑定(原编辑入口)', '生效预览'])
-    expect(w.findComponent(SchemeExecConfigSection).exists()).toBe(true)
-    expect(w.findComponent(SchemeLegacyBindingsSection).exists()).toBe(true)
-    expect(w.findComponent(SchemeComboCard).exists()).toBe(true)
-    expect(combosApi.listAccountCombos).toHaveBeenCalled()
-    expect(w.find(tid('scheme-edit-closed')).text()).toContain('新方案编辑在本项目已关闭')
+    expect(titles(w)).toEqual(['数据与参数', '生效资源(只读)', '生效预览'])
+    expect(w.find(tid('scheme-edit-closed')).text()).toContain('按整稿提交')
     expect(w.find(tid('scheme-new-no-bindings')).exists()).toBe(false)
-    expect(w.find(tid('scheme-compat-notice')).exists()).toBe(false)   // 不是旧兼容方案,不出兼容横幅
-    expect(w.findAll(tid('scheme-item'))[1]!.find(tid('scheme-item-compat')).exists()).toBe(false)
+    expect(combosApi.listAccountCombos).not.toHaveBeenCalled()
     w.unmount()
   })
 
   it('新方案编辑开着(部署缺省):新方案仍是 S11 的样子 —— 没有写入口、没有回退说明', async () => {
     const w = await mountWb({ entries: OPEN_ALL })
     expect(titles(w)).toEqual(['数据与参数', '生效资源(只读)', '生效预览'])
-    expect(w.findComponent(SchemeExecConfigSection).exists()).toBe(false)
     expect(w.find(tid('scheme-edit-closed')).exists()).toBe(false)
     expect(w.find(tid('scheme-new-no-bindings')).exists()).toBe(true)
-    w.unmount()
-  })
-
-  it('旧兼容方案在「新方案编辑关着」下照旧:兼容横幅与原编辑入口都在,没有回退说明', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, LEGACY], entries: EDIT_CLOSED })
-    expect(titles(w)).toEqual(['数据与参数', '参与者与组合', '兼容区:固定与存量绑定(原编辑入口)', '生效预览'])
-    expect(w.find(tid('scheme-compat-notice')).exists()).toBe(true)
-    expect(w.find(tid('scheme-edit-closed')).exists()).toBe(false)
     w.unmount()
   })
 

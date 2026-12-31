@@ -8,8 +8,7 @@ import type { SchemeV2 } from '@/api/scenario-composer'
 vi.mock('@/api/scenario-composer', () => ({ listRunSchemes: vi.fn() }))
 
 const scheme = (schemeId: string, name: string): SchemeV2 => ({
-  schemeId, name, isDefault: true, dataSetSelection: [], injectionEntryIds: [],
-  serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+  schemeId, name, isDefault: true, dataSetSelection: [], injectionEntryIds: [], options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
 } as unknown as SchemeV2)
 
 /** 可控的取数桩:按调用顺序挂起 / 放行 */

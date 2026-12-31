@@ -27,9 +27,9 @@ vi.mock('@/utils/confirmAction', () => ({
 
 const cell = (key: string, identity: string): ParticipantOverride => ({ key, service: 'svc', identity })
 const ITEM: PrecheckItem = {
-  scenarioId: 'sc-1', schemeId: 'rs-1', serviceBindings: {}, credentialSource: 'personal',
+  scenarioId: 'sc-1', schemeId: 'rs-1', credentialSource: 'personal',
 }
-const NEXT_ITEM: PrecheckItem = { ...ITEM, execConfigId: 9 }
+const NEXT_ITEM: PrecheckItem = { ...ITEM }
 const row = (notCircled?: string[]): PrecheckResult => ({ notCircled } as PrecheckResult)
 
 function setup(

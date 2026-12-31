@@ -30,7 +30,7 @@ const preview = () => vi.spyOn(runs, 'previewEffectiveConfig')
 const SCHEME: SchemeV2 = {
   schemeId: 'rs-002', schemeUid: 'uid-2', name: '冒烟', isDefault: false, revision: 4,
   repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [],
-  serviceBindings: { 'svc-a': { alias: 'a-uat' } },
+ 
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
 }
 const DECLS: ScenarioParticipant[] = [

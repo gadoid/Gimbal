@@ -24,13 +24,13 @@ vi.mock('@/api/http', () => ({
 
 const SCHEME_DEFAULT = {
   schemeId: 'rs-001', name: '默认方案', isDefault: true, revision: 3,
-  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+  dataSetSelection: [], injectionEntryIds: [],
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
 }
 const SCHEME_A = {
   schemeId: 'rs-002', name: '冒烟', isDefault: false, revision: 7,
   dataSetSelection: [{ datasetId: 'ds-001', rowIndexes: [0] }],
-  injectionEntryIds: [], serviceBindings: {},
+  injectionEntryIds: [],
   options: { step_from: null, step_to: null, n_runs: 2, parallel: 1, subscribe: null },
 }
 const DS_0 = { datasetId: 'ds-000', scenarioId: 'sc-wb', name: '基线', rowCount: 2, preview: [] }

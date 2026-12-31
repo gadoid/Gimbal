@@ -164,8 +164,7 @@ async def test_facets_project_scope(client, owner):
         from app.models.composer_run_scheme import ComposerRunScheme
 
         await s.execute(_text(
-            "SET CONSTRAINTS fk_scheme_scenario_zone, "
-            "fk_scheme_combo_zone DEFERRED"))
+            "SET CONSTRAINTS fk_scheme_scenario_zone DEFERRED"))
         await s.execute(
             update(ComposerScenario)
             .where(ComposerScenario.scenario_id.in_(("sc-m3-a", "sc-m3-b")))

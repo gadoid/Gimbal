@@ -335,8 +335,7 @@ async def test_template_env_by_identity_and_fingerprint_tracks(
             ComposerScenario.scenario_id == "sc-s21-fp"))).scalar_one()
         # §20.2:跨项目移动 = 专门事务(延迟复合 FK + 方案随迁)
         await s.execute(_t(
-            "SET CONSTRAINTS fk_scheme_scenario_zone, "
-            "fk_scheme_combo_zone DEFERRED"))
+            "SET CONSTRAINTS fk_scheme_scenario_zone DEFERRED"))
         scen.project_id = proj.id
         await s.execute(_u(ComposerRunScheme).where(
             ComposerRunScheme.scenario_id == "sc-s21-fp"

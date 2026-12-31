@@ -84,7 +84,6 @@ from dataclasses import dataclass, field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import participants
-from .account_combo import combo_base, pad_bindings
 from .entry_flags import ENTRY_CONTRACT_V2, require_entry
 from .env_chain import EnvChoice, EnvMixed, resolve_execution_tag
 from .exec_config import (
@@ -137,11 +136,6 @@ class ComboMissing(Exception):
             f"方案绑定的账户组合 #{combo_id} 已不存在,请重新绑定组合(§3.2)")
         self.combo_id = combo_id
 
-
-# 方案固定的执行配置失效时 ExecConfigNotFound 的统一话术(预检
-# execConfigError / 派发、预览 404 exec_config_not_found 同一句)
-SCHEME_PIN_UNUSABLE = ("方案固定的执行配置不可用(已不存在,或当前执行人无权使用):"
-                       "请编辑方案,重新固定或取消固定")
 
 
 class ParticipantLabelClash(Exception):
@@ -304,14 +298,10 @@ class EffectiveContext:
 
 
 def scheme_pinned_exec_config(scheme) -> int | None:
-    """方案固定的执行配置行 id(Q04):方案行对象读 ``exec_config_id``,
-    wire dict 读 ``execConfigId``;None / 无方案 / 未固定 → None。"""
-    if scheme is None:
-        return None
-    if isinstance(scheme, dict):
-        v = scheme.get("execConfigId")
-        return v if isinstance(v, int) else None
-    return getattr(scheme, "exec_config_id", None)
+    """方案固定的执行配置行 id。批 2(0086)起方案固定不复存在 ——
+    恒 None(保留函数形:调用方的「方案固定 > 项目默认」回退链自然退化为
+    直取项目默认)。"""
+    return None
 
 
 def exec_source_of(exec_cfg: ExecConfigChoice) -> str:
@@ -594,43 +584,29 @@ async def resolve_effective_context(
     # 不带标记,不经过这道闸;关闭对它们没有影响(S14 对照过的旧入口)。
     if exec_config_contract == CONTRACT_V2:
         require_entry(ENTRY_CONTRACT_V2, project_id)
-    # ① 执行配置:请求显式 > 方案固定 > 项目默认(项目默认行由
-    # load_choice 在未显式时取)
+    # ① 执行配置:请求显式 > 项目默认(项目默认行由 load_choice 在未显式
+    # 时取)。批 2 退役:方案固定 exec_config_id 不复存在。
     chosen_id = exec_config_id
     exec_source: str | None = None
-    pinned = None if exec_config_mode == "project_default" \
-        else scheme_pinned_exec_config(scheme)
-    if chosen_id is None and pinned is not None:
-        chosen_id = pinned
-        exec_source = "scheme"
     exec_cfg: ExecConfigChoice | None = None
     if user_id is not None and load_exec_config:
         _proj = (exec_choice_project_id if exec_choice_project_id is not None
                  else project_id)
-        try:
-            exec_cfg = (await exec_cache.load(db, user_id, _proj, chosen_id)
-                        if exec_cache is not None
-                        else await load_choice(db, user_id, _proj, chosen_id))
-        except ExecConfigNotFound as e:
-            if exec_source == "scheme":
-                # 固定失效不回落:配置已删 / 当前执行人用不了,给人话与处置指引
-                raise ExecConfigNotFound(
-                    e.config_id, SCHEME_PIN_UNUSABLE) from None
-            raise
+        exec_cfg = (await exec_cache.load(db, user_id, _proj, chosen_id)
+                    if exec_cache is not None
+                    else await load_choice(db, user_id, _proj, chosen_id))
         if exec_cfg is not None and project_token \
                 and exec_cfg.scope != "project":
             # 项目令牌的配置钉本项目:行解析对「本人个人行」放行,这里收紧
-            # (显式 / 方案固定 / 默认行同一道;不降级)
-            raise ExecConfigNotFound(
-                exec_cfg.config_id,
-                SCHEME_PIN_UNUSABLE if exec_source == "scheme" else None)
+            # (显式 / 默认行同一道;不降级)
+            raise ExecConfigNotFound(exec_cfg.config_id)
     if exec_cfg is not None and exec_source is None:
         exec_source = exec_source_of(exec_cfg)
     if exec_cfg is not None and not exec_cfg.explicit and chosen_id is None:
         # 剥离兼容层批 1(2026-12-31 用户拍板):未显式选定时解析到的项目
         # 默认行**一律**按显式语义换用 —— 同一配置只有一个身份答案,
-        # 「由谁定」仍是 project_default(上面已定)。此前的两个抬显式
-        # 来源(集成 default_as_bound / 界面 v2 标记)收拢成无条件。
+        # 「由谁定」仍是 project_default(上面已定)。批 2 起方案固定不复
+        # 存在,未显式 = 一定是项目默认。
         exec_cfg = dataclasses.replace(exec_cfg, explicit=True)
     if exec_choice_sink is not None:
         exec_choice_sink.append(
@@ -642,15 +618,12 @@ async def resolve_effective_context(
         else (base_bindings or {}))
     await validate_binding_aliases(db, bindings)
 
-    # ③ 组合垫底(绑定唯一事实源 = 方案显式列 account_combo_id)
-    combo_id = getattr(scheme, "account_combo_id", None)
+    # ③(批 2 退役):方案直绑组合的垫底不复存在 —— 参与者与映射由执行
+    # 配置承载;组合(participant kind)仍给执行配置的条目引用,在装载层
+    # 展开(exec_config.expand_combo_refs),与这里无关。combo_version
+    # (直绑组合的修订指纹)随之恒 None;exec_combo_versions(执行配置
+    # 引用的组合指纹)照旧由 ① 的行带出。
     combo_version = None
-    if combo_id is not None:
-        combo = await combo_base(db, combo_id)
-        if combo.missing:
-            raise ComboMissing(combo_id)
-        bindings = pad_bindings(bindings, combo)
-        combo_version = (combo_id, combo.revision)
 
     # ④ 换用表与圈定(批 1:默认行已在 ① 无条件按显式算 —— 所有入口的
     # 换用语义统一)。服务别名换用由 slot_lookup_overrides 生成,模板直引

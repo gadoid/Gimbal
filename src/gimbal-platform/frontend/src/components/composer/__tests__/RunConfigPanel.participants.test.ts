@@ -69,7 +69,7 @@ const OPTIONS: SchemeV2['options'] =
   { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null }
 const DEFAULT_SCHEME: SchemeV2 = {
   schemeId: 'rs-def', name: '默认方案', isDefault: true, revision: 1, schemeUid: 'u-def',
-  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {}, options: OPTIONS,
+  dataSetSelection: [], injectionEntryIds: [], options: OPTIONS,
 }
 const CONFIGS: ExecConfigRow[] = [{ id: 5, name: '我的 SIT', isDefault: true, revision: 0, systems: [] }]
 const SVC = 'pay-service'
@@ -131,7 +131,7 @@ const CANDIDATES: ParticipantCandidates = {
 const CUSTOM: SchemeV2 = {
   schemeId: 'rs-1', name: '冒烟', isDefault: false, revision: 3, schemeUid: 'u-1',
   dataSetSelection: [{ datasetId: 'ds-1' }], injectionEntryIds: [],
-  serviceBindings: { [SVC]: { alias: 'qa-other' } }, options: OPTIONS,
+  options: OPTIONS,
 }
 type MountOpts = {
   decls?: ScenarioParticipant[]; footer?: boolean; projectId?: number | null
@@ -212,7 +212,7 @@ describe('RunConfigPanel · 参与者一节', () => {
     await flushPromises()
     expect(mocks.preview).toHaveBeenCalledTimes(1)
     expect(lastPreview()).toMatchObject({
-      scenarioId: 'sc-1', schemeId: 'rs-def', serviceBindings: {},
+      scenarioId: 'sc-1', schemeId: 'rs-def',
       credentialSource: 'personal', expectedRevision: 1, expectedSchemeUid: 'u-def',
     })
     expect(lastPreview()).not.toHaveProperty('participantOverrides')

@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, NamedTuple
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.account_combo import (
@@ -50,7 +50,6 @@ from ..models.account_combo import (
     AccountCombo,
 )
 from ..models.composer_run_scheme import ComposerRunScheme
-from ..models.composer_scenario import ComposerScenario
 from ..models.exec_config import ExecConfig, ExecConfigComboRef
 from ..policies import capability_enabled
 
@@ -203,11 +202,9 @@ def pad_bindings(bindings: dict | None, combo: ComboBase) -> dict:
 async def scheme_bindings_with_combo(
     db: AsyncSession, scheme: ComposerRunScheme,
 ) -> dict:
-    """方案生效身份绑定 = {**组合条目, **方案 serviceBindings}
-    (逐服务 {alias} 形状,与 ServiceBinding wire 同形)。绑定唯一事实
-    源是显式列,M3 各装配面经此取基础。"""
-    combo = await combo_base(db, scheme.account_combo_id)
-    return effective_scheme_bindings(scheme.payload, combo)
+    """方案生效身份绑定。批 2(0086)起方案不再持绑定 —— 恒空 dict
+    (保留函数形:调用方形状不变;参与者与映射由执行配置承载)。"""
+    return {}
 
 
 def effective_scheme_bindings(payload: dict | None, combo: ComboBase | None) -> dict:
@@ -432,26 +429,16 @@ async def set_default(db: AsyncSession, combo: AccountCombo) -> AccountCombo:
 async def referencing_schemes(
     db: AsyncSession, combo_id: int,
 ) -> list[dict]:
-    """引用清单(引用统计/删除前差异确认;显式列 SQL,不扫 payload):
-    ``[{schemeId, schemeName, scenarioId, scenarioName}]``。"""
-    rows = (await db.execute(
-        select(ComposerRunScheme.scheme_id, ComposerRunScheme.name,
-               ComposerRunScheme.scenario_id, ComposerScenario.name)
-        .where(ComposerRunScheme.account_combo_id == combo_id)
-        .outerjoin(ComposerScenario, and_(
-            ComposerScenario.project_id == ComposerRunScheme.project_id,
-            ComposerScenario.scenario_id == ComposerRunScheme.scenario_id))
-        .order_by(ComposerRunScheme.scenario_id, ComposerRunScheme.name)
-    )).all()
-    return [{"schemeId": s, "schemeName": n,
-             "scenarioId": sid, "scenarioName": (sn or sid)}
-            for s, n, sid, sn in rows]
+    """引用清单(引用统计/删除前差异确认)。批 2(0086)起方案不再
+    直绑组合(``account_combo_id`` 列已剥除),本清单恒空 —— 保留
+    函数形:组合引用统计/删除确认的「方案 + 配置」两栏序不变。"""
+    return []
 
 
 async def reference_count(db: AsyncSession, combo_id: int) -> int:
-    return (await db.execute(select(func.count()).select_from(
-        ComposerRunScheme).where(
-            ComposerRunScheme.account_combo_id == combo_id))).scalar_one()
+    """方案侧引用计数(删除闸)。批 2(0086)起恒 0 —— 组合删除闸
+    只剩执行配置引用(新体系本体,非兼容层)。"""
+    return 0
 
 
 async def referencing_configs(

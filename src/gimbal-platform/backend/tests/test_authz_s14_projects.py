@@ -170,7 +170,7 @@ class TestProjectCrud:
             # §20.2:跨项目移动是专门事务(延迟复合 FK + 方案随迁)
             await db.execute(_text(
                 "SET CONSTRAINTS fk_scheme_scenario_zone, "
-                "fk_scheme_combo_zone DEFERRED"))
+                "fk_scheme_scenario_zone DEFERRED"))
             await db.execute(_upd(ComposerScenario).where(
                 ComposerScenario.scenario_id == "sc-s14-d"
             ).values(project_id=pid))
@@ -188,7 +188,7 @@ class TestProjectCrud:
         async with db_module.SessionLocal() as db:
             await db.execute(_text(
                 "SET CONSTRAINTS fk_scheme_scenario_zone, "
-                "fk_scheme_combo_zone DEFERRED"))
+                "fk_scheme_scenario_zone DEFERRED"))
             await db.execute(_upd(ComposerScenario).where(
                 ComposerScenario.scenario_id == "sc-s14-d"
             ).values(project_id=_home))

@@ -514,15 +514,9 @@ class TestExecConfigScope:
                               json={"scenarioId": sid, "execConfigId": ours.id})
         assert r.status_code == 201, r.text
 
-        # 方案固定了负责人本人的个人行:项目令牌发起同样 404(固定失效不回落,
-        # 话指向方案)
-        async with db_module.SessionLocal() as db:
-            await db.execute(sa.update(ComposerRunScheme).where(
-                ComposerRunScheme.scenario_id == sid,
-                ComposerRunScheme.scheme_id == scheme_id)
-                .values(exec_config_id=mine.id))
-            await db.commit()
+        # 批 2(0086)退役:方案固定执行配置的列已剥 —— 无显式选择时项目
+        # 令牌跟本项目默认行(这里没有默认行 → 无配置),不再出现
+        # 「方案固定了负责人个人行」的 404
+        assert not hasattr(ComposerRunScheme, "exec_config_id")
         r = await client.post("/api/runs", headers=hb, json={"scenarioId": sid})
-        assert r.status_code == 404, r.text
-        assert r.json()["detail"]["code"] == "exec_config_not_found"
-        assert "方案固定" in r.json()["detail"]["message"]
+        assert r.status_code == 201, r.text

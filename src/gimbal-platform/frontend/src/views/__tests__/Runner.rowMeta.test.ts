@@ -27,7 +27,7 @@ vi.mock('@/api/scenario-composer', async (importOriginal) => {
     }),
     listRunSchemes: vi.fn().mockResolvedValue([
       { schemeId: 'default', name: '默认', isDefault: true, dataSetSelection: [],
-        injectionEntryIds: [], serviceBindings: {}, options: {} },
+        injectionEntryIds: [], options: {} },
     ]),
     precheckRun: vi.fn(),
     runScenario: vi.fn().mockResolvedValue({ runId: 'r', executionId: 1 }),

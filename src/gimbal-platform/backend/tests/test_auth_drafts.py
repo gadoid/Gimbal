@@ -233,8 +233,7 @@ async def test_put_owner_manual_config(client: AsyncClient, plate_mock):
         from app.models.composer_scenario import ComposerScenario
         # §20.2:挂项目 = 专门事务(延迟复合 FK + 方案随迁)
         await s.execute(_t(
-            "SET CONSTRAINTS fk_scheme_scenario_zone, "
-            "fk_scheme_combo_zone DEFERRED"))
+            "SET CONSTRAINTS fk_scheme_scenario_zone DEFERRED"))
         row = (await s.execute(sa.select(ComposerScenario).where(
             ComposerScenario.scenario_id == "sc-ad-7"))).scalar_one()
         row.project_id = pid

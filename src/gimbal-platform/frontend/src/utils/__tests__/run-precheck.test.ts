@@ -21,7 +21,7 @@ import type { PrecheckItem, PrecheckResult, SchemeV2 } from '@/api/scenario-comp
 
 const scheme = (over: Partial<SchemeV2> = {}): SchemeV2 => ({
   schemeId: 'rs-1', name: '冒烟', isDefault: false,
-  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+  dataSetSelection: [], injectionEntryIds: [],
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
   ...over,
 })
@@ -66,12 +66,13 @@ describe('buildPrecheckItem · 预检入参与发起同源', () => {
     })
   })
 
-  it('绑定与凭证来源取自发起的那一份', () => {
+  it('绑定与凭证来源取自发起的那一份(opts 里的右栏临时改绑显式带)', () => {
     const item = buildPrecheckItem({
       scenarioId: 'sc-1', schemeId: 'rs-1',
       opts: {
         schemeId: 'rs-1', schemeName: '冒烟',
-        serviceBindings: { fin: { alias: 'qa1' } }, credentialSource: 'project',
+        serviceBindings: { fin: { alias: 'qa1' } },
+        credentialSource: 'project',
       },
     })
     expect(item.serviceBindings).toEqual({ fin: { alias: 'qa1' } })
@@ -100,10 +101,10 @@ describe('buildPrecheckItem · 预检入参与发起同源', () => {
     })).toMatchObject({ execConfigMode: 'project_default' })
   })
 
-  it('方案固定了执行配置时入参不带键 —— 后端按 schemeId 自己读', () => {
+  it('批 2:方案不带配置键 —— 没给就不带(后端按项目默认解析)', () => {
     const item = buildPrecheckItem({
       scenarioId: 'sc-1', schemeId: 'rs-1',
-      opts: { schemeId: 'rs-1', schemeName: 'x' }, scheme: scheme({ execConfigId: 9 }),
+      opts: { schemeId: 'rs-1', schemeName: 'x' }, scheme: scheme(),
     })
     expect(item).not.toHaveProperty('execConfigId')
     expect(item).not.toHaveProperty('execConfigMode')
@@ -141,14 +142,13 @@ describe('buildPrecheckItem · 预检入参与发起同源', () => {
 })
 
 describe('schemeSig · 方案的内容指纹', () => {
-  it('名字、修订、固定的执行配置、组合、绑定任一变化都是「改过」', () => {
+  it('名字、修订、数据行、注入任一变化都是「改过」(批 2:绑定已不在指纹)', () => {
     const base = schemeSig(scheme())
     expect(schemeSig(scheme())).toBe(base)                       // 同内容同指纹
     expect(schemeSig(scheme({ name: '改名' }))).not.toBe(base)
     expect(schemeSig(scheme({ revision: 2 }))).not.toBe(base)
-    expect(schemeSig(scheme({ execConfigId: 4 }))).not.toBe(base)
-    expect(schemeSig(scheme({ accountComboId: 2 }))).not.toBe(base)
-    expect(schemeSig(scheme({ serviceBindings: { fin: { alias: 'a' } } }))).not.toBe(base)
+    expect(schemeSig(scheme({ dataSetSelection: [{ datasetId: 'ds-2' }] }))).not.toBe(base)
+    expect(schemeSig(scheme({ injectionEntryIds: ['ie-1'] }))).not.toBe(base)
   })
 })
 
@@ -388,10 +388,12 @@ describe('开关按项目(改造计划 S15;台账 §3.206):给了 entries 只认
   })
 
   it('试算入参的标记与原入参同一个来源:entries 开着带、关着不带', () => {
-    const base: PrecheckItem = { scenarioId: 'sc-1', schemeId: 'rs-1', execConfigId: 5 }
+    const base: PrecheckItem = { scenarioId: 'sc-1', schemeId: 'rs-1' }
     expect(withExecChoice(base, '9', OPEN)).toEqual({ scenarioId: 'sc-1', schemeId: 'rs-1', execConfigId: 9, execConfigContract: 'v2' })
     expect(withExecChoice({ ...base, execConfigContract: 'v2' }, EXEC_CHOICE_FOLLOW, V2_CLOSED))
       .toEqual({ scenarioId: 'sc-1', schemeId: 'rs-1' })
+    expect(withExecChoice(base, '9', V2_CLOSED))
+      .toEqual({ scenarioId: 'sc-1', schemeId: 'rs-1', execConfigId: 9 })
   })
 })
 
@@ -400,14 +402,14 @@ describe('withExecChoice / execChoiceName · 切换配置前的试算(改造计�
   // 新配置的圈定之外。只换配置的两个键 —— 调整、绑定、凭证来源、版本对都不动,
   // 试算与切换后的正式预检才是同一个方案、同一份输入
   const BASE: PrecheckItem = {
-    scenarioId: 'sc-1', schemeId: 'rs-1', execConfigId: 5, credentialSource: 'project',
-    serviceBindings: { svc: { alias: 'qa-a' } },
+    scenarioId: 'sc-1', schemeId: 'rs-1', credentialSource: 'project',
+    serviceBindings: {},
     participantOverrides: [{ key: 'maker', service: 'svc', identity: 'qa-temp' }],
     expectedRevision: 3, expectedSchemeUid: 'u-1',
   }
   const REST = {
     scenarioId: 'sc-1', schemeId: 'rs-1', credentialSource: 'project',
-    serviceBindings: { svc: { alias: 'qa-a' } },
+    serviceBindings: {},
     participantOverrides: [{ key: 'maker', service: 'svc', identity: 'qa-temp' }],
     expectedRevision: 3, expectedSchemeUid: 'u-1',
   }
@@ -419,7 +421,7 @@ describe('withExecChoice / execChoiceName · 切换配置前的试算(改造计�
       .toEqual({ ...REST, execConfigMode: 'project_default' })
     expect(withExecChoice(BASE, EXEC_CHOICE_FOLLOW)).toEqual(REST)
     expect(withExecChoice(BASE, 'abc')).toEqual(REST)       // 与 execChoiceToRequest 同一条规则
-    expect(BASE).toHaveProperty('execConfigId', 5)
+    expect(BASE).toHaveProperty('serviceBindings', {})
   })
 
   it('开关开着:试算入参同样带契约标记(走的是同一个换算函数)', () => {

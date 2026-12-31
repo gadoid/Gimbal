@@ -46,14 +46,14 @@ const OPTIONS: SchemeV2['options'] =
   { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null }
 const DEFAULT_SCHEME: SchemeV2 = {
   schemeId: 'rs-def', name: '默认方案', isDefault: true, revision: 1, schemeUid: 'u-def',
-  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {}, options: OPTIONS,
+  dataSetSelection: [], injectionEntryIds: [], options: OPTIONS,
 }
 /** 固定了「压测」这一套(行 2)的自建方案 */
 const PINNED: SchemeV2 = {
   schemeId: 'rs-1', name: '冒烟', isDefault: false, revision: 3, schemeUid: 'u-1',
   dataSetSelection: [{ datasetId: 'ds-1' }], injectionEntryIds: [],
-  serviceBindings: { fin: { alias: 'fin-maker' } }, options: OPTIONS,
-  execConfigId: 2,
+  options: OPTIONS,
+ 
 }
 const PERSONAL: ExecConfigRow[] = [
   { id: 5, name: '我的 SIT', isDefault: true, revision: 0, systems: [] },
@@ -263,7 +263,7 @@ describe('RunConfigPanel · 新版交互契约(改造计划 S08)', () => {
   })
 
   it('旧兼容方案(带固定配置 / 组合 / 绑定)不套工作选择的初值:按跟随用它自己的;在弹窗里改选仍是明确的动作;新方案照初值', async () => {
-    const compat: SchemeV2 = { ...PINNED, schemeId: 'rs-c', schemeUid: 'u-c', compatKind: 'compat', compatReasons: ['pin'] }
+    const compat: SchemeV2 = { ...PINNED, schemeId: 'rs-c', schemeUid: 'u-c' }
     const { w } = mountPanel({ schemes: [DEFAULT_SCHEME, PINNED, compat], initialSchemeId: 'rs-c', initialExecChoice: '6' })
     await flushPromises()
     expect(lastItem()).not.toHaveProperty('execConfigId')          // 跟随:方案固定了就用它自己固定的那一套

@@ -83,7 +83,8 @@ AUDIT_ACTIONS = (
     "account_combo.set_default",
     "account_combo.delete",
     # ── UPC M2:§20.3 修复命令(行级同事务审计在 scheme_repair_events;
-    # 此处只记治理面动作)──────────────────────────────
+    # 此处只记治理面动作)。批 2(0086)起命令端点退役、全仓无人再发射
+    # —— 保留在词表供历史行的过滤 chip,退役出处见 AUDIT_ACTIONS_LEGACY
     "scheme.repair.rebind_combo",
     "scheme.repair.confirm_no_combo",
     # ── 改造计划 S00 旧写入观测(台账 §3.193):方案 建 / 改 / 删每次成功写入
@@ -211,6 +212,10 @@ _TOKEN_HOLDER_KEYS: tuple[str, ...] = ("userId", "principal_id")
 AUDIT_ACTIONS_LEGACY = (
     "external_endpoint.query_safe",  # external_endpoints 表已于迁移 0029 删除
     "integration.credential.write",  # 平台凭证面已退役
+    # 批 2(0086):方案修复命令端点随方案旧绑定三件套退役(404),全仓
+    # 无人再发射;历史行照常展示
+    "scheme.repair.rebind_combo",
+    "scheme.repair.confirm_no_combo",
 )
 
 

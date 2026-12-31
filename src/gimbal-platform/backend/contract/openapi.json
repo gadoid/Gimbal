@@ -2952,28 +2952,6 @@
         "title": "CompositionMemberIn",
         "type": "object"
       },
-      "ConfirmNoComboIn": {
-        "description": "confirm_no_combo:明确确认无组合语义并提供理由(审计留痕)。",
-        "properties": {
-          "expectedRevision": {
-            "minimum": 1.0,
-            "title": "Expectedrevision",
-            "type": "integer"
-          },
-          "reason": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "expectedRevision",
-          "reason"
-        ],
-        "title": "ConfirmNoComboIn",
-        "type": "object"
-      },
       "ConstantEntryCreateIn": {
         "properties": {
           "description": {
@@ -5315,6 +5293,17 @@
       "GraphUnitSpec": {
         "description": "C5:编排单元 —— 一个平台场景在 graph 里的一个节点。",
         "properties": {
+          "execConfigId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigid"
+          },
           "injectionEntryIds": {
             "items": {
               "type": "string"
@@ -9161,27 +9150,6 @@
         "title": "ReadIn",
         "type": "object"
       },
-      "RebindComboIn": {
-        "description": "rebind_combo:指定合法同区组合。目标组合的绑定授权在服务层复核\n(存在 ∧ 可读 ∧ 同区);候选组合错误按 §20.3 脱敏(不可读 = 不存在,\n统一 404/422,不成为存在性探针)。",
-        "properties": {
-          "comboId": {
-            "minimum": 1.0,
-            "title": "Comboid",
-            "type": "integer"
-          },
-          "expectedRevision": {
-            "minimum": 1.0,
-            "title": "Expectedrevision",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "comboId",
-          "expectedRevision"
-        ],
-        "title": "RebindComboIn",
-        "type": "object"
-      },
       "RefBehavior": {
         "properties": {
           "cells": {
@@ -10427,20 +10395,8 @@
         "type": "object"
       },
       "RunScheme": {
-        "description": "场景级运行方案(工作台一等实体,plate 零感知,spec §4)。\n\n/run-schemes CRUD(方案唯一读写面)的请求/响应 wire 契约;\nisDefault/options(M10 RunOptions)为工作台键。",
+        "description": "场景级运行方案(工作台一等实体,plate 零感知,spec §4)。\n\n/run-schemes CRUD(方案唯一读写面)的请求/响应 wire 契约;\nisDefault/options(M10 RunOptions)为工作台键。批 2 起旧绑定三字段\n退役,带字面 → 422 指路。",
         "properties": {
-          "accountComboId": {
-            "anyOf": [
-              {
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Accountcomboid"
-          },
           "dataSetIds": {
             "items": {
               "type": "string"
@@ -10454,18 +10410,6 @@
             },
             "title": "Datasetselection",
             "type": "array"
-          },
-          "execConfigId": {
-            "anyOf": [
-              {
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Execconfigid"
           },
           "expectedRevision": {
             "anyOf": [
@@ -10504,13 +10448,6 @@
             "additionalProperties": true,
             "title": "Options",
             "type": "object"
-          },
-          "serviceBindings": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/ServiceBinding"
-            },
-            "title": "Servicebindings",
-            "type": "object"
           }
         },
         "required": [
@@ -10523,49 +10460,6 @@
         "additionalProperties": true,
         "description": "方案读面响应模型(0071:从通用 object 改为带字段;payload\n投影的 options 形状随行,extra 放行)。schemeUid 是身份比较的\n唯一键(§11.5)。",
         "properties": {
-          "accountComboId": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Accountcomboid"
-          },
-          "compatKind": {
-            "enum": [
-              "new",
-              "compat"
-            ],
-            "title": "Compatkind",
-            "type": "string"
-          },
-          "compatReasons": {
-            "items": {
-              "enum": [
-                "pin",
-                "combo",
-                "bindings",
-                "blocked"
-              ],
-              "type": "string"
-            },
-            "title": "Compatreasons",
-            "type": "array"
-          },
-          "execConfigId": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Execconfigid"
-          },
           "isDefault": {
             "title": "Isdefault",
             "type": "boolean"
@@ -10608,8 +10502,7 @@
           "name",
           "isDefault",
           "repairStatus",
-          "revision",
-          "compatKind"
+          "revision"
         ],
         "title": "RunSchemeOut",
         "type": "object"
@@ -14119,6 +14012,17 @@
               }
             ],
             "title": "Credentialsource"
+          },
+          "execConfigId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigid"
           },
           "only": {
             "items": {
@@ -30124,7 +30028,7 @@
         ]
       },
       "patch": {
-        "description": "新编辑命令(改造计划 S10):白名单字段的无损保存 —— 旧绑定原值保留,\n实体 + 修订必带。旧整稿 PUT 不动。",
+        "description": "新编辑命令(改造计划 S10):白名单字段的无损保存 ——\n实体 + 修订必带。旧整稿 PUT 不动。",
         "operationId": "edit_run_scheme_api_scenarios__scenario_id__run_schemes__scheme_id__patch",
         "parameters": [
           {
@@ -30248,138 +30152,6 @@
           }
         ],
         "summary": "Update Run Scheme",
-        "tags": [
-          "run-schemes"
-        ]
-      }
-    },
-    "/api/scenarios/{scenario_id}/run-schemes/{scheme_id}/confirm-no-combo": {
-      "post": {
-        "operationId": "confirm_no_combo_api_scenarios__scenario_id__run_schemes__scheme_id__confirm_no_combo_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "scenario_id",
-            "required": true,
-            "schema": {
-              "title": "Scenario Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "scheme_id",
-            "required": true,
-            "schema": {
-              "title": "Scheme Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConfirmNoComboIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunSchemeOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Confirm No Combo",
-        "tags": [
-          "run-schemes"
-        ]
-      }
-    },
-    "/api/scenarios/{scenario_id}/run-schemes/{scheme_id}/rebind-combo": {
-      "post": {
-        "operationId": "rebind_combo_api_scenarios__scenario_id__run_schemes__scheme_id__rebind_combo_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "scenario_id",
-            "required": true,
-            "schema": {
-              "title": "Scenario Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "scheme_id",
-            "required": true,
-            "schema": {
-              "title": "Scheme Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RebindComboIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunSchemeOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Rebind Combo",
         "tags": [
           "run-schemes"
         ]

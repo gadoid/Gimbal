@@ -472,20 +472,20 @@ async def test_alias_default_credentials_unified(client, plate_mock, monkeypatch
         headers=u1)).json()
     assert "svc2" in sm["authAliases"]
 
-    # 方案选条目:svc2 → svc2-other(注入键随之换)
+    # 批 2(0086):方案不持 serviceBindings —— 注入键不再随方案换;
+    # 显式选 rs-cfa 的预览仍按模板条目 svc2
     async with dbm.SessionLocal() as db:
         from tests.helpers import scenario_project_id
 
         db.add(ComposerRunScheme(
             scheme_id="rs-cfa", scenario_id="sc-cfa", name="s",
             project_id=await scenario_project_id(db, "sc-cfa"),
-            payload={"serviceBindings": {"svc2": {"alias": "svc2-other"}}}))
+            payload={}))
         await db.commit()
     r = await client.patch(f"/api/integration/tasks/{tid}", headers=u1,
                            json={"schemeId": "rs-cfa"})
     assert r.status_code == 200, r.text
-    # 0071(D10):模板建议不覆盖已确认订阅 —— 换注入键须**重新确认**
-    # 显式选 rs-cfa(编辑后带 DTO 重取摘要),确认后注入键随之换
+    # 0071(D10):模板建议不覆盖已确认订阅 —— 显式选 rs-cfa 须重新确认
     base = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
         headers=u1)).json()
@@ -494,7 +494,7 @@ async def test_alias_default_credentials_unified(client, plate_mock, monkeypatch
     sm = (await client.post(
         f"/api/integration/tasks/{tid}/subscription/preview",
         headers=u1, json=conf_rs)).json()
-    assert sm["authAliases"] == ["svc2-other"]
+    assert sm["authAliases"] == ["svc2"]
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
                           headers=u1, json={
                               "confirmation": conf_rs,

@@ -153,23 +153,15 @@ async def _add_resolution_refs(
       (``exec_auth_aliases`` = 模板扫描 ∪ 步骤服务键的默认命中,同一套生效
       别名口径)。被绑定换名的那一半记 ``scheme``,不重复记。
     """
-    from ..models.account_combo import AccountCombo
     from ..models.composer_run_scheme import ComposerRunScheme
     from ..models.exec_config import ExecConfig
-    from .account_combo import combo_base_of, effective_scheme_bindings
+    from .account_combo import effective_scheme_bindings
 
     schemes = (await db.execute(select(
-        ComposerRunScheme.scenario_id, ComposerRunScheme.exec_config_id,
-        ComposerRunScheme.account_combo_id,
-        ComposerRunScheme.payload))).all()
-    # 方案固定的账户组合(2026-12-26 第二轮评审 P2-01):条目只在组合里、方案
-    # 自己没写 serviceBindings 的,同样是运行依赖(组合是持久化关系)——
-    # 此前漏扫,这样的场景反查是零引用。一次取齐被引用的组合;已删的组合
-    # 按未绑定处理(执行时另有 combo_missing 拦)
-    combo_ids = {cid for _s, _c, cid, _p in schemes if cid is not None}
-    combos = {c.id: combo_base_of(c) for c in (await db.execute(
-        select(AccountCombo).where(AccountCombo.id.in_(combo_ids))
-    )).scalars().all()} if combo_ids else {}
+        ComposerRunScheme.scenario_id, ComposerRunScheme.payload))).all()
+    # 批 2(0086):方案固定执行配置 / 直绑组合的列已退役 —— 反查不再
+    # 扫这两维(条目引用的方案侧来源只剩 payload 残留键,迁移剥净后为
+    # 空;升级窗口期防旧客户端回写,仍走 effective_scheme_bindings)。
     # 步骤服务键的默认命中(2026-12-26 第三轮评审 P2-01):此前反查只扫模板
     # 与绑定 —— 步骤按服务键直接取用同名条目的场景是零引用,条目改指到不
     # 存在的账户后预检立刻报缺,面板毫无征兆。与运行时 credential_alias_hits
@@ -181,22 +173,20 @@ async def _add_resolution_refs(
                        for svc in referenced_services(nodes)})
     registered = set(await credential_aliases_for(db, svc_keys))
     scheme_sids: set[str] = set()
-    pinned: dict[int, set[str]] = {}
-    for sid, cfg_id, combo_id, payload in schemes:
+    for sid, payload in schemes:
         scheme_sids.add(sid)
         touch = touch_of.get(sid)
         if touch is None:
             continue
-        combo = combos.get(combo_id) if combo_id is not None else None
-        bindings = effective_scheme_bindings(payload, combo)
+        # 批 2(0086):方案侧绑定已退役 —— effective 只剩 payload 残留键
+        # (迁移剥净后为空;升级窗口期防旧客户端回写)
+        bindings = effective_scheme_bindings(payload, None)
         for v in bindings.values():
             if isinstance(v, dict) and v.get("alias"):
                 touch(str(v["alias"]), KIND_SCHEME)
         for svc in referenced_services(steps_of.get(sid) or []):
             if svc in registered and effective_alias(svc, bindings) == svc:
                 touch(svc, KIND_SERVICE)
-        if cfg_id is not None:
-            pinned.setdefault(cfg_id, set()).add(sid)
     # 没有方案行的场景:按未绑定算
     for sid in set(steps_of) - scheme_sids:
         touch = touch_of.get(sid)
@@ -228,7 +218,7 @@ async def _add_resolution_refs(
         for _cid, _d, _p, payload in configs
         for system in (payload or {}).get("systems") or []
         if isinstance(system, dict) and _is_ref(system)])
-    for cid, is_default, project_id, payload in configs:
+    for _cid, is_default, project_id, payload in configs:
         used: set[str] = set()
         for system in (payload or {}).get("systems") or []:
             if not isinstance(system, dict):
@@ -245,7 +235,9 @@ async def _add_resolution_refs(
                         system.get("overrides")).merged.values())
         if not used:
             continue
-        targets = set(pinned.get(cid, ()))
+        # 批 2(0086):方案固定列退役 ——「方案固定它」维消失,
+        # 触达面只剩项目默认行的本项目全域
+        targets: set[str] = set()
         if is_default and project_id is not None:
             targets.update(
                 r.scenario_id for r in scenarios if r.project_id == project_id)

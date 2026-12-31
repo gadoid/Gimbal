@@ -161,11 +161,12 @@ async def test_explicit_entry_requires_versioned_new_scheme_and_v2(client, plate
     for key in ("execConfigContract", "expectedSchemeUid", "expectedRevision"):
         bad = {k: v for k, v in item.items() if k != key}
         assert (await client.post("/api/run/precheck", headers=h, json=[bad])).status_code == 422
+    # 批 2(0086):compat_kind 分类退役 —— 默认方案也是新形态,批量闸
+    # 放行(「旧兼容方案请单独运行」的分流随旧绑定三件套消亡)
     compat, follow, explicit, legacy = await _check(client, h, [
         _item(sid, old), item, dict(item, execConfigId=cfg),
         {"scenarioId": sid, "schemeId": scheme["schemeId"], "execConfigId": cfg}])
-    assert not compat["schemeValid"] and not compat["inputCredential"]
-    assert compat["contextError"]["code"] == "scheme_batch_incompatible"
+    assert compat["schemeValid"], compat
     assert follow["execConfigSource"] == "project_default"
     assert explicit["execConfigSource"] == "project"
     assert follow["envContext"]["environmentId"] == explicit["envContext"]["environmentId"] == sc["e2"]

@@ -27,12 +27,12 @@ const participants: Array<{ key: string; display: string; services: Record<strin
 const SCHEMES = vi.hoisted((): SchemeV2[] => [
   {
     schemeId: 'default', name: '默认', isDefault: true,
-    dataSetSelection: [], injectionEntryIds: [], serviceBindings: {}, options: {},
+    dataSetSelection: [], injectionEntryIds: [], options: {},
   },
   {
     schemeId: 's-custom', name: '仓管员视角', isDefault: false,
     dataSetSelection: [{ datasetId: 'ds-9' }], injectionEntryIds: [],
-    serviceBindings: {}, options: { n_runs: 2, parallel: 3 },
+    options: { n_runs: 2, parallel: 3 },
   },
 ])
 

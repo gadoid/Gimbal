@@ -25,7 +25,7 @@ vi.mock('@/utils/toast', () => ({
 const SCHEMES = vi.hoisted((): SchemeV2[] => [
   {
     schemeId: 'default', name: '默认', isDefault: true,
-    dataSetSelection: [], injectionEntryIds: [], serviceBindings: {}, options: {},
+    dataSetSelection: [], injectionEntryIds: [], options: {},
   },
 ])
 /** 用例里换:清单条目带不带 projectId、那个项目的 entries 是什么 */

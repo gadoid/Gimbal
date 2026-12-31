@@ -1,39 +1,28 @@
-"""方案 CRUD 路由(工作台 spec §5;UPC M2:组合绑定显式列 + 修复命令)。
+"""方案 CRUD 路由(工作台 spec §5;剥离兼容层批 2 重写)。
 
 独立于 scenarios.py(它有 /{scenario_id} catch-all,必须最后注册);
 嵌套路径与 data_sets.create_router 同款先例。
 
-UPC M2(§16.1/§20.3):
+**批 2(0086,2026-12-31 用户拍板「可以改数据结构,但要剥离兼容层」)**:
+方案旧绑定三件套退役 —— DTO 的 ``serviceBindings`` / ``accountComboId`` /
+``execConfigId`` 带字面 422 ``binding_field_retired`` 指路;读面不再下发
+绑定双键与 ``compatKind`` / ``compatReasons``;修复命令(rebind-combo /
+confirm-no-combo)随组合成因消亡退役。
 
-* DTO ``accountComboId`` ↔ ``composer_run_schemes.account_combo_id``
-  显式列双向映射(唯一持久化事实,不写入 payload);写面校验经
-  ``account_combo.require_combo_bindable``(存在 ∧ 可读 ∧ 同区)。
-* Q04(2026-12-22):DTO ``execConfigId`` ↔ ``composer_run_schemes.exec_config_id``
-  同款显式列(方案固定的执行配置;null = 不固定,整稿 PUT 缺省即取消
-  固定);写面校验 ``exec_config.require_exec_config_bindable``(本人个人行
-  或场景所属项目的项目行)。固定不参与修复状态机(那只是组合的)。
-* DTO 新增 ``repairStatus`` / ``repairReason``(§20.3 授权投影,经
-  ``scheme_repair.reasons_for_schemes``)与 ``revision``;内部精确
-  原因不直接序列化。
-* 修复命令(blocked → ready 的仅有入口,§20.3):
-  ``POST .../run-schemes/{scheme_id}/rebind-combo`` 与
-  ``POST .../run-schemes/{scheme_id}/confirm-no-combo`` —— 方案写门 +
-  expected_revision 原子校验 + 目标组合绑定授权;状态/绑定/revision
-  与行级审计同事务(scheme_repair_events)。
+保留:
 
-改造计划 S10(2026-12-29;台账 §3.194):
-
-* 读面随行带 ``compatKind`` / ``compatReasons``(``scheme_store.compat_kind``:
-  按存储值每次重新识别 new / compat,不落库)—— 只在这条 HTTP 读面带出,
-  不进执行配方;
-* 新编辑命令 ``PATCH .../run-schemes/{scheme_id}``:白名单字段(名称 / 数据行
-  选择 / 断言注入 / 运行选项)的无损保存,绑定三处原值保留;必带
+* ``repairStatus`` / ``repairReason``(§20.3 授权投影,经
+  ``scheme_repair.reasons_for_schemes``;迁移已清存量 blocked,恒 ready)
+  与 ``revision``;
+* 新编辑命令 ``PATCH .../run-schemes/{scheme_id}``(改造计划 S10):
+  白名单字段(名称 / 数据行选择 / 断言注入 / 运行选项)的无损保存;必带
   ``expectedSchemeUid`` + ``expectedRevision``;绑定字段 / 未知字段 / 默认方案
-  不接受的内容 422 点名(``scheme_edit_*``)。旧整稿 PUT 语义不变。
+  不接受的内容 422 点名(``scheme_edit_*``)。旧整稿 PUT 语义不变(仅绑定
+  字面 422)。
 """
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -46,7 +35,6 @@ from ..models.composer_run_scheme import ComposerRunScheme
 from ..models.composer_scenario import ComposerScenario
 from ..schemas.scenario_composer import DataSetSelection, RunScheme
 from ..services import (
-    account_combo,
     scenario_store,
     scheme_repair,
     scheme_store,
@@ -90,44 +78,9 @@ def _actor(user: CurrentUser) -> scheme_write_audit.Actor:
     return (user.id, getattr(user, "display_name", "") or "")
 
 
-async def _require_env(db, body: RunScheme) -> None:
-    """写时校验:S6 绑定选的别名须存在且与服务键同基础服务。
-    (方案不携带环境链位,ADR-0003 #21 —— environmentId 不再收不再校验。)"""
-    from ..services.service_aliases import (BindingAliasInvalid,
-                                            validate_binding_aliases)
-    try:
-        await validate_binding_aliases(db, {
-            k: b.model_dump() for k, b in body.service_bindings.items()})
-    except BindingAliasInvalid as e:
-        raise HTTPException(status_code=422, detail={
-            "code": e.code, "message": e.message,
-            "service": e.service, "alias": e.alias}) from None
-
-
-def _combo_binding_error(e: account_combo.ComboError) -> HTTPException:
-    return HTTPException(status_code=e.status, detail={
-        "code": e.code, "message": e.message, **e.detail})
-
-
-async def _require_exec_config_pinnable(
-    db, user, row, exec_config_id: int | None,
-) -> None:
-    """Q04 写面校验:能固定的只有本人个人行或场景所属项目的项目行;
-    不存在 / 归属不符 422(与组合的 require_combo_bindable 同位同节奏)。"""
-    from ..services import exec_config as _ec
-    try:
-        await _ec.require_exec_config_bindable(
-            db, user.id, row.project_id, exec_config_id)
-    except _ec.ExecConfigBindError as e:
-        if e.code == "run_scheme_exec_config_not_found":
-            raise HTTPException(status_code=422, detail={
-                "code": "run_scheme_exec_config_not_found",
-                "message": "要固定的执行配置不存在",
-                "execConfigId": e.config_id}) from None
-        raise HTTPException(status_code=422, detail={
-            "code": "run_scheme_exec_config_scope_mismatch",
-            "message": "只能固定本人的个人执行配置或场景所属项目的项目配置",
-            "execConfigId": e.config_id}) from None
+# 批 2(0086):方案不再收 serviceBindings(字段已退役),S6 的
+# 「绑定选的别名须存在且同基础服务」校验随写面退役 —— 别名校验只
+# 剩执行配置行一处(新体系本体)。
 
 
 class RunSchemeOut(BaseModel):
@@ -140,18 +93,9 @@ class RunSchemeOut(BaseModel):
     schemeId: str
     name: str
     isDefault: bool
-    accountComboId: int | None = None
-    # Q04:方案固定的执行配置(None = 不固定,运行时跟项目默认)
-    execConfigId: int | None = None
     repairStatus: str
     repairReason: str | None = None
     revision: int
-    # 改造计划 S10:兼容分类(按存储值每次重新识别;compatReasons 点名
-    # pin / combo / bindings / blocked,new 时为空)。值集写进契约,前端生成物
-    # 据此收窄类型。
-    compatKind: Literal["new", "compat"]
-    compatReasons: list[Literal["pin", "combo", "bindings", "blocked"]] = Field(
-        default_factory=list)
 
 
 @router.get("/{scenario_id}/run-schemes",
@@ -181,14 +125,11 @@ async def list_run_schemes(
 
 
 def _wire(s, reasons: dict[str, str | None]) -> dict:
-    """方案行 → wire(§9:repairStatus + 投影 repairReason + revision +
-    accountComboId 显式列双向映射;S10:compatKind / compatReasons 只在这条
-    HTTP 读面带出,不进执行配方)。"""
-    wire = scheme_store._to_wire(s, repair_reason=reasons.get(s.scheme_id))
-    kind, compat_reasons = scheme_store.compat_kind(s)
-    wire["compatKind"] = kind
-    wire["compatReasons"] = compat_reasons
-    return wire
+    """方案行 → wire(repairStatus + 投影 repairReason + revision)。
+    批 2(0086)起 compatKind / compatReasons 不再下发 —— 旧绑定三件套
+    退役后没有 compat 形态;绑定双键(accountComboId / execConfigId)
+    同批退役。"""
+    return scheme_store._to_wire(s, repair_reason=reasons.get(s.scheme_id))
 
 
 @router.post("/{scenario_id}/run-schemes", status_code=201,
@@ -198,18 +139,9 @@ async def create_run_scheme(
 ) -> dict:
     row = await _load_row(db, scenario_id)
     await _require_owner(db, user, row)
-    await _require_env(db, body)
-    try:
-        await account_combo.require_combo_bindable(
-            db, user, row, body.account_combo_id)
-    except account_combo.ComboError as e:
-        raise _combo_binding_error(e) from None
-    await _require_exec_config_pinnable(db, user, row, body.exec_config_id)
     try:
         created = await scheme_store.create_scheme(db, scenario_id,
-            name=body.name, payload=_to_payload(body),
-            account_combo_id=body.account_combo_id,
-            exec_config_id=body.exec_config_id, actor=_actor(user))
+            name=body.name, payload=_to_payload(body), actor=_actor(user))
     except ValueError as e:
         if str(e) == "name_conflict":
             raise HTTPException(status_code=409, detail={
@@ -229,19 +161,10 @@ async def update_run_scheme(
 ) -> dict:
     row = await _load_row(db, scenario_id)
     await _require_owner(db, user, row)
-    await _require_env(db, body)
-    try:
-        await account_combo.require_combo_bindable(
-            db, user, row, body.account_combo_id)
-    except account_combo.ComboError as e:
-        raise _combo_binding_error(e) from None
-    await _require_exec_config_pinnable(db, user, row, body.exec_config_id)
     try:
         await scheme_store.update_scheme(
             db, scenario_id, scheme_id,
             name=body.name, payload=_to_payload(body),
-            account_combo_id=body.account_combo_id,
-            exec_config_id=body.exec_config_id,
             expected_revision=body.expected_revision, actor=_actor(user))
     except KeyError:
         raise HTTPException(status_code=404, detail={
@@ -258,12 +181,6 @@ async def update_run_scheme(
                 "code": "scheme_revision_conflict",
                 "message": "方案已发生变化(expectedRevision 落空),"
                            "请刷新后重试"})
-        if str(e) == "scheme_repair_required":
-            # §20.3:普通保存不得改绑 blocked(修复命令是仅有入口)
-            raise HTTPException(status_code=409, detail={
-                "code": "scheme_repair_required",
-                "message": "方案组合依赖待修复,绑定变更须经修复命令"
-                           "(rebind-combo / confirm-no-combo)"})
         raise
     scheme = await scheme_store.get_row(db, scenario_id, scheme_id)
     reasons = await scheme_repair.reasons_for_schemes(db, user, [scheme])
@@ -272,8 +189,8 @@ async def update_run_scheme(
 
 _EDIT_MESSAGES = {
     "scheme_edit_binding_forbidden":
-        "这个编辑命令不改绑定:固定执行配置 / 账户组合 / 服务绑定请用原入口"
-        "(整稿保存或修复命令)",
+        "方案不再持有绑定(剥离兼容层批 2):固定执行配置 / 账户组合 / "
+        "服务绑定已退役,参与者与映射请写在执行配置",
     "scheme_edit_field_unknown":
         "这个编辑命令只接受名称、数据行选择、断言注入与运行选项",
     "scheme_edit_default_restricted":
@@ -306,9 +223,10 @@ async def edit_run_scheme(
     user: CurrentUser, db: DbSession, scenario_id: str, scheme_id: str,
     body: SchemeEditIn,
 ) -> dict:
-    """新编辑命令(改造计划 S10):白名单字段的无损保存 —— 旧绑定原值保留,
+    """新编辑命令(改造计划 S10):白名单字段的无损保存 ——
     实体 + 修订必带。旧整稿 PUT 不动。"""
-    scen, scheme = await _load_scheme(db, user, scenario_id, scheme_id)
+    scen = await _load_row(db, scenario_id)
+    await _require_owner(db, user, scen)
     # 改造计划 S15:新方案编辑的入口闸 —— 本项目没开放(或已关闭)403
     # (点名 scheme_edit);旧整稿 PUT 不受影响,界面退回兼容区整稿保存
     require_entry(ENTRY_SCHEME_EDIT, scen.project_id)
@@ -340,12 +258,17 @@ async def edit_run_scheme(
             "expectedRevision": e.expected,
             "currentRevision": e.actual,
             **({"schemeRecreated": True} if e.recreated else {})}) from None
+    except KeyError:
+        raise HTTPException(status_code=404, detail={
+            "code": "run_scheme_not_found",
+            "message": f"run scheme {scheme_id} not found"})
     except ValueError as e:
         if str(e) == "name_conflict":
             raise HTTPException(status_code=409, detail={
                 "code": "run_scheme_name_conflict",
                 "message": "方案名场景内唯一(「默认方案」为保留名)"})
         raise
+    scheme = await scheme_store.get_row(db, scenario_id, scheme_id)
     reasons = await scheme_repair.reasons_for_schemes(db, user, [scheme])
     return _wire(scheme, reasons)
 
@@ -374,107 +297,3 @@ async def delete_run_scheme(
 
 # ── §20.3 修复命令(blocked → ready 的仅有入口)────────────────────
 
-class RebindComboIn(BaseModel):
-    """rebind_combo:指定合法同区组合。目标组合的绑定授权在服务层复核
-    (存在 ∧ 可读 ∧ 同区);候选组合错误按 §20.3 脱敏(不可读 = 不存在,
-    统一 404/422,不成为存在性探针)。"""
-
-    model_config = ConfigDict(populate_by_name=True)
-
-    combo_id: int = Field(alias="comboId", ge=1)
-    expected_revision: int = Field(alias="expectedRevision", ge=1)
-
-
-class ConfirmNoComboIn(BaseModel):
-    """confirm_no_combo:明确确认无组合语义并提供理由(审计留痕)。"""
-
-    model_config = ConfigDict(populate_by_name=True)
-
-    expected_revision: int = Field(alias="expectedRevision", ge=1)
-    reason: str = Field(min_length=1, max_length=2048)
-
-
-def _repair_cmd_error(e: scheme_repair.RepairCommandError) -> HTTPException:
-    return HTTPException(status_code=e.status, detail={
-        "code": e.code, "message": e.message})
-
-
-async def _load_scheme(db, user, scenario_id: str, scheme_id: str):
-    """修复命令的统一装载 + 方案写门(§21:scheme.update)。"""
-    row = await _load_row(db, scenario_id)
-    await _require_owner(db, user, row)
-    try:
-        scheme = await scheme_store.get_row(db, scenario_id, scheme_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail={
-            "code": "run_scheme_not_found",
-            "message": f"run scheme {scheme_id} not found"}) from None
-    return row, scheme
-
-
-async def _audit_repair(db, user, action: str, scheme_id: str,
-                  project_id: int) -> None:
-    """修复命令的治理面审计(best-effort;行级同事务审计在
-    scheme_repair_events,§20.3 的权威事实源)。"""
-    from ..services import audit
-
-    await audit.record(
-        db, actor_id=user.id,
-        actor_name=getattr(user, "display_name", "") or "",
-        action=action, resource_type="run_scheme", resource_id=scheme_id,
-        detail={"project_id": project_id})
-
-
-@router.post("/{scenario_id}/run-schemes/{scheme_id}/rebind-combo",
-             response_model=RunSchemeOut)
-async def rebind_combo(
-    user: CurrentUser, db: DbSession, scenario_id: str, scheme_id: str,
-    body: RebindComboIn,
-) -> dict:
-    _, scheme = await _load_scheme(db, user, scenario_id, scheme_id)
-    before = scheme_write_audit.binding_flags(scheme)
-    try:
-        await scheme_repair.rebind_combo(
-            db, scheme, user=user, combo_id=body.combo_id,
-            expected_revision=body.expected_revision)
-    except scheme_repair.RepairCommandError as e:
-        raise _repair_cmd_error(e) from None
-    # 改造计划 S00:修复也是一次绑定写入,与命令同事务落审计行(来源 repair)
-    scheme_write_audit.record(
-        db, action="scheme.update", actor=_actor(user),
-        source=scheme_write_audit.SOURCE_REPAIR, scheme_id=scheme.scheme_id,
-        project_id=scheme.project_id, scenario_id=scheme.scenario_id,
-        scheme_uid=scheme.scheme_uid, before=before,
-        after=scheme_write_audit.binding_flags(scheme))
-    await db.commit()
-    await _audit_repair(db, user, "scheme.repair.rebind_combo",
-                  scheme.scheme_id, scheme.project_id)
-    reasons = await scheme_repair.reasons_for_schemes(db, user, [scheme])
-    return _wire(scheme, reasons)
-
-
-@router.post("/{scenario_id}/run-schemes/{scheme_id}/confirm-no-combo",
-             response_model=RunSchemeOut)
-async def confirm_no_combo(
-    user: CurrentUser, db: DbSession, scenario_id: str, scheme_id: str,
-    body: ConfirmNoComboIn,
-) -> dict:
-    _, scheme = await _load_scheme(db, user, scenario_id, scheme_id)
-    before = scheme_write_audit.binding_flags(scheme)
-    try:
-        await scheme_repair.confirm_no_combo(
-            db, scheme, user=user,
-            expected_revision=body.expected_revision, reason=body.reason)
-    except scheme_repair.RepairCommandError as e:
-        raise _repair_cmd_error(e) from None
-    scheme_write_audit.record(
-        db, action="scheme.update", actor=_actor(user),
-        source=scheme_write_audit.SOURCE_REPAIR, scheme_id=scheme.scheme_id,
-        project_id=scheme.project_id, scenario_id=scheme.scenario_id,
-        scheme_uid=scheme.scheme_uid, before=before,
-        after=scheme_write_audit.binding_flags(scheme))
-    await db.commit()
-    await _audit_repair(db, user, "scheme.repair.confirm_no_combo",
-                  scheme.scheme_id, scheme.project_id)
-    reasons = await scheme_repair.reasons_for_schemes(db, user, [scheme])
-    return _wire(scheme, reasons)

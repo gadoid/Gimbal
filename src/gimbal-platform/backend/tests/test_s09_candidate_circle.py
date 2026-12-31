@@ -90,8 +90,8 @@ async def test_candidates_follow_the_explicitly_chosen_config(
 
 async def test_candidates_follow_the_scheme_pin_and_the_project_default(
         client, plate_mock):  # noqa: F811
-    """不显式选:方案固定了配置 → 按固定的那一套圈;``execConfigMode=
-    project_default`` 压过固定、按项目默认那一套;什么都不带 = 项目默认。"""
+    """批 2 改口径:方案固定退役 —— 请求显式选了 → 按那一套圈;``execConfigMode=
+    project_default`` 按项目默认那一套;什么都不带 = 项目默认。"""
     h = await register_and_login(client, "s09_p", "pw123456")
     uid = await _user_id("s09_p")
     pid = await _mk_project("s09-proj", members={"s09_p": "admin"})
@@ -104,7 +104,8 @@ async def test_candidates_follow_the_scheme_pin_and_the_project_default(
     sid = "sc-s09-p"
     r = await client.post(f"/api/projects/{pid}/scenarios", headers=h, json=_draft(sid))
     assert r.status_code in (200, 201), r.text
-    # 项目默认:圈了 t24-a、t24-b;方案固定的是本人的另一套:只圈 t24-a
+    # 批 2(0086):方案固定退役 —— 「固定的那一套圈」改由请求显式承接;
+    # 其余两态(project_default / 不带 = 默认)不变
     default_id = await _project_default(pid, circled=(BOUND, OTHER))
     pinned_id = await _mk_config(client, h, circled=(BOUND,))
     pinned = await _pin(client, h, sid, pinned_id)
@@ -113,8 +114,9 @@ async def test_candidates_follow_the_scheme_pin_and_the_project_default(
     assert (out["execConfigId"], out["execConfigSource"]) == (default_id, "project_default")
     assert _problems(out) == {BOUND: None, OTHER: None}
 
-    out = await _candidates(client, h, sid, schemeId=pinned["schemeId"])
-    assert (out["execConfigId"], out["execConfigSource"]) == (pinned_id, "scheme")
+    out = await _candidates(client, h, sid, schemeId=pinned["schemeId"],
+                            execConfigId=pinned_id)
+    assert (out["execConfigId"], out["execConfigSource"]) == (pinned_id, "personal")
     assert _problems(out)[OTHER] == "not_circled"
 
     out = await _candidates(client, h, sid, schemeId=pinned["schemeId"],

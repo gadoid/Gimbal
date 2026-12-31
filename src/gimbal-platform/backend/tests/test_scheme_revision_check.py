@@ -70,8 +70,7 @@ async def _save_default(client, h: dict, sid: str) -> tuple[dict, dict]:
     r = await client.put(
         f"/api/scenarios/{sid}/run-schemes/{before['schemeId']}", headers=h,
         json={"name": before["name"], "dataSetSelection": [],
-              "injectionEntryIds": [],
-              "serviceBindings": {SVC: {"alias": "t24-a"}}, "options": {
+              "injectionEntryIds": [], "options": {
                   "step_from": None, "step_to": None,
                   "n_runs": 1, "parallel": 1, "subscribe": None}})
     assert r.status_code == 200, r.text
@@ -81,7 +80,7 @@ async def _save_default(client, h: dict, sid: str) -> tuple[dict, dict]:
 async def _mk_custom(client, h: dict, sid: str, name: str = "自建方案") -> dict:
     r = await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h, json={
         "name": name, "dataSetSelection": [], "injectionEntryIds": [],
-        "serviceBindings": {SVC: {"alias": "t24-a"}}, "options": {
+        "options": {
             "step_from": None, "step_to": None,
             "n_runs": 1, "parallel": 1, "subscribe": None}})
     assert r.status_code == 201, r.text
@@ -124,9 +123,12 @@ async def test_precheck_reports_revision_conflict(
     assert not err.get("schemeRecreated")
 
     ok = await _precheck_item(client, h, {
-        "scenarioId": sid, "schemeId": scheme_id, **new})
+        "scenarioId": sid, "schemeId": scheme_id, **new,
+        "serviceBindings": {SVC: {"alias": "t24-a"}}})
     assert ok["schemeValid"] is True and ok.get("contextError") is None, ok
-    compat = await _precheck_item(client, h, {"scenarioId": sid, "schemeId": scheme_id})
+    compat = await _precheck_item(client, h, {
+        "scenarioId": sid, "schemeId": scheme_id,
+        "serviceBindings": {SVC: {"alias": "t24-a"}}})
     assert compat["schemeValid"] is True, compat
 
 
@@ -186,9 +188,12 @@ async def test_resource_version_rejects_config_changed_after_precheck(
             await _wait_terminal(r.json()["executionId"])
 
 
-async def test_resource_version_rejects_combo_rebinding(
+async def test_resource_version_combo_segment_retired(
     client, plate_mock: PlateMock,  # noqa: F811
 ):
+    """批 2(0086):方案直绑组合退役 —— 版本串的组合段随垫底组合消失;
+    组合条目改动不再影响方案的 resourceVersion(执行配置引用的组合走
+    配置行指纹,另一条测试管)。"""
     from .helpers import default_space_id
     from .test_upc_m2_domain import _mk_scheme
 
@@ -200,17 +205,19 @@ async def test_resource_version_rejects_combo_rebinding(
         "name": "测试组合", "entries": [{"service": SVC, "alias": "t24-a"}]})
     assert r.status_code == 201, r.text
     combo_id = r.json()["id"]
-    scheme = await _mk_scheme(client, h, sid, "组合方案", combo_id=combo_id)
-    item = {"scenarioId": sid, "schemeId": scheme}
+    scheme = await _mk_scheme(client, h, sid, "组合方案")
+    item = {"scenarioId": sid, "schemeId": scheme,
+            "serviceBindings": {SVC: {"alias": "t24-a"}}}
     before = await _precheck_item(client, h, item)
     assert before["schemeValid"], before
     r = await client.patch(f"{path}/{combo_id}", headers=h, json={
         "entries": [{"service": SVC, "alias": "t24-b"}]})
     assert r.status_code == 200, r.text
-    assert r.json()["schemes"][0]["comboId"] == combo_id
-    r = await client.post("/api/runs", headers=h, json=_run_payload(
-        **item, dataSetIds=[], expectedResourceVersion=before["resourceVersion"]))
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "run_resources_changed", r.text
+    after = await _precheck_item(client, h, item)
+    assert after["schemeValid"], after
+    # 方案不再引用组合:版本串的组合段恒 -,组合改动不动它
+    assert before["resourceVersion"] == after["resourceVersion"]
+    assert after["resourceVersion"].split("/")[1] == "-"
 
 
 async def _executions_of(sid: str) -> int:
@@ -225,45 +232,27 @@ async def _executions_of(sid: str) -> int:
 async def test_resource_version_unchanged_passes_and_rejection_starts_nothing(
     client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
 ):
-    """带 resourceVersion 发起不是「带了就被拒」(第三十一轮评审补的缺口用例):
-    重检拿到新的版本串、资源没再动 → 照常发起;被拒的那一次拒在副作用之前
-    —— 不派发、不建执行行。版本串点名组合:重绑后那一段换了。"""
-    from .helpers import default_space_id
+    """带 resourceVersion 发起不是「带了就被拒」(第三十一轮评审补的缺口用例,
+    批 2 改口径):重检拿到新的版本串、资源没再动 → 照常发起。原「组合重绑
+    换段 → 拒」随方案直绑组合退役(版本串组合段恒 -;执行配置段的拒收
+    由 test_resource_version_rejects_config_named_only_at_dispatch 钉)。"""
     from .test_upc_m2_domain import _mk_scheme
 
-    h, uid, sid, _, _env = await _t24_pair(client, "rv_combo_ok", "sc-rv-combo-ok")
-    async with db_module.SessionLocal() as db:
-        space = await default_space_id(db, uid)
-    path = f"/api/projects/{space}/account-combos"
-    r = await client.post(path, headers=h, json={
-        "name": "测试组合", "entries": [{"service": SVC, "alias": "t24-a"}]})
-    assert r.status_code == 201, r.text
-    combo_id = r.json()["id"]
-    scheme = await _mk_scheme(client, h, sid, "组合方案", combo_id=combo_id)
-    item = {"scenarioId": sid, "schemeId": scheme}
+    h, _uid, sid, _, _env = await _t24_pair(client, "rv_combo_ok", "sc-rv-combo-ok")
+    scheme = await _mk_scheme(client, h, sid, "组合方案")
+    item = {"scenarioId": sid, "schemeId": scheme,
+            "serviceBindings": {SVC: {"alias": "t24-a"}}}
     before = await _precheck_item(client, h, item)
     assert before["schemeValid"], before
-    r = await client.patch(f"{path}/{combo_id}", headers=h, json={
-        "entries": [{"service": SVC, "alias": "t24-b"}]})
-    assert r.status_code == 200, r.text
-    after = await _precheck_item(client, h, item)
-    assert after["schemeValid"], after
-    assert before["resourceVersion"] != after["resourceVersion"]
-    assert (before["resourceVersion"].split("/")[1]
-            != after["resourceVersion"].split("/")[1])
 
+    # 资源没再动:重检的版本串照常发起(批 2 起组合段恒 -,不变即通过)
     cap = await _capture_fanout(monkeypatch)
     n0 = await _executions_of(sid)
     r = await client.post("/api/runs", headers=h, json=_run_payload(
         **item, dataSetIds=[], expectedResourceVersion=before["resourceVersion"]))
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "run_resources_changed", r.text
-    assert cap == []                                   # 没走到派发
-    assert await _executions_of(sid) == n0             # 没建执行行
-
-    r = await client.post("/api/runs", headers=h, json=_run_payload(
-        **item, dataSetIds=[], expectedResourceVersion=after["resourceVersion"]))
     assert r.status_code == 201, r.text
     await _wait_terminal(r.json()["executionId"])
+    assert cap
     assert await _executions_of(sid) == n0 + 1
 
 
@@ -448,7 +437,8 @@ async def test_recreated_scheme_with_same_id_and_revision_is_rejected(
 
     # 旧客户端两样都不带 = 不校验:重建的那个方案本身可跑
     ok = await _precheck_item(client, h, {
-        "scenarioId": sid, "schemeId": old["schemeId"]})
+        "scenarioId": sid, "schemeId": old["schemeId"],
+        "serviceBindings": {SVC: {"alias": "t24-a"}}})
     assert ok["schemeValid"] is True, ok
 
 

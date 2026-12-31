@@ -168,8 +168,7 @@ async def test_disposal_purge_cleans_history_ledger_rows(
     async with db_module.SessionLocal() as s:
         _home = await default_space_id(s, victim["id"])
         await s.execute(_t(
-            "SET CONSTRAINTS fk_scheme_scenario_zone, "
-            "fk_scheme_combo_zone DEFERRED"))
+            "SET CONSTRAINTS fk_scheme_scenario_zone DEFERRED"))
         await s.execute(sa_update(ComposerScenario).where(
             ComposerScenario.scenario_id == "sc-lgd"
         ).values(owner_id=victim["id"], owner_name="lgd_victim",
@@ -266,7 +265,7 @@ async def test_scheme_put_expected_revision_cas(client: AsyncClient):
                           json={"name": "CAS方案", "isDefault": False,
                                 "dataSetSelection": [],
                                 "injectionEntryIds": [],
-                                "serviceBindings": {}, "options": {
+                                "options": {
                                     "step_from": None, "step_to": None,
                                     "n_runs": 1, "parallel": 1,
                                     "subscribe": None}})
@@ -281,7 +280,7 @@ async def test_scheme_put_expected_revision_cas(client: AsyncClient):
                                "expectedRevision": rev + 5,
                                "dataSetSelection": [],
                                "injectionEntryIds": [],
-                               "serviceBindings": {}, "options": {
+                                "options": {
                                    "step_from": None, "step_to": None,
                                    "n_runs": 1, "parallel": 1,
                                    "subscribe": None}})
@@ -295,7 +294,7 @@ async def test_scheme_put_expected_revision_cas(client: AsyncClient):
                                "expectedRevision": rev,
                                "dataSetSelection": [],
                                "injectionEntryIds": [],
-                               "serviceBindings": {}, "options": {
+                                "options": {
                                    "step_from": None, "step_to": None,
                                    "n_runs": 1, "parallel": 1,
                                    "subscribe": None}})

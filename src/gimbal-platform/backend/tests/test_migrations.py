@@ -2766,3 +2766,122 @@ def test_0073_execution_platform_upgrade():
                 c.rollback()
         finally:
             _eng.dispose()
+
+
+def test_0086_drop_scheme_legacy_bindings():
+    """剥离兼容层批 2(0086)升级腿:方案旧绑定三件套退役 ——
+    ``account_combo_id`` / ``exec_config_id`` 列 + FK + 索引 + 旧
+    ``ck_scheme_combo_repair`` CHECK 约束一并摘除,payload 的
+    ``serviceBindings`` 键剥掉。存量防护:三类绑定非零 → 迁移中止并报数
+    (两台开发库均为零,:8188 部署前先跑盘点脚本确认)。"""
+    from alembic import command as _command
+    from sqlalchemy import create_engine as _create_engine
+    from sqlalchemy import inspect as _inspect
+    from sqlalchemy import text as _text
+    from sqlalchemy.exc import IntegrityError as _IntegrityError
+
+    with temp_schema() as (_schema, sync_url):
+        _upgrade_to(sync_url, "0085_integration_consent_blocks")
+        # 造一行带三类绑定的方案:迁移必须拒(存量防护)
+        _eng = _create_engine(sync_url)
+        try:
+            with _eng.begin() as c:
+                c.execute(_text(
+                    "INSERT INTO users (username, display_name,"
+                    " password_hash, role, is_active, is_system)"
+                    " VALUES ('u86', 'U86', 'x', 'user', true, false)"
+                    " RETURNING id"))
+                uid = c.execute(_text(
+                    "SELECT id FROM users WHERE username = 'u86'")).scalar_one()
+                c.execute(_text(
+                    "INSERT INTO projects (name, kind, description,"
+                    " status, created_at)"
+                    " VALUES ('p86', 'normal', '', 'active', now())"
+                    " RETURNING id"))
+                pid = c.execute(_text(
+                    "SELECT id FROM projects WHERE name = 'p86'")).scalar_one()
+                # §4:非系统用户须至少一个默认私有空间
+                c.execute(_text(
+                    "INSERT INTO projects (name, kind, is_default,"
+                    " owner_id, status, created_at)"
+                    " VALUES ('p86-home', 'private', true, :uid,"
+                    " 'active', now())"),
+                    {"uid": uid})
+                # §20 延迟约束:活跃普通项目须至少一名有效 admin
+                c.execute(_text(
+                    "INSERT INTO project_members (project_id, user_id,"
+                    " role) VALUES (:pid, :uid, 'admin')"),
+                    {"pid": pid, "uid": uid})
+                # name 是生成列(payload->>meta.name),不显式给
+                c.execute(_text(
+                    "INSERT INTO composer_scenarios (scenario_id, project_id,"
+                    " owner_name, payload, created_at)"
+                    " VALUES ('sc-86', :pid, 'S86',"
+                    " '{\"meta\":{\"name\":\"S86\"}}'::jsonb, now())"),
+                    {"pid": pid})
+                c.execute(_text("""
+                    INSERT INTO exec_configs (project_id, name, is_default,
+                                              payload, revision)
+                    VALUES (:pid, 'c86', false, '{}'::jsonb, 1)
+                    RETURNING id
+                """), {"pid": pid})
+                cid = c.execute(_text(
+                    "SELECT id FROM exec_configs WHERE name = 'c86'"
+                )).scalar_one()
+                c.execute(_text("""
+                    INSERT INTO composer_run_schemes
+                      (scheme_id, project_id, scenario_id, name, is_default,
+                       payload, exec_config_id, account_combo_id)
+                    VALUES ('rs-86', :pid, 'sc-86', 'n', false,
+                            '{"serviceBindings": {"svc": {"alias": "a"}}}'::jsonb,
+                            :cid, NULL)
+                """), {"pid": pid, "cid": cid})
+        finally:
+            _eng.dispose()
+
+        import pytest as _pytest  # 批 2:函数内独立引入
+        with _pytest.raises(RuntimeError, match="exec_config_id"):
+            _command.upgrade(_cfg(sync_url), "head")
+
+        # 清掉存量绑定(应用面该做的事)→ 升级成功,三件套真实退役
+        _eng = _create_engine(sync_url)
+        try:
+            with _eng.begin() as c:
+                c.execute(_text(
+                    "UPDATE composer_run_schemes SET exec_config_id = NULL"
+                    " WHERE scheme_id = 'rs-86'"))
+                c.execute(_text(
+                    "UPDATE composer_run_schemes SET payload ="
+                    " payload - 'serviceBindings' WHERE scheme_id = 'rs-86'"))
+        finally:
+            _eng.dispose()
+        _command.upgrade(_cfg(sync_url), "head")
+        _eng = _create_engine(sync_url)
+        try:
+            insp = _inspect(_eng)
+            rs_cols = {c["name"] for c in insp.get_columns("composer_run_schemes")}
+            rs_fks = {fk["name"] for fk in
+                      insp.get_foreign_keys("composer_run_schemes")}
+            rs_ix = {i["name"] for i in
+                     insp.get_indexes("composer_run_schemes")}
+            assert "account_combo_id" not in rs_cols
+            assert "exec_config_id" not in rs_cols
+            assert "fk_scheme_combo_zone" not in rs_fks
+            assert "fk_scheme_exec_config" not in rs_fks
+            assert "ix_scheme_combo_zone" not in rs_ix
+            assert "ix_scheme_exec_config" not in rs_ix
+            with _eng.connect() as c:
+                # payload 的 serviceBindings 键剥掉;修复状态自洽
+                row = c.execute(_text(
+                    "SELECT payload ? 'serviceBindings', repair_status,"
+                    " repair_reason FROM composer_run_schemes"
+                    " WHERE scheme_id = 'rs-86'")).one()
+                assert row == (False, "ready", None)
+                # 新 CHECK:blocked 仍须带原因(历史成因清掉了,但形状约束在)
+                with _pytest.raises(_IntegrityError):
+                    c.execute(_text(
+                        "UPDATE composer_run_schemes SET repair_status"
+                        " = 'blocked' WHERE scheme_id = 'rs-86'"))
+                    _eng.commit()
+        finally:
+            _eng.dispose()

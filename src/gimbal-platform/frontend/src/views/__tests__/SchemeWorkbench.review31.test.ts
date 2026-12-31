@@ -1,5 +1,6 @@
 /**
- * SchemeWorkbench — 保存 / 修复在途锁住编辑区(第三十一轮评审整改,2026-12-25)。
+ * SchemeWorkbench — 保存在途锁住编辑区(第三十一轮评审整改,2026-12-25;
+ * 修复在途随方案修复命令退役,批 2/0086)。
  *
  * 回包后草稿按新行重快照(watch(selected) + saveScheme 收尾):请求在途期间
  * 敲进去的值会被静默回滚,草稿还标成「已保存」、保存键回到禁用 —— 修复横幅
@@ -52,20 +53,15 @@ const OPTS = { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe
 
 const DEFAULT: SchemeV2 = {
   schemeId: 'rs-001', schemeUid: 'u-1', name: '默认方案', isDefault: true, revision: 3,
-  repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
-  options: OPTS, compatKind: 'new', compatReasons: [],
+  repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [],
+  options: OPTS,
 }
 /** 「冒烟」自带服务绑定 = 旧兼容方案(改造计划 S10 的分类;S11 起修复入口只对旧方案出) */
 const A: SchemeV2 = {
   schemeId: 'rs-002', schemeUid: 'u-2', name: '冒烟', isDefault: false, revision: 7,
   repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [],
-  serviceBindings: { 'svc-a': { alias: 'a-uat' } }, options: OPTS,
-  compatKind: 'compat', compatReasons: ['bindings'],
+  options: OPTS,
 }
-const BLOCKED: SchemeV2 = {
-  ...A, repairStatus: 'blocked', repairReason: 'combo_cross_zone', compatReasons: ['bindings', 'blocked'],
-}
-const READY: SchemeV2 = { ...BLOCKED, repairStatus: 'ready', repairReason: null, revision: 8, compatReasons: ['bindings'] }
 
 const PARTICIPANTS: ScenarioParticipant[] = [
   { key: 'auditor', display: '审核人', services: { 'svc-a': 'auditor' } },
@@ -178,28 +174,6 @@ describe('SchemeWorkbench — 保存 / 修复在途锁住编辑区(第三十一�
     expect(nrunsValue(w)).toBe('3')
     expect(parallelValue(w)).toBe('1')            // 在途期间敲不进去,自然没有被回滚的输入
     expect(saveDisabled(w), '草稿干净:保存键禁用').toBe(true)
-    w.unmount()
-  })
-
-  it('修复(换绑组合)请求在途:同样禁用;回包后放开', async () => {
-    let resolveRepair!: (v: SchemeV2) => void
-    vi.spyOn(api, 'rebindSchemeCombo').mockImplementation(
-      () => new Promise<SchemeV2>((res) => { resolveRepair = res }))
-    const w = await mountWb({ schemes: [DEFAULT, BLOCKED], schemesLater: [DEFAULT, READY] })
-
-    // 待修复方案也能编辑运行参数;横幅只管自己
-    expect(parallelDisabled(w)).toBe(false)
-    await w.find(tid('scheme-repair-pick')).setValue('1')
-    await w.find(tid('scheme-repair-rebind')).trigger('click')
-    expect(w.find(tid('scheme-repair-rebind')).text()).toContain('处理中')
-    expect(parallelDisabled(w), '修复在途:编辑区禁用').toBe(true)
-    expect(nrunsDisabled(w)).toBe(true)
-
-    resolveRepair(READY)
-    await settle()
-
-    expect(parallelDisabled(w)).toBe(false)
-    expect(parallelValue(w)).toBe('1')
     w.unmount()
   })
 

@@ -60,7 +60,7 @@ async def test_create_and_name_conflict(client):
     async with SessionLocal() as db:
         made = await scheme_store.create_scheme(db, sid, name="冒烟",
             payload={"dataSetSelection": [], "injectionEntryIds": [],
-                     "serviceBindings": {}, "options": {"step_from": None, "step_to": None, "n_runs": 2, "parallel": 1, "subscribe": None}})
+                     "options": {"step_from": None, "step_to": None, "n_runs": 2, "parallel": 1, "subscribe": None}})
         assert made["name"] == "冒烟" and ((made.get("options") or {}).get("n_runs")) == 2
         with pytest.raises(ValueError, match="name_conflict"):
             await scheme_store.create_scheme(db, sid, name="冒烟", payload={})
@@ -79,11 +79,13 @@ async def test_update_default_locks_name_and_clears_injection(client):
         got = await scheme_store.update_scheme(db, sid, d["schemeId"],
             name="改名应被忽略",
             payload={"dataSetSelection": [{"datasetId": "ds-001", "rowIndexes": [0]}],
-                     "injectionEntryIds": ["inj-1"], "serviceBindings": {"svc": {"alias": "svc-a"}},
+                     "injectionEntryIds": ["inj-1"],
+                     # 批 2(0086):serviceBindings 键退役,写了也不再投影
+                     "serviceBindings": {"svc": {"alias": "svc-a"}},
                      "options": {"step_from": None, "step_to": 2, "n_runs": 3, "parallel": 2, "subscribe": None}})
         assert got["name"] == scheme_store.DEFAULT_SCHEME_NAME
         assert got["dataSetSelection"] == [] and got["injectionEntryIds"] == []
-        assert got["serviceBindings"] == {"svc": {"alias": "svc-a"}} and ((got.get("options") or {}).get("n_runs")) == 3
+        assert "serviceBindings" not in got and ((got.get("options") or {}).get("n_runs")) == 3
 
 
 async def test_delete_default_protected(client):
@@ -99,7 +101,7 @@ async def test_delete_default_protected(client):
 
 def _scheme_body(name: str, **over) -> dict:
     b = {"name": name, "dataSetSelection": [], "injectionEntryIds": [],
-         "serviceBindings": {}, "options": {"step_from": None, "step_to": None, "n_runs": 1, "parallel": 1, "subscribe": None}}
+         "options": {"step_from": None, "step_to": None, "n_runs": 1, "parallel": 1, "subscribe": None}}
     b.update(over)
     return b
 

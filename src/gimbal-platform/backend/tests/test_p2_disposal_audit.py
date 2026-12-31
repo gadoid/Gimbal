@@ -41,8 +41,7 @@ async def test_disposal_publicize(client):
         # 方案随迁,延迟复合 FK)
         _home = await default_space_id(s, victim["id"])
         await s.execute(_t(
-            "SET CONSTRAINTS fk_scheme_scenario_zone, "
-            "fk_scheme_combo_zone DEFERRED"))
+            "SET CONSTRAINTS fk_scheme_scenario_zone DEFERRED"))
         await s.execute(update(ComposerScenario)
                         .where(ComposerScenario.scenario_id == "sc-p2-pub")
                         .values(owner_id=victim["id"], owner_name="p2_pub_victim",
@@ -94,8 +93,7 @@ async def test_disposal_transfer(client):
         from tests.helpers import default_space_id
         _home = await default_space_id(s, victim["id"])
         await s.execute(_t(
-            "SET CONSTRAINTS fk_scheme_scenario_zone, "
-            "fk_scheme_combo_zone DEFERRED"))
+            "SET CONSTRAINTS fk_scheme_scenario_zone DEFERRED"))
         await s.execute(update(ComposerScenario)
                         .where(ComposerScenario.scenario_id == "sc-p2-t")
                         .values(owner_id=victim["id"], owner_name="p2_t_victim",
@@ -147,8 +145,7 @@ async def test_disposal_purge(client):
         from tests.helpers import default_space_id
         _home = await default_space_id(s, victim["id"])
         await s.execute(_t(
-            "SET CONSTRAINTS fk_scheme_scenario_zone, "
-            "fk_scheme_combo_zone DEFERRED"))
+            "SET CONSTRAINTS fk_scheme_scenario_zone DEFERRED"))
         await s.execute(update(ComposerScenario)
                         .where(ComposerScenario.scenario_id == "sc-p2-purge")
                         .values(owner_id=victim["id"], project_id=_home))
@@ -219,8 +216,8 @@ async def _seed_combo_bound_scheme(client, admin, victim, tag: str):
     from app.models.account_combo import AccountCombo
     from app.models.composer_run_scheme import ComposerRunScheme
     from app.models.composer_scenario import ComposerScenario
+    from sqlalchemy import select, update
     from sqlalchemy import text as _t
-    from sqlalchemy import update
 
     from tests.conftest import seed_identity_fixture
     from tests.helpers import default_space_id
@@ -241,23 +238,33 @@ async def _seed_combo_bound_scheme(client, admin, victim, tag: str):
             {"service": "fin-service", "alias": f"p2-h2-{tag}"}]})
     ).json()["id"]
     await _mk_scenario(client, admin, sid)
+    # 批 2(0086):方案不再绑组合 —— 建 pure 方案,测试形态 blocked
+    # 直接经 mark_blocked 注入(生产成因已随列消亡)
     r = await client.post(f"/api/scenarios/{sid}/run-schemes",
                           headers=admin,
                           json={"name": f"绑定方案{tag}", "isDefault": False,
-                                "accountComboId": combo_id,
                                 "dataSetSelection": [],
                                 "injectionEntryIds": [],
-                                "serviceBindings": {}, "options": {
+                                "options": {
                                     "step_from": None, "step_to": None,
                                     "n_runs": 1, "parallel": 1,
                                     "subscribe": None}})
     assert r.status_code == 201, r.text
+    from app.services import scheme_repair as _repair
+
+    async with db_module.SessionLocal() as s:
+        row = (await s.execute(select(ComposerRunScheme).where(
+            ComposerRunScheme.scenario_id == sid,
+            ComposerRunScheme.name == f"绑定方案{tag}"))).scalar_one()
+        await _repair.mark_blocked(
+            s, row, reason="combo_missing", action="import.blocked",
+            actor_id=uid, actor_name="seed")
+        await s.commit()
 
     async with db_module.SessionLocal() as s:
         _home = await default_space_id(s, victim["id"])
         await s.execute(_t(
-            "SET CONSTRAINTS fk_scheme_scenario_zone, "
-            "fk_scheme_combo_zone DEFERRED"))
+            "SET CONSTRAINTS fk_scheme_scenario_zone DEFERRED"))
         await s.execute(update(ComposerScenario).where(
             ComposerScenario.scenario_id == sid
         ).values(owner_id=victim["id"], owner_name=victim["username"],
@@ -273,9 +280,9 @@ async def _seed_combo_bound_scheme(client, admin, victim, tag: str):
 
 
 async def test_disposal_severs_combo_bindings(client):
-    """评审 H2 收口:绑定组合的方案随处置迁出私有空间时,组合绑定解离
-    为 blocked(combo_missing)—— 不再撞 fk_scheme_combo_zone 让删号
-    500;组合本身随私有容器处置消失;publicize 与 transfer 两分支。"""
+    """评审 H2 收口(批 2 改口径):绑定组合的方案随处置迁出私有空间时
+    的解离已退役(方案不绑组合);blocked 形态原样随迁,组合本身随私有
+    容器处置消失;publicize 与 transfer 两分支照旧。"""
     from app.core import db as db_module
     from app.models.account_combo import AccountCombo
     from app.models.composer_run_scheme import ComposerRunScheme
@@ -298,9 +305,9 @@ async def test_disposal_severs_combo_bindings(client):
         rows = (await s.execute(select(ComposerRunScheme).where(
             ComposerRunScheme.scenario_id == sid))).scalars().all()
         row = next(x for x in rows if x.name == "绑定方案pub")
+        # 批 2:处置不再解离(无绑定可解);blocked 形态原样迁移
         assert row.repair_status == "blocked"
         assert row.repair_reason == "combo_missing"
-        assert row.account_combo_id is None
         assert (await s.execute(select(AccountCombo).where(
             AccountCombo.project_id == scen.project_id))).scalars().all() == []
 
@@ -324,7 +331,6 @@ async def test_disposal_severs_combo_bindings(client):
         row2 = next(x for x in rows2 if x.name == "绑定方案tr")
         assert row2.repair_status == "blocked"
         assert row2.repair_reason == "combo_missing"
-        assert row2.account_combo_id is None
         assert (await s.execute(select(AccountCombo).where(
             AccountCombo.project_id == _keeper_space
         ))).scalars().all() == []

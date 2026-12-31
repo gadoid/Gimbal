@@ -529,9 +529,9 @@ async def _precheck_one(
         # 改造计划 S15:批量发起的入口闸 —— 本项目没开放(或已关闭)403,与 v2
         # 那道同一码(点名 scheme_batch);不悄悄退成单条预检
         require_entry(ENTRY_SCHEME_BATCH, scen.project_id)
-        if scheme is None or scheme_store.compat_kind(scheme)[0] != scheme_store.COMPAT_NEW:
+        if scheme is None:
             return _unrunnable(item, context_error={
-                "code": "scheme_batch_incompatible", "message": "旧兼容方案请单独运行"})
+                "code": "scheme_batch_incompatible", "message": "方案不存在或已删除"})
         if user is None or not await can_run_scenario(
                 db, user, scenario_id=scen.scenario_id,
                 owner_id=scen.owner_id, project_id=scen.project_id):

@@ -51,10 +51,9 @@ async def _seed_scenario_with_scheme(client, h, uid, tag: str):
     qa_id = (await client.post(f"/api/scenarios/{sid}/run-schemes",
                                headers=h,
                                json={"name": "查询方案", "isDefault": False,
-                                     "accountComboId": combo_id,
                                      "dataSetSelection": [],
                                      "injectionEntryIds": [],
-                                     "serviceBindings": {}, "options": {
+                                     "options": {
                                          "step_from": None, "step_to": None,
                                          "n_runs": 1, "parallel": 1,
                                          "subscribe": None}})
@@ -68,10 +67,9 @@ async def _uid(client, h) -> int:
 
 # ── 方案感知 + 组合垫底(查询视角 = 执行视角)────────────────────────
 
-async def test_query_context_scheme_aware_combo_pad(client, monkeypatch):
-    """缺省回落默认方案 → 默认方案无组合无绑定 → effective_alias(svc)
-    兜底别名 = svc(服务键自身);显式 schemeId 指向绑组合方案 →
-    query_alias = 组合条目别名(组合垫底)。"""
+async def test_query_context_scheme_aware_no_pad(client, monkeypatch):
+    """批 2(0086):方案不再持绑定 / 绑组合 —— 取数的绑定底恒空,
+    query_alias 走步骤服务生效别名兜底(svc);显式 schemeId 同款。"""
     from app.services import query_context as qc
 
     _install_plate(monkeypatch, _IDX)
@@ -82,14 +80,14 @@ async def test_query_context_scheme_aware_combo_pad(client, monkeypatch):
 
     async with db_module.SessionLocal() as s:
         user = type("U", (), {"id": uid})()
-        # 缺省(回落默认方案;默认方案无组合)→ 别名兜底 svc
+        # 缺省(回落默认方案)→ 别名兜底 svc
         ctx = await qc.resolve_query_context(
             s, user=user, scenario_id=sid, step_index=0)
         assert ctx.query_alias == "svc"
-        # 显式 schemeId(绑组合方案,payload 绑定空)→ 组合垫底别名
+        # 显式 schemeId(方案无绑定)→ 同款兜底
         ctx2 = await qc.resolve_query_context(
             s, user=user, scenario_id=sid, step_index=0, scheme_id=qa_id)
-        assert ctx2.query_alias == ALIAS
+        assert ctx2.query_alias == "svc"
         assert ctx2.project_id is not None
         await s.rollback()
 
@@ -122,12 +120,12 @@ async def test_query_context_blocked_scheme_rejected(client, monkeypatch):
                          headers=h)
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "scheme_repair_required"
-    # 显式 ready 方案(绑组合)→ 组合垫底别名照常解析
+    # 显式 ready 方案(批 2:无绑定)→ 服务键兜底照常解析
     async with db_module.SessionLocal() as s:
         user = type("U", (), {"id": uid})()
         ctx = await qc.resolve_query_context(
             s, user=user, scenario_id=sid, step_index=0, scheme_id=qa_id)
-        assert ctx.query_alias == ALIAS
+        assert ctx.query_alias == "svc"
         await s.rollback()
 
 
@@ -148,8 +146,8 @@ async def test_query_context_explicit_scheme_strict(client, monkeypatch):
     other_id = (await client.post(
         f"/api/scenarios/{other_sid}/run-schemes", headers=h,
         json={"name": "别家的方案", "isDefault": False,
-              "accountComboId": None, "dataSetSelection": [],
-              "injectionEntryIds": [], "serviceBindings": {}, "options": {
+              "dataSetSelection": [],
+              "injectionEntryIds": [], "options": {
                   "step_from": None, "step_to": None,
                   "n_runs": 1, "parallel": 1, "subscribe": None}}
     )).json()["schemeId"]

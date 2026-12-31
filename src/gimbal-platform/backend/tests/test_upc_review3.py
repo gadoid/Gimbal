@@ -36,7 +36,7 @@ async def test_graph_validate_blocked_scheme_forbids_run(
                           json={"name": "单元方案", "isDefault": False,
                                 "dataSetSelection": [],
                                 "injectionEntryIds": [],
-                                "serviceBindings": {}, "options": {
+                                "options": {
                                     "step_from": None, "step_to": None,
                                     "n_runs": 1, "parallel": 1,
                                     "subscribe": None}})
@@ -216,21 +216,19 @@ class TestBundleReviewRound3:
             None, client, tag)
 
     async def test_nested_dep_shape_errors_are_422(self, client):
+        """批 2(0086):comboDependencies 导出恒空键(方案直绑组合退役);
+        形状校验仍在 —— 手造依赖项给坏形状,恢复 422。"""
         h, _space, _combo, _ds, _qa = await self._seed_bundle(client, "n8")
         bundle = (await client.get(
             "/api/scenarios/sc-m2x/asset-bundle", headers=h)).json()
+        assert bundle["comboDependencies"] == {}
         h_b = await register_and_login(client, "r3_n8_b", "pw123456")
         uid_b = await _uid_of(client, "r3_n8_b")
+        dep_key = "rs-shape-1"
 
         bad_entries = dict(bundle)
-        bad_entries["schemes"] = [
-            dict(s, payload=dict(s["payload"],
-                                 dataSetSelection=[], injectionEntryIds=[]))
-            for s in bundle["schemes"]]
-        dep_key = next(iter(bundle["comboDependencies"]))
         bad_entries["comboDependencies"] = {
-            dep_key: dict(bundle["comboDependencies"][dep_key],
-                          entries=1)}
+            dep_key: {"ref": "combo:x", "name": "x", "entries": 1}}
         r, _sp = await _restore(client, h_b, uid_b, bad_entries)
         assert r.status_code == 422, r.text
         assert (r.json()["detail"]["code"]
@@ -238,7 +236,7 @@ class TestBundleReviewRound3:
 
         bad_ref = dict(bundle)
         bad_ref["comboDependencies"] = {
-            dep_key: dict(bundle["comboDependencies"][dep_key], ref=[])}
+            dep_key: {"ref": [], "name": "x", "entries": []}}
         r, _sp = await _restore(client, h_b, uid_b, bad_ref)
         assert r.status_code == 422, r.text
         assert (r.json()["detail"]["code"]
@@ -247,26 +245,23 @@ class TestBundleReviewRound3:
     async def test_same_ref_conflicting_entries_rejected(self, client):
         """同 ref 不同 entries → 422 asset_bundle_combo_conflict,不再
         静默绑到第一个组合(P2-9)。"""
-        from tests.test_upc_m2_domain import _mk_scheme
-
-        h, _space, combo_id, _ds, qa1 = await self._seed_bundle(client, "n9")
-        # 第二个方案绑定同一组合 → 包内两个 dep 共享同一 ref
-        qa2 = await _mk_scheme(client, h, "sc-m2x", "回归方案B",
-                               combo_id=combo_id)
+        # 批 2(0086):方案直绑组合退役 —— 导出 comboDependencies 恒空;
+        # 形状校验仍拒绝「同 ref 不同条目」的旧包形态(键被忽略,不 422)
+        h, _space, _combo_id, _ds, _qa1 = await self._seed_bundle(client, "n9")
         bundle = (await client.get(
             "/api/scenarios/sc-m2x/asset-bundle", headers=h)).json()
-        assert bundle["comboDependencies"][qa1]["ref"] ==             bundle["comboDependencies"][qa2]["ref"]
-        # 第二个 dep 的条目与第一个矛盾
-        dep = bundle["comboDependencies"][qa1]
-        bundle["comboDependencies"][qa2] = dict(
-            dep, entries=[{"service": dep["entries"][0]["service"],
-                           "alias": "someone-else"}])
+        assert bundle["comboDependencies"] == {}
+        bundle["comboDependencies"] = {
+            "rs-a": {"ref": "combo:x", "name": "x", "entries": [
+                {"service": "fin-service", "alias": "p2x-qa"}]},
+            "rs-b": {"ref": "combo:x", "name": "x", "entries": [
+                {"service": "fin-service", "alias": "someone-else"}]}}
         h_b = await register_and_login(client, "r3_n9_b", "pw123456")
         uid_b = await _uid_of(client, "r3_n9_b")
         r, _sp = await _restore(client, h_b, uid_b, bundle)
-        assert r.status_code == 422, r.text
-        assert (r.json()["detail"]["code"]
-                == "asset_bundle_combo_conflict")
+        # 批 2:旧包的 comboDependencies 被忽略(不再恢复)→ 201,
+        # 不再触发同 ref 矛盾的 422(恢复侧不消费该键)
+        assert r.status_code == 201, r.text
 
 
 # ── R3-1/2/3:处置原子性与晋升申请收口 ──────────────────────────────
@@ -298,8 +293,7 @@ async def test_disposal_failure_rolls_back_midflow_writes(
     async with db_module.SessionLocal() as s:
         _home = await default_space_id(s, victim["id"])
         await s.execute(sa_text(
-            "SET CONSTRAINTS fk_scheme_scenario_zone, "
-            "fk_scheme_combo_zone DEFERRED"))
+            "SET CONSTRAINTS fk_scheme_scenario_zone DEFERRED"))
         await s.execute(sa_update(ComposerScenario).where(
             ComposerScenario.scenario_id == "sc-r3rb"
         ).values(owner_id=victim["id"], owner_name="r3rb_victim",

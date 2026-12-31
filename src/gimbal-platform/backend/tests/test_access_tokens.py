@@ -1037,9 +1037,9 @@ class TestRegisterScopeGate:
         assert r.status_code == 201, r.text
 
     async def test_patch_scheme_out_of_scope_422(self, client):
-        """令牌 PATCH 换超范围方案 → 422(按将生效配方核对,§5.4 保存面)。"""
-        # S6:注入键 = 条目名 —— 方案选 rg-in-wide 即换成范围外条目
-        # (ref=username 锁定 auth-out 账户,与 rg-in 的默认账户区分)
+        """令牌 PATCH 换方案(批 2 改口径):方案不持绑定 —— 换方案不改
+        变范围集;保存闸仍按模板定义(§5.4)与生效配置核对,写面行为
+        (指定/清除/换名)不变。"""
         from app.core.security import fernet_encrypt
         from app.models import AuthAccount, Service
         await seed_alias("rg-in", base_url="https://in.local")
@@ -1051,7 +1051,6 @@ class TestRegisterScopeGate:
             env = (await s.execute(sa.text(
                 "SELECT id FROM environments WHERE is_default = TRUE"
             ))).scalar()
-            # 主档行幂等(seed_alias 已补同款行)
             if (await s.execute(sa.select(Service.id).where(
                     Service.name == "rg-in"))).scalar_one_or_none() is None:
                 s.add(Service(name="rg-in", system="rg-in", kind="plate"))
@@ -1067,18 +1066,15 @@ class TestRegisterScopeGate:
         draft = _draft("sc-rg2", steps=[dict(GET_STEP, call=dict(
             GET_STEP["call"], service="rg-in"))])
         await client.post("/api/scenarios", headers=h, json=draft)
-        # 方案 A:注入 rg-in(默认账户);方案 B:绑定换用 rg-in-wide
-        # (ref 锁定 auth-out 账户)(body 是 RunScheme 平铺形状,serviceBindings 在顶层)
+        # 批 2(0086):方案不收 serviceBindings —— 两个方案都是纯数据
         r = await client.post("/api/scenarios/sc-rg2/run-schemes", headers=h,
-                              json={"name": "ok", "serviceBindings": {}})
+                              json={"name": "ok"})
         assert r.status_code == 201, r.text
         scheme_ok = r.json().get("schemeId") or r.json().get("id")
         r = await client.post("/api/scenarios/sc-rg2/run-schemes", headers=h,
-                              json={"name": "wide", "serviceBindings": {
-                                  "rg-in": {"alias": "rg-in-wide"}}})
+                              json={"name": "wide"})
         assert r.status_code == 201, r.text
         scheme_wide = r.json().get("schemeId") or r.json().get("id")
-        # 令牌范围:条目 rg-in + 账户 auth-in(不含 auth-out 账户)
         uid = await _user_id("rg2")
         async with db_module.SessionLocal() as s:
             from app.models import AuthAccount
@@ -1094,17 +1090,12 @@ class TestRegisterScopeGate:
                                     "triggerCron": "0 3 * * *"})
         assert r.status_code == 201, r.text
         task_id = r.json()["id"]
-        # 换到超范围方案 → 422(缺项 = 条目 rg-in-wide 未授权;
-        # 其 ref 账户在池但不在范围 → deleted=False)
+        # 换方案(无绑定差)→ 200:模板引用 rg-in 仍在范围
         r = await client.patch(f"/api/integration/tasks/{task_id}",
                                headers=_gtk(plain),
                                json={"schemeId": scheme_wide})
-        assert r.status_code == 422, r.text
-        detail = r.json()["detail"]
-        assert detail["code"] == "resource_not_allowed"
-        assert {"kind": "auth", "name": "rg-in-wide",
-                "deleted": False} in detail["missing"]
-        # 换回范围内方案 → 200
+        assert r.status_code == 200, r.text
+        # 换回 → 200
         r = await client.patch(f"/api/integration/tasks/{task_id}",
                                headers=_gtk(plain),
                                json={"schemeId": scheme_ok})

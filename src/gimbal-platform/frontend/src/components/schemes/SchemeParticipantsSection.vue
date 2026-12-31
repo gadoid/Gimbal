@@ -171,7 +171,7 @@ watch(
 
 /** 身份与映射实际来自哪一套:固定了看方案,没固定看预览;还没解析到 = 空 */
 const sourceText = computed(() => execSourceText({
-  pinnedId: props.execChoice ? null : props.scheme.execConfigId ?? null,
+  pinnedId: null,
   effective: effective.value,
   nameOf: props.execConfigNameOf,
 }))

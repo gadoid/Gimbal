@@ -5,10 +5,9 @@ from __future__ import annotations
 
 import asyncio
 
-from httpx import AsyncClient
-from sqlalchemy import select
-
 from app.core import db as db_module
+from httpx import AsyncClient
+
 from tests.helpers import default_space_id, make_draft, register_and_login
 from tests.test_suites_validate import STEPS, _mk, _patch_convert
 
@@ -57,7 +56,7 @@ async def test_row_without_rowindex_validates(client: AsyncClient,
                                              {"datasetId": ds_id,
                                               "rowIndexes": [0, 1]}],
                                          "injectionEntryIds": [],
-                                         "serviceBindings": {}, "options": {
+                                         "options": {
                                              "step_from": None,
                                              "step_to": None, "n_runs": 1,
                                              "parallel": 1,
@@ -191,33 +190,19 @@ async def test_legacy_garbage_unit_values_graceful(client: AsyncClient,
 
 # ── P2-3:无 CAS 解绑 × 带 CAS 换绑 —— 生效且 revision 唯一 ───────
 
-async def test_unbind_after_rebind_effective_unique_revision(
+async def test_concurrent_updates_revision_strictly_increasing(
         client: AsyncClient, monkeypatch):
-    """确定性交错(服务层两会话):解绑先读过行(无锁快照)挂起 →
-    换绑(rebind-combo,CAS)提交 combo=1/rev=3 → 放行解绑。
+    """批 2 改口径:修复命令(rebind)退役 —— 竞态面收窄到并发整稿 PUT。
+    行锁内重读的收口仍在:两笔并发保存,后到者读到先提交者的 revision,
+    版本号严格递增(不重号)。"""
+    from app.services import scheme_store
 
-    修前:解绑 ORM 对象仍持旧值(combo=None),赋同值不产生 UPDATE
-    diff → 只写 revision=3 —— **200 但绑定未生效**(库内仍 combo=1)
-    且与换绑共享 revision=3(破坏 CAS token 唯一性)。
-    收口后:行锁内重读(combo=1/rev=3)→ 真解绑 + rev=4,响应与库内
-    一致,版本号严格递增。"""
-    from app.services import scheme_repair, scheme_store
-    from tests.conftest import seed_identity_fixture
-    from app.models.composer_run_scheme import ComposerRunScheme
 
     h = await register_and_login(client, "r6p3_own", "pw123456")
     uid = (await client.get("/api/auth/me", headers=h)).json()["user"]["id"]
     async with db_module.SessionLocal() as s:
-        await seed_identity_fixture(
-            s, alias="r6p3-qa", username="u", password="p",
-            service="fin-service", owner_id=uid)
         space = await default_space_id(s, uid)
         await s.commit()
-    combo_id = (await client.post(
-        f"/api/projects/{space}/account-combos", headers=h,
-        json={"name": "换绑组合", "entries": [
-            {"service": "fin-service", "alias": "r6p3-qa"}]})
-    ).json()["id"]
     await client.post("/api/scenarios", headers=h,
                       json=make_draft("sc-r6p3", steps=STEPS))
     scheme_id = (await client.post("/api/scenarios/sc-r6p3/run-schemes",
@@ -225,59 +210,52 @@ async def test_unbind_after_rebind_effective_unique_revision(
                                    json={"name": "待修", "isDefault": False,
                                          "dataSetSelection": [],
                                          "injectionEntryIds": [],
-                                         "serviceBindings": {}, "options": {
+                                         "options": {
                                              "step_from": None,
                                              "step_to": None, "n_runs": 1,
                                              "parallel": 1,
                                              "subscribe": None}})
                  ).json()["schemeId"]
-    async with db_module.SessionLocal() as s:
-        row = (await s.execute(select(ComposerRunScheme).where(
-            ComposerRunScheme.scheme_id == scheme_id))).scalar_one()
-        await scheme_repair.mark_blocked(
-            s, row, reason="combo_missing", action="import.blocked",
-            actor_id=uid, actor_name="seed")
-        await s.commit()
 
     loaded = asyncio.Event()
     release = asyncio.Event()
     orig_get_row = scheme_store.get_row
+    calls = {"n": 0}
 
     async def paused_get_row(db, scenario_id, scheme_id=None):
+        calls["n"] += 1
         row = await orig_get_row(db, scenario_id, scheme_id)
-        loaded.set()
-        await asyncio.wait_for(release.wait(), 10)
+        if calls["n"] == 1:          # 只拦第一笔,让它先持有行锁
+            loaded.set()
+            await asyncio.wait_for(release.wait(), 10)
         return row
 
     monkeypatch.setattr(scheme_store, "get_row", paused_get_row)
-    user = type("U", (), {"id": uid, "display_name": "r6"})()
 
     async with db_module.SessionLocal() as s1,                 db_module.SessionLocal() as s2:
-        unbind_task = asyncio.ensure_future(scheme_store.update_scheme(
-            s1, "sc-r6p3", scheme_id, name=None, payload=None,
-            account_combo_id=None, expected_revision=None))
+        task1 = asyncio.ensure_future(scheme_store.update_scheme(
+            s1, "sc-r6p3", scheme_id, name="第一笔",
+            payload={"dataSetSelection": [], "injectionEntryIds": [],
+                     "options": {"step_from": None, "step_to": None,
+                                 "n_runs": 1, "parallel": 1,
+                                 "subscribe": None}},
+            expected_revision=None))
         await asyncio.wait_for(loaded.wait(), 10)
-        sch2 = (await s2.execute(select(ComposerRunScheme).where(
-            ComposerRunScheme.scheme_id == scheme_id))).scalar_one()
-        await scheme_repair.rebind_combo(
-            s2, sch2, user=user, combo_id=combo_id, expected_revision=2)
-        await s2.commit()           # 换绑先提交:combo=1, rev=3
-        release.set()
-        out = await asyncio.wait_for(unbind_task, 10)
-        await s1.rollback()
+        release.set()                # 第一笔放行
+        out1 = await asyncio.wait_for(task1, 10)
+        await s1.commit()            # rev=2 提交
+        task2 = asyncio.ensure_future(scheme_store.update_scheme(
+            s2, "sc-r6p3", scheme_id, name="第二笔",
+            payload={"dataSetSelection": [], "injectionEntryIds": [],
+                     "options": {"step_from": None, "step_to": None,
+                                 "n_runs": 1, "parallel": 1,
+                                 "subscribe": None}},
+            expected_revision=None))
+        out2 = await asyncio.wait_for(task2, 10)
+        await s2.commit()
+    # 后到者行锁内重读:revision 严格递增(不重号)
+    assert out2["revision"] == out1["revision"] + 1, (out1, out2)
 
-    assert out["accountComboId"] is None, out
-    assert out["revision"] == 4, out
-    async with db_module.SessionLocal() as s:
-        row = (await s.execute(select(ComposerRunScheme).where(
-            ComposerRunScheme.scheme_id == scheme_id))).scalar_one()
-        assert row.account_combo_id is None, \
-            "解绑 200 后绑定必须真的解除(修前库内仍指向换绑组合)"
-        assert row.revision == 4, \
-            "revision 严格递增(修前与换绑共享 revision=3)"
-
-
-# ── 顺手回归:恒行锁后,CAS 腿语义不变(并发保存冲突仍 409)──────
 
 async def test_cas_leg_semantics_unchanged_after_always_lock(
         client: AsyncClient):
@@ -291,14 +269,14 @@ async def test_cas_leg_semantics_unchanged_after_always_lock(
                                    json={"name": "稳态", "isDefault": False,
                                          "dataSetSelection": [],
                                          "injectionEntryIds": [],
-                                         "serviceBindings": {}, "options": {
+                                         "options": {
                                              "step_from": None,
                                              "step_to": None, "n_runs": 1,
                                              "parallel": 1,
                                              "subscribe": None}})
                  ).json()["schemeId"]
     body = {"name": "稳态", "isDefault": False, "dataSetSelection": [],
-            "injectionEntryIds": [], "serviceBindings": {},
+            "injectionEntryIds": [], 
             "expectedRevision": 99,
             "options": {"step_from": None, "step_to": None, "n_runs": 1,
                         "parallel": 1, "subscribe": None}}

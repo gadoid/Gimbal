@@ -156,10 +156,12 @@ def test_upgrade_legal_rows_get_project_uid_ready():
 
             with eng.begin() as conn:
                 # 方案数量与默认项保留
+                # 批 2(0086):account_combo_id 列随方案旧绑定退役,
+                # 断言面不再取它(组合为空由列不存在本身保证)
                 rows = conn.execute(text("""
                     SELECT scheme_id, is_default, project_id,
                            scheme_uid IS NOT NULL AS has_uid,
-                           account_combo_id, repair_status, repair_reason,
+                           repair_status, repair_reason,
                            revision, payload
                       FROM composer_run_schemes ORDER BY scheme_id
                 """)).all()
@@ -174,22 +176,22 @@ def test_upgrade_legal_rows_get_project_uid_ready():
                 for r in rows:
                     assert r[2] == scen_pid
                     assert r[3] is True          # scheme_uid 回填且非空
-                    assert r[4] is None          # 组合为空
-                    assert r[5] == "ready"      # §20.5 分类
-                    assert r[6] is None
-                    assert r[7] == 1
+                    assert r[4] == "ready"      # §20.5 分类
+                    assert r[5] is None
+                    assert r[6] == 1
                 # UID 不可复用:两行互不相同
                 uids = {conn.execute(text(
                     f"SELECT scheme_uid FROM composer_run_schemes"
                     f" WHERE scheme_id = '{sid}'")).scalar_one()
                     for sid in ("rs-upg-def", "rs-upg-qa")}
                 assert len(uids) == 2
-                # 选择与默认项内容原样(§20.5「保留选择与默认项」)
-                qa = by_sid["rs-upg-qa"][8]
+                # 选择与默认项内容原样(§20.5「保留选择与默认项」;
+                # 列面少取一维后 payload 下标 7)
+                qa = by_sid["rs-upg-qa"][7]
                 assert qa["dataSetSelection"] == [
                     {"datasetId": "ds-upg", "rowIndexes": [0]}]
                 assert qa["injectionEntryIds"] == ["assert-1"]
-                defn = by_sid["rs-upg-def"][8]
+                defn = by_sid["rs-upg-def"][7]
                 assert defn["dataSetSelection"] == []
         finally:
             eng.dispose()

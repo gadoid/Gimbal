@@ -52,8 +52,8 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, \
-    Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import Path as PathParam
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -63,7 +63,6 @@ from ..authz.gates import require_project, require_project_write
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.account_combo import COMBO_KINDS, AccountCombo
-from ..models.composer_run_scheme import ComposerRunScheme
 from ..models.project import Project
 from ..policies import capability_enabled
 from ..services import account_combo as combo_svc
@@ -318,15 +317,10 @@ async def list_account_combos(
     combos = (await db.execute(
         stmt.order_by(AccountCombo.is_default.desc(), AccountCombo.name)
     )).scalars().all()
-    # 引用计数批量(显式列 SQL 聚合;引用统计不扫 payload)
-    from sqlalchemy import func
-
+    # 引用计数批量(方案直绑已随批 2 退役 —— schemeCounts 恒 0;保留
+    # 键位,前端读面形状不变;执行配置的引用计数照常聚合)
     ids = [c.id for c in combos]
-    counts = dict((await db.execute(
-        select(ComposerRunScheme.account_combo_id, func.count())
-        .where(ComposerRunScheme.account_combo_id.in_(ids or [0]))
-        .group_by(ComposerRunScheme.account_combo_id)
-    )).all())
+    counts = {}
     cfg_counts = await combo_svc.config_reference_counts(db, ids)
     # 行能力位(切片 2b):批量求值;位随行下发,前端不再按项目角色推断
     from ..services import row_caps

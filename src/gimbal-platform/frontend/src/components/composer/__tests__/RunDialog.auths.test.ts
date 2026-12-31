@@ -7,8 +7,8 @@
  * - 无同基候选 → 静默说明代替下拉(用服务键本身),不再有 URL 输入
  * - confirm 携带 serviceBindings = {svc:{alias}}(空绑定条目剔除)
  * - 选中的别名已从注册表删除 → 行标红警示(degraded),不阻塞运行
- * - 另存为方案快照绑定与 confirm 同口径
- * - 默认方案态绑定初始预填来自默认方案存量(工作台可配)
+ * - 另存为方案快照不带绑定(批 2 起方案不自带绑定;绑定是请求级的)
+ * - 默认方案态绑定初始恒空对象(批 2 起默认方案不再自带绑定)
  */
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -35,7 +35,7 @@ function seedAliases(rows: ServiceAliasRow[]) {
 /** 默认方案绑定存量为空 = 纯「用服务键本身」初始态 */
 const DEFAULT_SCHEME: SchemeV2 = {
   schemeId: 'rs-def', name: '默认方案', isDefault: true,
-  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+  dataSetSelection: [], injectionEntryIds: [],
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
 }
 
@@ -112,36 +112,32 @@ describe('confirm 下发 {svc:{alias}}(M2a S6)', () => {
     expect(opts.serviceBindings).toEqual({ fin: { alias: 'fin-maker' } })
   })
 
-  it('另存快照绑定与 confirm 同口径:空选择不入快照,显式选择才入', async () => {
+  it('另存快照不带绑定(批 2:方案不自带绑定;右栏的临时改绑是请求级的)', async () => {
     seedAliases([aliasRow('fin', 'fin'), aliasRow('fin-maker', 'fin', 'maker')])
     const w = mountDlg()
     await flushPromises()
+    await w.find('[data-testid="binding-alias"]').setValue('fin-maker')  // 右栏显式改绑
     await w.find('[data-testid="scheme-name-input"]').setValue('快照口径')
     await w.find('[data-testid="save-as-scheme"]').trigger('click')
-    let s = w.emitted('saveAsScheme')![0][0] as {
+    const s = w.emitted('saveAsScheme')![0][0] as {
       serviceBindings?: Record<string, { alias?: string }>
+      options?: Record<string, unknown>
     }
-    expect(s.serviceBindings).toEqual({})               // 全部「用服务键本身」→ 空快照
-
-    await w.find('[data-testid="binding-alias"]').setValue('fin-maker')
-    await w.find('[data-testid="save-as-scheme"]').trigger('click')
-    s = w.emitted('saveAsScheme')![1][0] as typeof s
-    expect(s.serviceBindings).toEqual({ fin: { alias: 'fin-maker' } })
+    expect(s.serviceBindings).toBeUndefined()           // 绑定不进方案体(创建面 422)
+    expect(s.options).toEqual(expect.objectContaining({ n_runs: 1, parallel: 1 }))
   })
 })
 
-describe('默认方案存量绑定预填 + 降级(M2a S6)', () => {
-  it('工作台配置的默认方案绑定 → alias 预填回显,confirm 原样下发', async () => {
+describe('默认方案态绑定初始恒空(批 2 起方案不自带绑定)', () => {
+  it('工作台再无默认方案存量可回填:右栏从空开始;选中别名已删也只发生在本次会话', async () => {
     seedAliases([aliasRow('fin', 'fin'), aliasRow('fin-maker', 'fin', 'maker')])
-    const w = mountDlg({
-      schemes: [{
-        ...DEFAULT_SCHEME,
-        serviceBindings: { fin: { alias: 'fin-maker' } },
-      }],
-    })
+    const w = mountDlg()
     await flushPromises()
     const sel = w.find('[data-testid="binding-alias"]')
-    expect((sel.element as HTMLSelectElement).value).toBe('fin-maker')
+    // 初始 = 空选择(用服务键本身):方案不再自带绑定
+    expect((sel.element as HTMLSelectElement).value).toBe('')
+    // 选了再 confirm:显式绑定随请求下发(请求级语义)
+    await sel.setValue('fin-maker')
     await w.find('[data-testid="run-confirm"]').trigger('click')
     const opts = (w.emitted('confirm')![0] as unknown[])[1] as {
       serviceBindings?: Record<string, { alias?: string }>
@@ -149,44 +145,21 @@ describe('默认方案存量绑定预填 + 降级(M2a S6)', () => {
     expect(opts.serviceBindings).toEqual({ fin: { alias: 'fin-maker' } })
   })
 
-  it('选中别名已删 → 行标红警示;select 以 disabled option 保住原值', async () => {
-    seedAliases([aliasRow('fin', 'fin')])               // fin-maker 不在注册表
-    const w = mountDlg({
-      schemes: [{
-        ...DEFAULT_SCHEME,
-        serviceBindings: { fin: { alias: 'fin-maker' } },
-      }],
-    })
-    await flushPromises()
-    const row = w.findAll('.rd-bind-row')[0]
-    expect(row.classes()).toContain('is-degraded')
-    expect(w.text()).toContain('别名已删')
-    const sel = w.find('[data-testid="binding-alias"]')
-    const opt = sel.findAll('option').find((o) => o.attributes('value') === 'fin-maker')
-    expect(opt).toBeTruthy()
-    expect(opt!.attributes('disabled')).toBeDefined()
-    // 重选 → 降级解除(「— 用服务键本身 —」= 清空别名)
-    await sel.setValue('')
-    expect(row.classes()).not.toContain('is-degraded')
-  })
-
-  it('自建方案概要行展示 svc → alias;存量别名已删标红', async () => {
+  it('自建方案概要行:绑定由执行配置承载(方案不再自带),概要不含绑定明细', async () => {
     seedAliases([aliasRow('fin', 'fin')])
     const w = mountDlg({
       schemes: [
         DEFAULT_SCHEME,
         {
           ...DEFAULT_SCHEME, schemeId: 'rs-1', name: '冒烟', isDefault: false,
-          serviceBindings: { fin: { alias: 'fin-maker' } },
         },
       ],
       initialSchemeId: 'rs-1',
     })
     await flushPromises()
     const bind = w.find('.rd-sum-bind')
-    expect(bind.text()).toContain('fin → fin-maker')
-    expect(bind.classes()).toContain('is-degraded')
-    expect(w.text()).toContain('别名已删,去工作台重选')
+    expect(bind.text()).toContain('执行配置承载')
+    expect(bind.classes()).not.toContain('is-degraded')
   })
 })
 

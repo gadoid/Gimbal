@@ -23,7 +23,7 @@ const tid = (id: string) => `[data-testid="${id}"]`
 const SCHEME: SchemeV2 = {
   schemeId: 'rs-002', schemeUid: 'uid-2', name: '冒烟', isDefault: false, revision: 4,
   repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [],
-  serviceBindings: { 'svc-a': { alias: 'a-uat' }, 'svc-b': { alias: '' } },
+ 
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
 }
 const DECLS: ScenarioParticipant[] = [
@@ -76,7 +76,7 @@ describe('SchemeParticipantsSection', () => {
     expect(runs.previewEffectiveConfig).toHaveBeenCalledTimes(1)
     expect(lastBody()).toEqual({
       scenarioId: 'sc-1', schemeId: 'rs-002',
-      serviceBindings: { 'svc-a': { alias: 'a-uat' } },   // alias 空的不算显式
+      serviceBindings: {},
       expectedRevision: 4, expectedSchemeUid: 'uid-2',
     })
     expect(lastBody()).not.toHaveProperty('execConfigId')
@@ -132,16 +132,15 @@ describe('SchemeParticipantsSection', () => {
     w.unmount()
   })
 
-  it('固定了 → 一定是方案固定的那一套(不看预览回传)', async () => {
+  it('批 2:方案固定退役 —— 来源看预览回传(跟随项目默认)', async () => {
     preview().mockResolvedValue(CFG)   // 回传说 project_default / 2
-    const w = mountSection({ scheme: { ...SCHEME, execConfigId: 9 } })
+    const w = mountSection({ scheme: { ...SCHEME } })
     await flushPromises()
-    expect(w.find(tid('scheme-exec-source')).text()).toContain('方案固定 · 配置9')
-    expect(w.find(tid('scheme-exec-source')).text()).not.toContain('跟随项目默认')
+    expect(w.find(tid('scheme-exec-source')).text()).toContain('跟随项目默认 · 配置2')
     w.unmount()
   })
 
-  it('没固定、项目没有默认配置(回传 null)→ 标明未指定', async () => {
+  it('没有生效的配置(回传 null)→ 标明未指定', async () => {
     preview().mockResolvedValue({ ...CFG, execConfigId: null, execConfigSource: null })
     const w = mountSection()
     await flushPromises()
@@ -324,14 +323,14 @@ describe('SchemeParticipantsSection', () => {
     let resolveOld!: (v: EffectiveConfigPreview) => void
     preview()
       .mockReturnValueOnce(new Promise<EffectiveConfigPreview>((r) => { resolveOld = r }))
-      .mockResolvedValueOnce({ ...CFG, execConfigId: 2, execConfigSource: 'project_default' })
+      .mockResolvedValueOnce({ ...CFG, execConfigSource: 'project_default' })
     const w = mountSection()
     await flushPromises()
     await w.setProps({ scheme: { ...SCHEME, revision: 5 } })
     await flushPromises()
     expect(lastBody()).toMatchObject({ expectedRevision: 5 })
     expect(w.find(tid('scheme-exec-source')).text()).toContain('跟随项目默认 · 配置2')
-    resolveOld({ ...CFG, execConfigId: 99, execConfigSource: 'personal' })
+    resolveOld({ ...CFG, execConfigSource: 'personal' })
     await flushPromises()
     expect(w.find(tid('scheme-exec-source')).text()).not.toContain('配置99')
     w.unmount()

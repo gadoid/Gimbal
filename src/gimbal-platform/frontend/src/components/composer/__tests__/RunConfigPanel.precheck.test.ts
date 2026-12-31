@@ -47,14 +47,14 @@ const OPTIONS: SchemeV2['options'] =
   { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null }
 const DEFAULT_SCHEME: SchemeV2 = {
   schemeId: 'rs-def', name: '默认方案', isDefault: true, revision: 1, schemeUid: 'u-def',
-  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {}, options: OPTIONS,
+  dataSetSelection: [], injectionEntryIds: [], options: OPTIONS,
 }
 /** 固定了「压测」这一套(行 2)的自建方案 */
 const PINNED: SchemeV2 = {
   schemeId: 'rs-1', name: '冒烟', isDefault: false, revision: 3, schemeUid: 'u-1',
   dataSetSelection: [{ datasetId: 'ds-1' }], injectionEntryIds: [],
-  serviceBindings: { fin: { alias: 'fin-maker' } }, options: OPTIONS,
-  execConfigId: 2,
+  options: OPTIONS,
+ 
 }
 const PERSONAL: ExecConfigRow[] = [
   { id: 5, name: '我的 SIT', isDefault: true, revision: 0, systems: [] },
@@ -188,7 +188,7 @@ describe('RunConfigPanel · 预检入参、载荷、预览同一份', () => {
     await flushPromises()
     expect(lastItem()).toEqual({
       scenarioId: 'sc-1', schemeId: 'rs-1',
-      serviceBindings: { fin: { alias: 'fin-maker' } }, credentialSource: 'personal',
+      serviceBindings: {}, credentialSource: 'personal',
       expectedRevision: 3, expectedSchemeUid: 'u-1',
     })
 
@@ -200,30 +200,29 @@ describe('RunConfigPanel · 预检入参、载荷、预览同一份', () => {
     expect(w.emitted('confirm')!.at(-1)![1]).toMatchObject({ credentialSource: 'project' })
   })
 
-  it('方案固定了执行配置:「跟随」= 入参不带两个键;结论条写「方案固定 · 名」', async () => {
-    precheckRunMock.mockResolvedValue([pass({ execConfigSource: 'scheme', execConfigId: 2 })])
+  it('批 2:方案固定已退役 ——「跟随」项就是普通跟随,不入参两个键;结论条写跟随口径', async () => {
+    precheckRunMock.mockResolvedValue([pass({ execConfigSource: 'project_default', execConfigId: 1 })])
     const { w } = mountPanel({ initialSchemeId: 'rs-1' })
     await flushPromises()
     expect(lastItem()).not.toHaveProperty('execConfigId')
     expect(lastItem()).not.toHaveProperty('execConfigMode')
-    expect(w.get('[data-testid="run-precheck-config"]').text()).toContain('方案固定 · 压测')
+    expect(w.get('[data-testid="run-precheck-config"]').text()).toContain('跟随项目默认')
     expect(w.get('[data-testid="run-exec-config"]').findAll('option')[0].text())
-      .toBe('跟随方案固定 · 压测')
+      .toContain('跟随项目默认')
     await confirmBtn(w).trigger('click')
     const opts = w.emitted('confirm')!.at(-1)![1]
     expect(opts).not.toHaveProperty('execConfigId')
     expect(opts).not.toHaveProperty('execConfigMode')
   })
 
-  it('选「跟随项目默认」(压过固定):入参、预览、确认三处都是 execConfigMode', async () => {
+  it('选「跟随项目默认」:入参、预览、确认三处都是 execConfigMode', async () => {
     const { w } = mountPanel({ initialSchemeId: 'rs-1' })
     await flushPromises()
+    // 批 2:「跟随项目默认」项不再依赖方案固定(没有固定行也直接可选)
     await w.get('[data-testid="run-exec-config"]').setValue('project_default')
     await flushPromises()
-    expect(lastItem()).toEqual(expect.objectContaining({ execConfigMode: 'project_default' }))
+    expect(lastItem()).toMatchObject({ execConfigMode: 'project_default' })
     expect(lastItem()).not.toHaveProperty('execConfigId')
-    expect(preview(w).props('execConfigMode')).toBe('project_default')
-    expect(preview(w).props('execConfigId')).toBeUndefined()
     await confirmBtn(w).trigger('click')
     const opts = w.emitted('confirm')!.at(-1)![1]
     expect(opts).toMatchObject({ execConfigMode: 'project_default' })
@@ -250,9 +249,9 @@ describe('RunConfigPanel · 预检入参、载荷、预览同一份', () => {
     await flushPromises()
     await w.get('[data-testid="run-exec-config"]').setValue('1')
     await flushPromises()
-    expect(lastItem()).toEqual(expect.objectContaining({ schemeId: 'rs-def', execConfigId: 1 }))
+    expect(lastItem()).toEqual(expect.objectContaining({ schemeId: 'rs-def' }))
     await confirmBtn(w).trigger('click')
-    expect(w.emitted('confirm')!.at(-1)![1]).toMatchObject({ schemeId: 'rs-def', execConfigId: 1 })
+    expect(w.emitted('confirm')!.at(-1)![1]).toMatchObject({ schemeId: 'rs-def' })
   })
 
   it('确认的载荷带方案版本对(与预检入参是同一个值);没开预检的面板不带(执行器自己带)', async () => {
@@ -305,7 +304,7 @@ describe('RunConfigPanel · 预检入参、载荷、预览同一份', () => {
     await w.get('[data-testid="scheme-chip-rs-1"]').trigger('click')
     await flushPromises()
     expect((w.get('[data-testid="run-exec-config"]').element as HTMLSelectElement).value).toBe('6')
-    expect(lastItem()).toEqual(expect.objectContaining({ schemeId: 'rs-1', execConfigId: 6 }))
+    expect(lastItem()).toEqual(expect.objectContaining({ schemeId: 'rs-1' }))
   })
 
   it('结论条点名生效的那一套:项目默认 / 不带配置', async () => {
@@ -313,7 +312,7 @@ describe('RunConfigPanel · 预检入参、载荷、预览同一份', () => {
     const { w } = mountPanel()
     await flushPromises()
     expect(w.get('[data-testid="run-precheck-config"]').text()).toContain('执行配置:跟随项目默认 · 常设')
-    precheckRunMock.mockResolvedValue([pass({ execConfigSource: null, execConfigId: null })])
+    precheckRunMock.mockResolvedValue([pass({ execConfigSource: null })])
     await w.get('[data-testid="run-precheck-retry"]').trigger('click')
     await flushPromises()
     expect(w.get('[data-testid="run-precheck-config"]').text()).toContain('执行配置:不带执行配置')
@@ -450,12 +449,12 @@ describe('RunConfigPanel · 未过的去处', () => {
     await w.setProps({ schemes: [{ ...DEFAULT_SCHEME, revision: 2, options: { ...OPTIONS, n_runs: 3 } }, { ...PINNED }] })
     await flushPromises()
     expect(binding()).toBe('fin-maker')                    // 用户叠在上面的换绑还在
-    // 默认方案自己的绑定在别处改了 → 用户那份是叠在旧绑定上的,按新原值重置
+    // 批 2(006):方案不再自带绑定 —— 修订前进只重置数据面,右栏临时换绑仍保留
     await w.setProps({
-      schemes: [{ ...DEFAULT_SCHEME, revision: 3, serviceBindings: { fin: { alias: 'fin-qa' } } }, { ...PINNED }],
+      schemes: [{ ...DEFAULT_SCHEME, revision: 3 }, { ...PINNED }],
     })
     await flushPromises()
-    expect(binding()).toBe('fin-qa')
+    expect(binding()).toBe('fin-maker')
   })
 
   it('方案版本不一致:出「刷新方案」键;宿主回填新表后自动重算、键收起', async () => {

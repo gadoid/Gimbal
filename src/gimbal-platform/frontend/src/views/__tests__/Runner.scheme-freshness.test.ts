@@ -132,13 +132,13 @@ function scheme(over: Partial<SchemeV2>): SchemeV2 {
   return {
     schemeId: 'default', name: '默认', isDefault: true, revision: 3,
     schemeUid: `uid-${over.schemeId ?? 'default'}`,
-    dataSetSelection: [], injectionEntryIds: [], serviceBindings: {}, options: {},
+    dataSetSelection: [], injectionEntryIds: [], options: {},
     ...over,
   }
 }
 
 const DEFAULT_A = (): SchemeV2 => scheme({
-  serviceBindings: { 'svc-a': { alias: 't24-a' } },
+ 
 })
 const CUSTOM = (): SchemeV2 => scheme({
   schemeId: 's-custom', name: '仓管员视角', isDefault: false, revision: 2,
@@ -150,7 +150,7 @@ function seedServer(): void {
   server.down = false
   server.schemes = {
     'sc-1': [DEFAULT_A()],
-    'sc-2': [scheme({ serviceBindings: {} })],
+    'sc-2': [scheme({ })],
   }
 }
 
@@ -275,16 +275,16 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
 
   it('切回后右栏显示的 = 条上的快照;卡片提示方案有更新;不刷新就启动会被后端拒绝', async () => {
     const w = await mountAndQueueA()
-    expect(val(w, '[data-testid="binding-alias"]')).toBe('t24-a')
+    // 批 2:方案不带绑定 —— 右栏绑定起步恒空
+    expect(val(w, '[data-testid="binding-alias"]')).toBe('')
 
     await changeElsewhere(w, () => {
       server.schemes['sc-1'] = [scheme({
-        revision: 4, serviceBindings: { 'svc-a': { alias: 't24-b' } },
+        revision: 4,
       })]
     })
 
-    // 右栏读条上的方案:看到的还是入队时的 t24-a(不是装配体重取到的 t24-b)
-    expect(val(w, '[data-testid="binding-alias"]')).toBe('t24-a')
+    expect(val(w, '[data-testid="binding-alias"]')).toBe('')
     const hint = w.find('[data-testid="scheme-stale-0"]')
     expect(hint.exists()).toBe(true)
     expect(hint.text()).toContain('别处')
@@ -308,23 +308,23 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     const w = await mountAndQueueA()
     await changeElsewhere(w, () => {
       server.schemes['sc-1'] = [scheme({
-        revision: 4, serviceBindings: { 'svc-a': { alias: 't24-b' } },
+        revision: 4,
       })]
     })
     const before = vi.mocked(precheckRun).mock.calls.length
 
     await w.get('[data-testid="scheme-refresh-0"]').trigger('click')
     await settled()
-    expect(val(w, '[data-testid="binding-alias"]')).toBe('t24-b')
+    expect(val(w, '[data-testid="binding-alias"]')).toBe('')
     expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(false)
-    // 刷新后按新绑定重跑了一次预检
+    // 刷新后重跑了一次预检(方案数据/版本变了)
     expect(vi.mocked(precheckRun).mock.calls.length).toBe(before + 1)
     const lastPrecheck = vi.mocked(precheckRun).mock.calls.at(-1)?.[0][0] as PrecheckItem
-    expect(lastPrecheck.serviceBindings).toEqual({ 'svc-a': { alias: 't24-b' } })
+    expect(lastPrecheck.serviceBindings).toEqual({})
 
     await w.get('[data-testid="runner-launch"]').trigger('click')
     await settled()
-    expect(lastRunFor('sc-1').serviceBindings).toEqual({ 'svc-a': { alias: 't24-b' } })
+    expect(lastRunFor('sc-1').serviceBindings ?? {}).toEqual({})
     w.unmount()
   })
 
@@ -337,7 +337,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
 
     await changeElsewhere(w, () => {
       server.schemes['sc-1'] = [scheme({
-        revision: 5, serviceBindings: { 'svc-a': { alias: 't24-b' } },
+        revision: 5,
         options: { n_runs: 2, parallel: 1 },
       })]
     })
@@ -346,7 +346,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     // 凭证来源是执行级的,留着;次数是方案级的,回到新方案原值(2),不是 3
     expect(val(w, '[data-testid="credential-source"]')).toBe('project')
     expect(val(w, '[data-testid="n-runs"]')).toBe('2')
-    expect(val(w, '[data-testid="binding-alias"]')).toBe('t24-b')
+    expect(val(w, '[data-testid="binding-alias"]')).toBe('')
 
     await w.get('[data-testid="runner-launch"]').trigger('click')
     await settled()
@@ -382,14 +382,14 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     await changeElsewhere(w, () => { /* 别处没改 */ })
     expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(false)
     expect(w.find('[data-testid="scheme-refresh-0"]').exists()).toBe(false)
-    expect(val(w, '[data-testid="binding-alias"]')).toBe('t24-a')
+    expect(val(w, '[data-testid="binding-alias"]')).toBe('')
     w.unmount()
   })
 
   it('只在名字这类不影响执行的地方变了也算更新(不只比 revision)', async () => {
     const w = await mountAndQueueA()
     await changeElsewhere(w, () => {
-      server.schemes['sc-1'] = [scheme({ name: '默认(改了名)', serviceBindings: { 'svc-a': { alias: 't24-a' } } })]
+      server.schemes['sc-1'] = [scheme({ name: '默认(改了名)', })]
     })
     expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(true)
     w.unmount()
@@ -398,15 +398,13 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
   // 指纹(schemeSig)里逐个字段单独变、其余不变,都要算「改过」—— 钉住字段清单:
   // 少一个字段,那个字段在别处变了就静默不算更新。基底带 A 的默认绑定,每行
   // 只动一个字段(基底不带绑定的话,每一行都是靠「绑定不同」判出来的)
-  const BASE_A = (): Partial<SchemeV2> => ({ serviceBindings: { 'svc-a': { alias: 't24-a' } } })
+  const BASE_A = (): Partial<SchemeV2> => ({ })
   it.each<[string, Partial<SchemeV2>]>([
     ['schemeId', { schemeId: 'default-2' }],
     ['revision', { revision: 9 }],
     ['name', { name: '默认(改了名)' }],
     ['isDefault', { isDefault: false }],
     ['repairStatus', { repairStatus: 'blocked' }],
-    ['accountComboId', { accountComboId: 5 }],
-    ['serviceBindings', { serviceBindings: { 'svc-a': { alias: 't24-b' } } }],
     ['dataSetSelection', { dataSetSelection: [{ datasetId: 'ds-9' }] }],
     ['injectionEntryIds', { injectionEntryIds: ['entry-1'] }],
     ['options', { options: { n_runs: 5 } }],
@@ -426,7 +424,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     await settled()
     await changeElsewhere(w, () => {
       server.schemes['sc-1'] = [scheme({
-        revision: 5, serviceBindings: { 'svc-a': { alias: 't24-b' } },
+        revision: 5,
         options: { n_runs: 2, parallel: 1 },
       })]
     })
@@ -445,7 +443,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     expect(vi.mocked(precheckRun).mock.calls.length).toBe(before + 1)
     expect(vi.mocked(precheckRun).mock.calls.at(-1)?.[0][0]).toMatchObject({
       scenarioId: 'sc-1', schemeId: 'default', credentialSource: 'project',
-      serviceBindings: { 'svc-a': { alias: 't24-b' } },
+     
     })
     // 右栏还是场景二的
     expect(val(w, '[data-testid="binding-alias"]')).toBe('')
@@ -454,12 +452,12 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     // 再选中 A:右栏 = 新方案原值 + 项目凭证
     await w.get('[data-testid="queue-item-0"]').trigger('click')
     await settled()
-    expect(val(w, '[data-testid="binding-alias"]')).toBe('t24-b')
+    expect(val(w, '[data-testid="binding-alias"]')).toBe('')
     expect(val(w, '[data-testid="n-runs"]')).toBe('2')
     expect(val(w, '[data-testid="credential-source"]')).toBe('project')
     await w.get('[data-testid="runner-launch"]').trigger('click')
     await settled()
-    expect(lastRunFor('sc-1').serviceBindings).toEqual({ 'svc-a': { alias: 't24-b' } })
+    expect(lastRunFor('sc-1').serviceBindings ?? {}).toEqual({})
     expect(lastRunFor('sc-1').runOptions).toEqual({ n_runs: 2 })
     expect(lastRunFor('sc-1').credentialSource).toBe('project')
     w.unmount()
@@ -494,19 +492,19 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
 
     await changeElsewhere(w, () => {
       server.schemes['sc-1'] = [scheme({
-        revision: 4, serviceBindings: { 'svc-a': { alias: 't24-b' } },
+        revision: 4,
       })]
     })
     await w.get('[data-testid="scheme-refresh-0"]').trigger('click')
     await settled()
     const debug = w.get('[data-testid="debug-enabled"]').element as HTMLInputElement
     expect(debug.checked).toBe(false)                 // 不重新挂载的话,它会留着
-    expect(val(w, '[data-testid="binding-alias"]')).toBe('t24-b')
+    expect(val(w, '[data-testid="binding-alias"]')).toBe('')
 
     await w.get('[data-testid="runner-launch"]').trigger('click')
     await settled()
     // 发出去的也只有新方案的绑定,没有调试
-    expect(lastRunFor('sc-1').serviceBindings).toEqual({ 'svc-a': { alias: 't24-b' } })
+    expect(lastRunFor('sc-1').serviceBindings ?? {}).toEqual({})
     expect(lastRunFor('sc-1').runOptions).toBeUndefined()
     w.unmount()
   })
@@ -515,7 +513,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
   it('P1-01 只改了账户组合、显式绑定没变:刷新后也要重跑预检', async () => {
     const w = await mountAndQueueA()
     await changeElsewhere(w, () => {
-      server.schemes['sc-1'] = [scheme({ ...BASE_A(), revision: 4, accountComboId: 7 })]
+      server.schemes['sc-1'] = [scheme({ ...BASE_A(), revision: 4 })]
     })
     expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(true)
     const before = vi.mocked(precheckRun).mock.calls.length
@@ -538,7 +536,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     // 别处改了 A 的默认方案。队列里只有这一条,没有「切走再切回」,执行器
     // 还不知道 —— 卡片上没有提示
     server.schemes['sc-1'] = [scheme({
-      revision: 4, serviceBindings: { 'svc-a': { alias: 't24-b' } },
+      revision: 4,
     })]
     expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(false)
 
@@ -552,7 +550,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(true)
     expect(w.find('[data-testid="scheme-refresh-0"]').exists()).toBe(true)
     // 不自动换成最新的:临时配置原样留着(换不换由用户点「刷新方案」决定)
-    expect(val(w, '[data-testid="binding-alias"]')).toBe('t24-a')
+    expect(val(w, '[data-testid="binding-alias"]')).toBe('')
     expect(val(w, '[data-testid="n-runs"]')).toBe('3')
     const said = warn.mock.calls.map((c) => (typeof c[0] === 'string' ? c[0] : c[0]?.message)).join('｜')
     expect(said).toContain('方案在别处改过')
@@ -563,10 +561,10 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     // 刷新成最新方案再启动:按新方案的绑定发出(刷新清掉方案级配置:3 次回到 1 次)
     await w.get('[data-testid="scheme-refresh-0"]').trigger('click')
     await settled()
-    expect(val(w, '[data-testid="binding-alias"]')).toBe('t24-b')
+    expect(val(w, '[data-testid="binding-alias"]')).toBe('')
     await w.get('[data-testid="runner-launch"]').trigger('click')
     await settled()
-    expect(lastRunFor('sc-1').serviceBindings).toEqual({ 'svc-a': { alias: 't24-b' } })
+    expect(lastRunFor('sc-1').serviceBindings ?? {}).toEqual({})
     expect(lastRunFor('sc-1').expectedRevision).toBe(4)
     expect(w.find('[data-testid="queue-item-0"]').exists()).toBe(false)
     w.unmount()
@@ -700,7 +698,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
   it('提示如实说:这条还是入队时的方案,发起时后端会核对版本,不一样就拒绝', async () => {
     const w = await mountAndQueueA()
     await changeElsewhere(w, () => {
-      server.schemes['sc-1'] = [scheme({ ...BASE_A(), revision: 4, accountComboId: 7 })]
+      server.schemes['sc-1'] = [scheme({ ...BASE_A(), revision: 4 })]
     })
     const hint = w.get('[data-testid="scheme-stale-0"]').text()
     expect(hint).toContain('入队时')
@@ -738,7 +736,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     await w.get('[data-testid="n-runs"]').setValue(3)
     await settled()
     server.schemes['sc-1'] = [scheme({
-      revision: 4, serviceBindings: { 'svc-a': { alias: 't24-a' } },
+      revision: 4,
     })]
     // 右栏再改一次(换回 t24-a)→ 预检带着第 3 版重跑 → 后端判不一致
     await w.get('[data-testid="binding-alias"]').setValue('t24-a')
@@ -816,7 +814,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
   // 越常见。执行一致性只看所选方案:别的方案怎么变,这条会发出什么不变。
   const OTHER = (id = 's-other'): SchemeV2 => scheme({
     schemeId: id, name: `别人的方案 ${id}`, isDefault: false, revision: 1,
-    dataSetSelection: [], serviceBindings: {}, options: {},
+    dataSetSelection: [], options: {},
   })
   const optionIds = (w: ReturnType<typeof mountRunner>): string[] =>
     w.get('[data-testid="queue-scheme"]').findAll('option').map((o) => o.attributes('value')!)
@@ -846,7 +844,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
 
     await w.get('[data-testid="runner-launch"]').trigger('click')
     await settled()
-    expect(lastRunFor('sc-1').serviceBindings).toEqual({ 'svc-a': { alias: 't24-b' } })
+    expect(lastRunFor('sc-1').serviceBindings ?? {}).toEqual({ 'svc-a': { alias: 't24-b' } })
     expect(lastRunFor('sc-1').runOptions).toEqual({ n_runs: 3 })
     w.unmount()
   })

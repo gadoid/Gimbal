@@ -85,8 +85,7 @@ async def _move_to_project(sid: str, username: str) -> None:
 
         # §20.2:跨项目移动 = 专门事务(延迟复合 FK + 方案随迁)
         await s.execute(_text(
-            "SET CONSTRAINTS fk_scheme_scenario_zone, "
-            "fk_scheme_combo_zone DEFERRED"))
+            "SET CONSTRAINTS fk_scheme_scenario_zone DEFERRED"))
         await s.execute(sa.update(ComposerScenario).where(
             ComposerScenario.scenario_id == sid).values(project_id=proj.id))
         await s.execute(sa.update(ComposerRunScheme).where(
@@ -117,16 +116,17 @@ async def test_scheme_preview_overlay_reject_retired_fields(
         **_draft("sc-s60-wire", steps=[_STEP]),
         "overlay": {"serviceBindings": bad}})
     assert r.status_code == 422, r.text
-    # 方案选不存在 / 跨基础服务的别名 → 422
+    # 批 2(0086):方案不再收 serviceBindings —— 别名闸
+    # (binding_alias_unknown / binding_alias_mismatch)只剩执行配置行;
+    # 方案写面带字面一律 binding_field_retired
     await _s60_identity("fin-service-s60x", "fin-service")
     await _s60_identity("crm-x", "crm")
-    for alias, code in (("ghost", "binding_alias_unknown"),
-                        ("crm-x", "binding_alias_mismatch")):
+    for alias in ("ghost", "crm-x"):
         r = await client.post(
             "/api/scenarios/sc-s60-wire/run-schemes", headers=h,
             json={"name": f"选{alias}",
                   "serviceBindings": {"fin-service": {"alias": alias}}})
-        assert r.status_code == 422 and code in r.text, r.text
+        assert r.status_code == 422 and "binding_field_retired" in r.text, r.text
 
 
 async def test_rerun_scrubs_legacy_bindings(

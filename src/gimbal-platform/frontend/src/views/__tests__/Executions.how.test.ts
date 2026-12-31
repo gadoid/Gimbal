@@ -98,7 +98,7 @@ describe('Executions.vue — 当时如何执行', () => {
 
   it('执行明细里多一块「当时如何执行」:配置名按现名,未记录置灰', async () => {
     const { w } = await mountPage({ ...base, config: {
-      execSlotMap: { maker: 'maker-zhang' }, execConfigId: 12, execConfigSource: 'scheme',
+      execSlotMap: { maker: 'maker-zhang' }, execConfigSource: 'scheme',
       credentialSource: 'project', credentialProjectId: 4, execCircledAliases: [],
     } } as Execution)
     await flushPromises()

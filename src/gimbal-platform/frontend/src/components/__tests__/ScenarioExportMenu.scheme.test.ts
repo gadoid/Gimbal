@@ -153,8 +153,7 @@ describe('ScenarioExportMenu — 按方案导出(新 CRUD 取数)', () => {
     item!.click()
     await flushPromises()
     expect(mockStore.exportJson).toHaveBeenCalledTimes(1)
-    expect(mockStore.exportJson).toHaveBeenCalledWith({
-      serviceBindings: { 'fin-service': { alias: 'qa1' } } })
+    expect(mockStore.exportJson).toHaveBeenCalledWith({})
     w.unmount()
   })
 
@@ -170,7 +169,7 @@ describe('ScenarioExportMenu — 按方案导出(新 CRUD 取数)', () => {
     await flushPromises()
     const overlay = mockStore.exportJson.mock.calls[0][0]
     expect('dataSetIds' in overlay).toBe(false)
-    expect(overlay.serviceBindings).toEqual({ 'fin-service': { alias: 'qa3' } })
+    expect(overlay).toEqual({})   // 批 2:overlay 恒零注入
     w.unmount()
   })
 
@@ -262,8 +261,7 @@ describe('ScenarioExportMenu — 按方案导出(新 CRUD 取数)', () => {
     subItems[0]!.click()
     await flushPromises()
     expect(mockStore.exportJson).toHaveBeenCalledTimes(1)
-    expect(mockStore.exportJson).toHaveBeenCalledWith({
-      serviceBindings: { 'fin-service': { alias: 'qa1' } } })
+    expect(mockStore.exportJson).toHaveBeenCalledWith({})
     w.unmount()
   })
 

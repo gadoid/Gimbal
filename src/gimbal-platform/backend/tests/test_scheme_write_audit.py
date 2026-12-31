@@ -1,17 +1,20 @@
 """方案写入观测(改造计划 S00「旧写入观测」;台账 §3.193)。
 
 每一次**成功写入**方案落一条审计行(``scheme.create`` / ``scheme.update`` /
-``scheme.delete``;资源 ``run_scheme``):操作者、来源接口、写入前后三个绑定
-标记(``hasPin`` 固定执行配置 / ``hasCombo`` 直绑组合 / ``hasBindings`` 服务
-绑定),不带请求体。这里盯三件事:
+``scheme.delete``;资源 ``run_scheme``):操作者、来源接口、写入前后三个
+绑定标记(``hasPin`` / ``hasCombo`` / ``hasBindings``),不带请求体。批 2
+(0086)起旧绑定三件套退役:``hasPin`` / ``hasCombo`` 恒 False,
+``hasBindings`` 只按 payload 残留键判(迁移剥净后为空;升级窗口期防旧
+客户端回写)。这里盯三件事:
 
-* 五个发射点各一行 —— 旧创建接口、整稿 PUT(默认来源)、删除、修复命令
-  (来源 ``repair``)、导入复制(来源 ``import_copy``);被拒的写
-  (409 / 404 / 405 / 422)与系统路径(默认方案物化、场景复制)不落;
+* 发射点各一行 —— 旧创建接口、整稿 PUT(默认来源)、删除、导入复制
+  (来源 ``import_copy``;修复命令 ``repair`` 随 rebind 端点退役,其端点
+  用例见批 2 提交说明);被拒的写(409 / 404 / 405 / 422)与系统路径
+  (默认方案物化、场景复制)不落;
 * **严格同事务**(用户 2026-12-29 定):审计行写不进,业务写入一并回滚 ——
-  不留「写了没记」;修复命令的审计行在命令与提交之间,同样一损俱损;
-* 标记按行上实际存储的值判定(与改造计划 §3.1 的盘点 SQL 同口径):
-  payload 的 ``serviceBindings`` 是 ``"null"`` / ``{}`` / None 都算没有。
+  不留「写了没记」;
+* 标记按行上实际存储的值判定:payload 的 ``serviceBindings`` 是
+  ``"null"`` / ``{}`` / None / 非字典都算没有。
 
 访问日志侧的解析与对账(纯函数)见 ``test_scheme_write_observation.py``。
 """
@@ -31,7 +34,7 @@ from sqlalchemy import select
 
 from .helpers import default_space_id, make_draft, mk_normal_project, register_and_login
 from .test_access_tokens import _user_id
-from .test_precheck_dispatch_consistency import SVC, _config, _t21_pair
+from .test_precheck_dispatch_consistency import SVC, _t21_pair
 from .test_scheme_exec_config_pin import _body, _scheme_row
 
 _SCRIPT = Path(__file__).resolve().parents[4] / "scripts" / "audit_scheme_writes.py"
@@ -54,16 +57,6 @@ async def _audit_rows() -> list[AuditLog]:
 
 def _timeline(rows: list[AuditLog]) -> list[tuple[str, str]]:
     return [(r.action, r.detail["source"]) for r in rows]
-
-
-async def _combo_id(client, h, uid: int, name: str) -> int:
-    async with db_module.SessionLocal() as s:
-        space = await default_space_id(s, uid)
-        await s.commit()
-    r = await client.post(f"/api/projects/{space}/account-combos", headers=h,
-                          json={"name": name})
-    assert r.status_code == 201, r.text
-    return r.json()["id"]
 
 
 async def _scheme_names(sid: str) -> list[str]:
@@ -92,17 +85,14 @@ async def _blocked_scheme(client, h, uid: int, sid: str, name: str) -> str:
 
 
 async def test_create_put_delete_each_leave_one_row_with_binding_flags(client):
-    """旧创建 → 整稿 PUT ×2 → 删除:四个写入四行,来源与前后标记逐一对上;
-    清掉最后一个绑定也留得下证据(前值有、后值无)。"""
+    """创建 → 整稿 PUT ×2 → 删除:四个写入四行,来源逐一对上。批 2 起
+    绑定标记恒空形态(hasPin/hasCombo/hasBindings 全 False)。"""
     h, sid, _default = await _t21_pair(client, "s00_w", "sc-s00-w")
     uid = await _user_id("s00_w")
-    cfg = await _config(uid, [{"service": SVC, "aliases": ["t21-a"]}])
-    combo = await _combo_id(client, h, uid, "直绑组合")
     assert await _audit_rows() == []        # 默认方案物化是系统路径,不落
 
     r = await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h,
-                          json=_body("观测方案", execConfigId=cfg,
-                                     serviceBindings={SVC: {"alias": "t21-a"}}))
+                          json=_body("观测方案"))
     assert r.status_code == 201, r.text
     scheme_id = r.json()["schemeId"]
     row = await _scheme_row(sid, scheme_id)
@@ -116,14 +106,12 @@ async def test_create_put_delete_each_leave_one_row_with_binding_flags(client):
     assert made.detail == {
         "project_id": row.project_id, "scenario_id": sid,
         "scheme_uid": str(row.scheme_uid), "source": "create",
-        "before": None, "after": _flags(pin=True, bindings=True)}
+        "before": None, "after": _flags()}
 
     url = f"/api/scenarios/{sid}/run-schemes/{scheme_id}"
-    r = await client.put(url, headers=h,
-                         json=_body("观测方案", accountComboId=combo))
+    r = await client.put(url, headers=h, json=_body("观测方案"))
     assert r.status_code == 200, r.text
-    r = await client.put(url, headers=h,
-                         json=_body("观测方案", accountComboId=None))
+    r = await client.put(url, headers=h, json=_body("改名再整稿"))
     assert r.status_code == 200, r.text
     r = await client.delete(url, headers=h)
     assert r.status_code == 204, r.text
@@ -133,10 +121,8 @@ async def test_create_put_delete_each_leave_one_row_with_binding_flags(client):
         ("scheme.create", "create"), ("scheme.update", "legacy_put"),
         ("scheme.update", "legacy_put"), ("scheme.delete", "delete")]
     put, unbind, gone = rows[1], rows[2], rows[3]
-    assert put.detail["before"] == _flags(pin=True, bindings=True)
-    assert put.detail["after"] == _flags(combo=True)
-    assert unbind.detail["before"] == _flags(combo=True)
-    assert unbind.detail["after"] == _flags()
+    assert put.detail["before"] == put.detail["after"] == _flags()
+    assert unbind.detail["before"] == unbind.detail["after"] == _flags()
     assert gone.detail["before"] == _flags()
     assert gone.detail["after"] is None
     for x in rows:
@@ -152,10 +138,8 @@ async def test_rejected_writes_leave_no_row(client):
     """被拒的写没有写入:重名 409、别名不存在 422、revision 冲突 409、
     不存在 404、默认方案不可删 405 —— 审计行一条不多。"""
     h, sid, default = await _t21_pair(client, "s00_r", "sc-s00-r")
-    uid = await _user_id("s00_r")
-    cfg = await _config(uid, [{"service": SVC, "aliases": ["t21-a"]}])
     r = await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h,
-                          json=_body("存量方案", execConfigId=cfg))
+                          json=_body("存量方案"))
     assert r.status_code == 201, r.text
     scheme_id = r.json()["schemeId"]
     before = _timeline(await _audit_rows())
@@ -163,8 +147,9 @@ async def test_rejected_writes_leave_no_row(client):
     url = f"/api/scenarios/{sid}/run-schemes/{scheme_id}"
     cases = [
         ("post", f"/api/scenarios/{sid}/run-schemes", _body("存量方案"), 409),
+        # 批 2:旧绑定字面 422(RunScheme 拒收;同样的「写不进去」口径)
         ("post", f"/api/scenarios/{sid}/run-schemes",
-         _body("选幽灵", serviceBindings={SVC: {"alias": "ghost"}}), 422),
+         _body("带旧绑定", serviceBindings={SVC: {"alias": "ghost"}}), 422),
         ("put", url, _body("存量方案", expectedRevision=99), 409),
         ("put", f"/api/scenarios/{sid}/run-schemes/rs-none", _body("存量方案"), 404),
         ("delete", f"/api/scenarios/{sid}/run-schemes/{default}", None, 405),
@@ -176,39 +161,27 @@ async def test_rejected_writes_leave_no_row(client):
     assert _timeline(await _audit_rows()) == before == [("scheme.create", "create")]
 
 
-async def test_repair_command_is_one_update_row_from_repair(client):
-    """修复命令也是一次绑定写入:来源 ``repair``,前值无组合、后值有。"""
+async def test_repair_command_retired(client):
+    """批 2(0086):rebind-combo / confirm-no-combo 端点随方案旧绑定退役
+    —— 404,不落审计行(blocked 的成因 = 组合绑定,已随列消亡)。"""
     user = "s00_rep"
     h = await register_and_login(client, user, "pw123456")
     uid = await _user_id(user)
     sid = "sc-s00-rep"
     r = await client.post("/api/scenarios", headers=h, json=make_draft(sid))
     assert r.status_code == 201, r.text
-    combo = await _combo_id(client, h, uid, "修复目标组合")
     scheme_id = await _blocked_scheme(client, h, uid, sid, "待修")
-    # 置 blocked 是导入的样子(不是写接口):到这里只有建方案那一行
     assert _timeline(await _audit_rows()) == [("scheme.create", "create")]
 
     r = await client.post(
         f"/api/scenarios/{sid}/run-schemes/{scheme_id}/rebind-combo",
-        headers=h, json={"comboId": combo, "expectedRevision": 2})
-    assert r.status_code == 200, r.text
-
-    rows = await _audit_rows()
-    assert _timeline(rows) == [("scheme.create", "create"),
-                               ("scheme.update", "repair")]
-    rep = rows[1]
-    assert rep.actor_id == uid and rep.resource_id == scheme_id
-    assert rep.detail["before"] == _flags()
-    assert rep.detail["after"] == _flags(combo=True)
-
-    # ready 之后再修 → 409,不多一行
+        headers=h, json={"comboId": 1, "expectedRevision": 2})
+    assert r.status_code == 404, r.text
     r = await client.post(
         f"/api/scenarios/{sid}/run-schemes/{scheme_id}/confirm-no-combo",
         headers=h, json={"expectedRevision": 3, "reason": "不再依赖"})
-    assert r.status_code == 409, r.text
-    assert _timeline(await _audit_rows()) == [("scheme.create", "create"),
-                                              ("scheme.update", "repair")]
+    assert r.status_code == 404, r.text
+    assert _timeline(await _audit_rows()) == [("scheme.create", "create")]
 
 
 async def test_import_copy_is_one_create_row_per_restored_scheme(client):
@@ -218,9 +191,8 @@ async def test_import_copy_is_one_create_row_per_restored_scheme(client):
     user = "s00_imp"
     h, sid, _default = await _t21_pair(client, user, "sc-s00-imp")
     uid = await _user_id(user)
-    cfg = await _config(uid, [{"service": SVC, "aliases": ["t21-a"]}])
     r = await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h,
-                          json=_body("带固定", execConfigId=cfg))
+                          json=_body("给导入的"))
     assert r.status_code == 201, r.text
     bundle = (await client.get(f"/api/scenarios/{sid}/asset-bundle",
                                headers=h)).json()
@@ -233,8 +205,8 @@ async def test_import_copy_is_one_create_row_per_restored_scheme(client):
                           headers=h, json=bundle)
     assert r.status_code == 201, r.text
     report = r.json()
-    restored = next(x for x in report["schemeIds"]
-                    if x != report["defaultSchemeId"])
+    _restored = next(x for x in report["schemeIds"]
+                      if x != report["defaultSchemeId"])
 
     rows = await _audit_rows()
     assert _timeline(rows) == [("scheme.create", "create"),
@@ -249,8 +221,7 @@ async def test_import_copy_is_one_create_row_per_restored_scheme(client):
         assert copy.detail["scenario_id"] == report["scenarioId"]
         assert copy.detail["scheme_uid"] == str(row.scheme_uid)
         assert copy.detail["before"] is None
-    assert copies[restored].detail["after"] == _flags(pin=True)
-    assert copies[report["defaultSchemeId"]].detail["after"] == _flags()
+        assert copy.detail["after"] == _flags()
 
 
 async def test_system_paths_do_not_audit(client):
@@ -281,10 +252,8 @@ async def test_audit_failure_takes_the_write_down_with_it(client, monkeypatch):
     user = "s00_strict"
     h, sid, _default = await _t21_pair(client, user, "sc-s00-strict")
     uid = await _user_id(user)
-    cfg = await _config(uid, [{"service": SVC, "aliases": ["t21-a"]}])
-    combo = await _combo_id(client, h, uid, "严格组合")
     r = await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h,
-                          json=_body("原方案", execConfigId=cfg))
+                          json=_body("原方案"))
     assert r.status_code == 201, r.text
     scheme_id = r.json()["schemeId"]
     keep = await _blocked_scheme(client, h, uid, sid, "待修")
@@ -300,26 +269,19 @@ async def test_audit_failure_takes_the_write_down_with_it(client, monkeypatch):
             await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h,
                               json=_body("建不成的方案"))
         with pytest.raises(RuntimeError, match="审计写不进"):
-            await client.put(url, headers=h,
-                             json=_body("改名了", accountComboId=combo))
+            await client.put(url, headers=h, json=_body("改名了"))
         with pytest.raises(RuntimeError, match="审计写不进"):
             await client.delete(f"/api/scenarios/{sid}/run-schemes/{keep}",
                                 headers=h)
-        with pytest.raises(RuntimeError, match="审计写不进"):
-            await client.post(
-                f"/api/scenarios/{sid}/run-schemes/{keep}/rebind-combo",
-                headers=h, json={"comboId": combo, "expectedRevision": 2})
 
     assert sorted(await _scheme_names(sid)) == sorted(["默认方案", "原方案", "待修"])
     row = await _scheme_row(sid, scheme_id)
-    assert row.name == "原方案" and row.exec_config_id == cfg
-    assert row.account_combo_id is None
+    assert row.name == "原方案"
     blocked = await _scheme_row(sid, keep)
     assert blocked.repair_status == "blocked" and blocked.revision == 2
-    assert blocked.account_combo_id is None
     assert _timeline(await _audit_rows()) == baseline
 
-    r = await client.put(url, headers=h, json=_body("改名了", accountComboId=combo))
+    r = await client.put(url, headers=h, json=_body("改名了"))
     assert r.status_code == 200, r.text
     assert _timeline(await _audit_rows())[-1] == ("scheme.update", "legacy_put")
 
@@ -372,21 +334,18 @@ async def test_binding_flags_follow_stored_values_and_record_validates_source(
     ``{}`` / None / 非字典都算没有;来源不在表里直接拒。"""
 
     class _Row:
-        exec_config_id = None
-        account_combo_id = 7
         payload: object = None
 
     row = _Row()
-    assert scheme_write_audit.binding_flags(row) == _flags(combo=True)
+    assert scheme_write_audit.binding_flags(row) == _flags()
     for empty in ("null", {}, None, [], ""):
         row.payload = {"serviceBindings": empty}
-        assert scheme_write_audit.binding_flags(row) == _flags(combo=True), empty
+        assert scheme_write_audit.binding_flags(row) == _flags(), empty
     row.payload = "not a dict"
-    assert scheme_write_audit.binding_flags(row) == _flags(combo=True)
+    assert scheme_write_audit.binding_flags(row) == _flags()
+    # 批 2:残留键仍在升级窗口期可见(旧客户端直写防漏记)
     row.payload = {"serviceBindings": {"svc": {"alias": "a"}}}
-    row.exec_config_id = 3
-    assert scheme_write_audit.binding_flags(row) == _flags(pin=True, combo=True,
-                                                          bindings=True)
+    assert scheme_write_audit.binding_flags(row) == _flags(bindings=True)
 
     async with db_module.SessionLocal() as s:
         with pytest.raises(ValueError, match="unknown scheme write source"):

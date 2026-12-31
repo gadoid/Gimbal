@@ -44,7 +44,7 @@ async def _seed(client: AsyncClient, tag: str):
                           headers=h_a,
                           json={"name": "回归", "isDefault": False,
                                 "dataSetSelection": [], "injectionEntryIds": [],
-                                "serviceBindings": {}, "options": {
+                                "options": {
                                     "step_from": None, "step_to": None,
                                     "n_runs": 1, "parallel": 1,
                                     "subscribe": None}})

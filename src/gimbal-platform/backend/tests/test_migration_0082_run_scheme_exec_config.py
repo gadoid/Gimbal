@@ -1,20 +1,18 @@
 """0082 运行方案固定执行配置:存量路径终态 ↔ 模型形态(第三步第二片,Q04)。
 
-钉住四件事:
+**批 2(0086)后重写**:``exec_config_id`` 列已随剥离兼容层退役(0086
+剥列 / FK / 索引;台账 §3.210)。本文件钉住两件事:
 
-* **存量形态上 upgrade 加列**:`composer_run_schemes` 没有 ``exec_config_id``
-  (0081 真实存量路径终态),stamp 0081 后升 head —— 可空列、FK ``fk_scheme_
-  exec_config``(ON DELETE NO ACTION)、索引 ``ix_scheme_exec_config`` 就位;
-  存量方案一律 NULL(= 不固定,旧行为不变);``compare_server_default``
-  口径比对 0 差异;
-* **FK 在升级后的库上执法**(真库):固定到不存在的配置行被拒、被固定的
-  配置行删不掉 ——「固定」不会静默变成「不固定」;
-* **downgrade 对称**(固定关系随之丢失)再升回复位;
-* **fresh 链空转**:baseline create_all 即模型形态,stamp 0081 再升 head
-  形状不变。
+* **0082 升级腿的历史形态**:存量形态(0081 终态,无列)上 stamp 0081
+  升到 **0082** —— 可空列、FK ``fk_scheme_exec_config``(ON DELETE
+  NO ACTION)、索引 ``ix_scheme_exec_config`` 就位;存量方案一律
+  NULL(= 不固定,旧行为不变);
+* **批 2 退役现实**:同一路径升到 **head(0086)** —— 列 / FK / 索引
+  俱已不在(固定语义由请求面 ``execConfigId`` 承接;方案不再持绑定)。
 
-真实快照路径(0081 转储 → 0082)的把守在 ``scripts/check_migration_drift.py``,
-不在这里。
+链上不再对「0082 终态 == 模型形态」做整表比对(模型随 0086 前移,
+历史窗口的形态断言只对当时窗口生效);真实快照路径(0081 转储 →
+0082)的把守在 ``scripts/check_migration_drift.py``,不在这里。
 """
 from __future__ import annotations
 
@@ -31,11 +29,18 @@ PREV = "0081_project_join"
 
 
 def _to_0081_shape(conn) -> None:
-    """模型形态 → 0081 存量路径终态(0082 升级腿的输入)。"""
-    conn.exec_driver_sql("DROP INDEX ix_scheme_exec_config")
-    conn.exec_driver_sql(
-        "ALTER TABLE composer_run_schemes DROP CONSTRAINT "
-        "fk_scheme_exec_config")
+    """模型形态 → 0081 存量路径终态(0082 升级腿的输入)。
+
+    批 2 后模型本身已无这三件(列 / FK / 索引随 0086 退役):baseline
+    create_all 不再生成它们 → 这里按 0082 形态**补回**再摘列,复刻
+    「0081 库 + 待补的 0082 升级腿」输入。"""
+    cols = {c["name"] for c in inspect(conn).get_columns(
+        "composer_run_schemes")}
+    if "exec_config_id" not in cols:
+        conn.exec_driver_sql(
+            "ALTER TABLE composer_run_schemes"
+            " ADD COLUMN exec_config_id INTEGER")
+    # FK / 索引:0082 升级腿自带存在性守卫(缺则补),输入形态无需预制
     conn.exec_driver_sql(
         "ALTER TABLE composer_run_schemes DROP COLUMN exec_config_id")
 
@@ -63,7 +68,7 @@ def _seed_legacy_rows(conn) -> None:
         " project_id, name, is_default, payload)"
         " SELECT 'rs-legacy', 'sc-legacy', p.id, '默认方案', true,"
         " '{\"dataSetSelection\": [], \"injectionEntryIds\": [],"
-        " \"serviceBindings\": {}, \"options\": {}}'"
+        " \"options\": {}}'"
         " FROM projects p WHERE p.name = '旧私有空间'"))
     conn.execute(text(
         "INSERT INTO exec_configs (principal_id, name, payload)"
@@ -87,7 +92,8 @@ def _shape(eng) -> dict:
     }
 
 
-def _assert_model_shape(eng) -> None:
+def _assert_0082_shape(eng) -> None:
+    """0082 窗口的固定三件套形态(列 / FK / 索引就位)。"""
     got = _shape(eng)
     assert "exec_config_id" in got["columns"]
     assert "ix_scheme_exec_config" in got["indexes"]
@@ -97,6 +103,14 @@ def _assert_model_shape(eng) -> None:
     assert set(got["exec_fks"]) == {("exec_config_id",)}
     assert got["exec_fks"][("exec_config_id",)][0] == "exec_configs"
     assert got["exec_fks"][("exec_config_id",)][1] in (None, "NO ACTION")
+
+
+def _assert_head_shape(eng) -> None:
+    """批 2(0086)后 head 的形态:固定三件套退役(方案不再持绑定)。"""
+    got = _shape(eng)
+    assert "exec_config_id" not in got["columns"]
+    assert "ix_scheme_exec_config" not in got["indexes"]
+    assert ("exec_config_id",) not in got["exec_fks"]
 
 
 def _pin_of(eng) -> int | None:
@@ -112,13 +126,11 @@ def _cfg_id(eng) -> int:
             "SELECT id FROM exec_configs WHERE name = '旧配置'")).scalar_one()
 
 
-def test_0082_legacy_shape_converges_to_model():
+def test_0082_legacy_shape_converges_then_0086_retires():
     with temp_schema() as (_schema, sync_url):
         command.upgrade(_cfg(sync_url), "0001_baseline")
         eng = create_engine(sync_url)
         try:
-            # baseline create_all = 模型形态:记下来,迁移跑完与之逐项比对
-            model_shape = _shape(eng)
             with eng.begin() as conn:
                 _to_0081_shape(conn)
                 _seed_legacy_rows(conn)
@@ -127,13 +139,11 @@ def test_0082_legacy_shape_converges_to_model():
                     c["name"] for c in inspect(conn).get_columns(
                         "composer_run_schemes")}
 
-            # 0081 → head:0082 真实执行
+            # 0081 → 0082 真实执行:固定三件套就位
             command.stamp(_cfg(sync_url), PREV)
             command.upgrade(_cfg(sync_url), REV)
             assert _revision(sync_url) == REV
-            _assert_model_shape(eng)
-            # 单源纪律:迁移建出来的形状与模型建出来的一致
-            assert _shape(eng) == model_shape
+            _assert_0082_shape(eng)
             with eng.connect() as conn:
                 col = {c["name"]: c for c in inspect(conn).get_columns(
                     "composer_run_schemes")}["exec_config_id"]
@@ -141,11 +151,19 @@ def test_0082_legacy_shape_converges_to_model():
                 assert _default_diffs(conn) == []
             # 存量方案一律不固定(旧行为不变)
             assert _pin_of(eng) is None
+
+            # 0082 → head(0086):固定三件套退役(绑定迁去执行配置/
+            # 请求面;列已不在)
+            command.upgrade(_cfg(sync_url), "head")
+            assert _revision(sync_url) == _head()
+            _assert_head_shape(eng)
+            with eng.connect() as conn:
+                assert _default_diffs(conn) == []
         finally:
             eng.dispose()
 
 
-def test_0082_fk_bites_on_the_upgraded_schema():
+def test_0082_fk_bites_then_0086_stops_asking():
     with temp_schema() as (_schema, sync_url):
         command.upgrade(_cfg(sync_url), "0001_baseline")
         eng = create_engine(sync_url)
@@ -154,8 +172,7 @@ def test_0082_fk_bites_on_the_upgraded_schema():
                 _to_0081_shape(conn)
                 _seed_legacy_rows(conn)
             command.stamp(_cfg(sync_url), PREV)
-            command.upgrade(_cfg(sync_url), "head")
-            assert _revision(sync_url) == _head()
+            command.upgrade(_cfg(sync_url), REV)
             cfg = _cfg_id(eng)
             # 固定到不存在的配置行:拒
             with pytest.raises(IntegrityError), eng.begin() as conn:
@@ -171,14 +188,22 @@ def test_0082_fk_bites_on_the_upgraded_schema():
                 conn.execute(text("DELETE FROM exec_configs WHERE id = :c"),
                              {"c": cfg})
             assert _pin_of(eng) == cfg
-            # 取消固定后配置行可删
+
+            # 0086 升级腿:存量防护点名非零固定行 → 迁移中止
+            import pytest as _pytest
+            with _pytest.raises(RuntimeError, match="exec_config_id"):
+                command.upgrade(_cfg(sync_url), "head")
+
+            # 取消固定(应用面该做的事)→ 升过 0086:列没了,配置行可删
             with eng.begin() as conn:
                 conn.execute(text(
                     "UPDATE composer_run_schemes SET exec_config_id = NULL"
                     " WHERE scheme_id = 'rs-legacy'"))
+            command.upgrade(_cfg(sync_url), "head")
+            _assert_head_shape(eng)
+            with eng.begin() as conn:
                 conn.execute(text("DELETE FROM exec_configs WHERE id = :c"),
                              {"c": cfg})
-            assert _pin_of(eng) is None
         finally:
             eng.dispose()
 
@@ -192,7 +217,7 @@ def test_0082_downgrade_is_symmetric():
                 _to_0081_shape(conn)
                 _seed_legacy_rows(conn)
             command.stamp(_cfg(sync_url), PREV)
-            command.upgrade(_cfg(sync_url), "head")
+            command.upgrade(_cfg(sync_url), REV)
             with eng.begin() as conn:
                 conn.execute(text(
                     "UPDATE composer_run_schemes SET exec_config_id ="
@@ -211,10 +236,10 @@ def test_0082_downgrade_is_symmetric():
                 assert "fk_scheme_exec_config" not in {
                     fk["name"] for fk in inspect(conn).get_foreign_keys(
                         "composer_run_schemes")}
-            # 再升回复位(方案、配置与配置内容不动,固定不复原)
-            command.upgrade(_cfg(sync_url), "head")
-            assert _revision(sync_url) == _head()
-            _assert_model_shape(eng)
+            # 再升回 0082 复位(方案、配置与配置内容不动,固定不复原)
+            command.upgrade(_cfg(sync_url), REV)
+            assert _revision(sync_url) == REV
+            _assert_0082_shape(eng)
             assert _pin_of(eng) is None
             with eng.connect() as conn:
                 assert conn.execute(text(
@@ -224,18 +249,18 @@ def test_0082_downgrade_is_symmetric():
 
 
 def test_0082_fresh_chain_noop():
-    """fresh 链(baseline create_all = 模型形态):stamp 0081 再升 head,
-    0082 整体空转 —— 形状不变、不报错。"""
+    """fresh 链(baseline create_all = 当前模型形态,批 2 后列已不在):
+    stamp 0081 再升 head —— 0082 补列 / 0086 剥列沿途空转,形状不变。"""
     with temp_schema() as (_schema, sync_url):
         command.upgrade(_cfg(sync_url), "0001_baseline")
         eng = create_engine(sync_url)
         try:
             before = _shape(eng)
-            _assert_model_shape(eng)
             command.stamp(_cfg(sync_url), PREV)
             command.upgrade(_cfg(sync_url), "head")
             assert _revision(sync_url) == _head()
             assert _shape(eng) == before
+            _assert_head_shape(eng)
             with eng.connect() as conn:
                 assert _default_diffs(conn) == []
         finally:

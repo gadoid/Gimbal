@@ -8,21 +8,13 @@
       <div class="sc-name" :title="scheme.name">{{ scheme.name }}</div>
       <div class="sc-sub">
         <span v-if="scheme.isDefault" class="badge-default">默认</span>
-        <!-- 方案固定了执行配置(Q04):卡上只出标识,固定本身在方案工作台改 -->
-        <span
-          v-if="pinnedName"
-          class="badge-pin"
-          :title="`固定了执行配置「${pinnedName}」:按这个方案运行都用这一套`"
-          data-testid="scheme-card-pin"
-        >固定 · {{ pinnedName }}</span>
         <span class="status-chip" :class="chipTone">{{ chipText }}</span>
         <span class="sc-time">{{ relTime(lastRun?.at) || '—' }}</span>
       </div>
     </div>
     <div class="sc-config" data-testid="scheme-card-context">
       <div v-if="scheme.repairStatus === 'blocked'" class="sc-blocked">待修复 · 请进入方案管理</div>
-      <div v-if="scheme.execConfigId == null">{{ sourceLabel || '跟随项目默认' }}</div>
-      <div v-if="bindingCount">存量方案绑定 · {{ bindingCount }} 项</div>
+      <div>{{ sourceLabel || '跟随项目默认' }}</div>
       <div>{{ lastCheck || (choosePool ? '运行时选择凭证来源' : '个人凭证') }}</div>
     </div>
     <div class="sc-foot">
@@ -99,16 +91,13 @@ const props = withDefaults(defineProps<{
   lastCheck?: string
   sourceLabel?: string
   choosePool?: boolean
-  pinnedName?: string | null
-}>(), { canEdit: true, canRun: true, pinnedName: null })
+}>(), { canEdit: true, canRun: true })
 const emit = defineEmits<{
   run: [scheme: SchemeV2]
   update: [scheme: SchemeV2, patch: { nRuns?: number; parallel?: number }]
   // patch 键是 UI 字段名(nRuns/parallel);宿主负责合入 scheme.options(W19)
 }>()
 
-const bindingCount = computed(() => Object.values(props.scheme.serviceBindings ?? {})
-  .filter(b => b?.alias?.trim()).length)
 const editing = ref<'nRuns' | 'parallel' | null>(null)
 const draft = ref('')
 /** 两个输入框同一时刻只渲染一个,共用一个模板 ref。 */

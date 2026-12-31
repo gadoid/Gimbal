@@ -271,9 +271,10 @@ async def test_validate_orchestration_auth_alias_not_degraded(client,
             service="fin.order", owner_id=uid)
     # 成员方案选别名(场景已由 _mk_suite 创建)
     sid = await _mk_suite(client, h, "凭证集")
+    # 批 2(0086):方案不收 serviceBindings —— 绑定写在单元引用
+    # (modeConfig.units 的 serviceBindings)或请求面;此处方案纯数据
     r = await client.post("/api/scenarios/sc-va/run-schemes", headers=h, json={
-        "name": "带凭证", "dataSetSelection": [], "injectionEntryIds": [],
-        "serviceBindings": {"fin.order": {"alias": "fin.order-qa8"}}})
+        "name": "带凭证", "dataSetSelection": [], "injectionEntryIds": []})
     assert r.status_code == 201, r.text
     scheme_id = r.json()["schemeId"]
     # 组合更新:单元 a 引用该方案
@@ -283,7 +284,8 @@ async def test_validate_orchestration_auth_alias_not_degraded(client,
         "rev": rev, "mode": "compose",
         "members": [{"scenarioId": "sc-va"}, {"scenarioId": "sc-vb"}],
         "modeConfig": {"units": {
-            "sc-va": {"ref": "a", "schemeId": scheme_id},
+            "sc-va": {"ref": "a", "schemeId": scheme_id,
+                      "serviceBindings": {"fin.order": {"alias": "fin.order-qa8"}}},
             "sc-vb": {"ref": "b", "needs": ["sc-va"]}}}})
     assert r.status_code == 200, r.text
 

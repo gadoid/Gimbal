@@ -57,12 +57,13 @@ function firstOptionText(w: PickerWrapper): string {
 }
 
 describe('ExecConfigPicker · 跟随项', () => {
-  it('方案没固定:首项「跟随项目默认」,没有「不用方案固定的配置」那一项', () => {
+  it('批 2:「跟随项目默认」项恒在(不依赖方案固定);首项 = followLabel', () => {
     const w = mountPicker({ personal: PERSONAL, project: PROJECT })
     const options = w.findAll('option')
     expect(options[0].attributes('value')).toBe('')
     expect(firstOptionText(w)).toBe('跟随项目默认')
-    expect(options.some((o) => o.attributes('value') === EXEC_CHOICE_PROJECT_DEFAULT)).toBe(false)
+    const opt = options.find((o) => o.attributes('value') === EXEC_CHOICE_PROJECT_DEFAULT)
+    expect(opt?.text()).toBe('跟随项目默认')
     expect(w.get('select').element.value).toBe('')
   })
 
@@ -71,11 +72,11 @@ describe('ExecConfigPicker · 跟随项', () => {
     expect(firstOptionText(w)).toBe('(默认链)')
   })
 
-  it('方案固定了:首项点名固定的那一行,并多出「跟随项目默认」(压过固定)', () => {
+  it('pinned prop(批 2:方案固定退役,恒 null):首项仍按 followLabel,「跟随项目默认」文案不随 pinned 变', () => {
     const w = mountPicker({ pinned: { id: 2, name: '压测' }, personal: PERSONAL, project: PROJECT })
-    expect(firstOptionText(w)).toBe('跟随方案固定 · 压测')
+    expect(firstOptionText(w)).toBe('跟随项目默认')
     const opt = w.findAll('option').find((o) => o.attributes('value') === EXEC_CHOICE_PROJECT_DEFAULT)
-    expect(opt?.text()).toBe('跟随项目默认(不用方案固定的配置)')
+    expect(opt?.text()).toBe('跟随项目默认')
   })
 
   it('选了「跟随项目默认」之后换到没固定的方案:这一项还在,下拉不空白', async () => {
@@ -102,7 +103,7 @@ describe('ExecConfigPicker · 清单与分组', () => {
   it('哪一份为空就不渲染哪一组', () => {
     const w = mountPicker({ personal: PERSONAL })
     expect(w.findAll('optgroup').map((g) => g.attributes('label'))).toEqual(['我的配置'])
-    expect(w.findAll('option')).toHaveLength(3)   // 跟随 + 我的配置两行
+    expect(w.findAll('option')).toHaveLength(4)   // 跟随 + 跟随项目默认 + 我的配置两行
   })
 })
 

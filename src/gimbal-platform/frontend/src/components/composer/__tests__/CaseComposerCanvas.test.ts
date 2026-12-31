@@ -5749,7 +5749,7 @@ function fakeDebug(over: {
   const stale = ref(over.stale ?? false)
   const conditionsKey = ref(over.key ?? 'k1')
   const queryParams = ref<Record<string, unknown>>(
-    over.query ?? { schemeId: 'rs-1', credentialSource: 'personal', execConfigId: 7 })
+    over.query ?? { schemeId: 'rs-1', credentialSource: 'personal' })
   const envNames = ref<Record<number, string>>({ 1: 'SIT' })
   const preview = ref<EffectiveConfigPreview | null>(over.preview ?? null)
   const participants = over.participants ?? []

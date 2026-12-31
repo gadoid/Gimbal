@@ -50,8 +50,7 @@ async def _move_scenario_to_project(sid: str, pid: int | None) -> None:
 
             target = await default_space_id(db, row.owner_id)
         await db.execute(sa_text(
-            "SET CONSTRAINTS fk_scheme_scenario_zone, "
-            "fk_scheme_combo_zone DEFERRED"))
+            "SET CONSTRAINTS fk_scheme_scenario_zone DEFERRED"))
         row.project_id = target
         await db.execute(sa_update_helper(
             ComposerRunScheme, sid, target))
@@ -527,7 +526,7 @@ class TestS13PublishSemantics:
             # 模拟 0040 迁入(§20.2:方案随迁 + 延迟复合 FK)
             await db.execute(sa_text(
                 "SET CONSTRAINTS fk_scheme_scenario_zone, "
-                "fk_scheme_combo_zone DEFERRED"))
+                "fk_scheme_scenario_zone DEFERRED"))
             apply_public(row, _pub)
             await db.execute(sa_upd(ComposerRunScheme).where(
                 ComposerRunScheme.scenario_id == "sc-s13-mg"

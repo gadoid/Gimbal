@@ -211,7 +211,7 @@ class TestAnalyze:
         async with db_module.SessionLocal() as db:
             await db.execute(_text(
                 "SET CONSTRAINTS fk_scheme_scenario_zone, "
-                "fk_scheme_combo_zone DEFERRED"))
+                "fk_scheme_scenario_zone DEFERRED"))
             await db.execute(sa_update(ComposerScenario).where(
                 ComposerScenario.scenario_id == "sc-s72-g"
             ).values(project_id=pid))

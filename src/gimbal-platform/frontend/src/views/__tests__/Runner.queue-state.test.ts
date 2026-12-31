@@ -36,12 +36,12 @@ type ResolveRun = (v: RunScenarioResult) => void
 const SCHEMES = vi.hoisted((): SchemeV2[] => [
   {
     schemeId: 'default', name: '默认', isDefault: true,
-    dataSetSelection: [], injectionEntryIds: [], serviceBindings: {}, options: {},
+    dataSetSelection: [], injectionEntryIds: [], options: {},
   },
   {
     schemeId: 's-custom', name: '仓管员视角', isDefault: false,
     dataSetSelection: [{ datasetId: 'ds-9' }], injectionEntryIds: [],
-    serviceBindings: {}, options: { n_runs: 2, parallel: 3 },
+    options: { n_runs: 2, parallel: 3 },
   },
 ])
 
@@ -338,9 +338,12 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
     await w.get('[data-testid="binding-alias"]').setValue('t24-b')
     await settled()
     expect(precheckCount()).toBe(before + 1)
+    // 批 2(006):方案不再自带绑定 —— 预检入参显式带空对象(没改绑时)或
+    // 右栏显式改绑的那一份(这里改到 t24-b)
     expect(precheckRun).toHaveBeenLastCalledWith([{
       scenarioId: 'sc-1', schemeId: 'default',
-      serviceBindings: { 'svc-a': { alias: 't24-b' } }, credentialSource: 'personal',
+      serviceBindings: { 'svc-a': { alias: 't24-b' } },
+      credentialSource: 'personal',
     }])
 
     // 次数 / 并发不在预检入参里:右栏照常写回队列条,但不重跑预检
@@ -443,64 +446,44 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
     w.unmount()
   })
 
-  it('默认方案自带的绑定与运行参数:没动右栏,预检与发起也照方案原值', async () => {
+  it('默认方案自带的运行参数:没动右栏,预检与发起也照方案原值(批 2:绑定不自带,恒空)', async () => {
     // 此前 payloadOf 只展平自建方案,默认方案一律回 { schemeId, schemeName }:
-    // 右栏照默认方案回填(显示 t24-a、2 次),没动右栏直接发起却按「不绑、
-    // 跑 1 次」发出 —— 预检按方案原值判通过,发起 409(P1-03 的同类)
+    // 右栏照默认方案回填(显示 2 次),没动右栏直接发起却按「跑 1 次」发出 ——
+    // 预检按方案原值判通过,发起 409(P1-03 的同类)。批 2(006)起方案不再
+    // 自带绑定:右栏绑定恒空对象,预检/发起显式带空(「只认请求」同款)。
     assemblyCtl.schemes = [{
       ...SCHEMES[0]!,
-      serviceBindings: { 'svc-a': { alias: 't24-a' } },
+
       options: { n_runs: 2, parallel: 3 },
     }]
     // 方案桩持续给这一份(此前启动前还会再取一次核对,第四份评审 P2-01;
     // 第五份评审起由后端按版本判定,不再重取;桩留着不碍事)
     vi.mocked(listRunSchemes).mockResolvedValue(assemblyCtl.schemes)
     const w = await mountAndQueue('sc-1', (it) => pc(it?.schemeId ?? 'default',
-      it?.serviceBindings?.['svc-a']?.alias === 't24-a' ? {} : { schemeValid: false }))
+      it?.serviceBindings && Object.keys(it.serviceBindings).length === 0
+        ? {} : { schemeValid: false }))
     expect(precheckRun).toHaveBeenLastCalledWith([{
       scenarioId: 'sc-1', schemeId: 'default',
-      serviceBindings: { 'svc-a': { alias: 't24-a' } }, credentialSource: 'personal',
+      serviceBindings: {},
+      credentialSource: 'personal',
     }])
-    // 右栏显示的就是方案原值;没动过,不标「已定制」
-    expect((w.get('[data-testid="binding-alias"]').element as HTMLSelectElement).value).toBe('t24-a')
+    // 右栏显示的就是方案原值(参数);绑定区没有方案原值可显(恒空选择)
+    expect((w.get('[data-testid="binding-alias"]').element as HTMLSelectElement).value).toBe('')
     expect((w.get('[data-testid="n-runs"]').element as HTMLInputElement).value).toBe('2')
     expect(w.find('.queue-custom').exists()).toBe(false)
 
     await w.get('[data-testid="runner-launch"]').trigger('click')
     await settled()
     const first = vi.mocked(runScenario).mock.calls[0]![0]
-    expect(first.serviceBindings).toEqual({ 'svc-a': { alias: 't24-a' } })
+    expect(first.serviceBindings).toBeUndefined()      // 空绑定不落键(buildRunRequest 口径)
     expect(first.runOptions).toEqual(expect.objectContaining({ n_runs: 2, parallel: 3 }))
     w.unmount()
   })
 
-  it('方案自带的绑定失效(别名已删):点名是方案里的、落点给方案工作台;右栏临时改绑即可发起', async () => {
-    assemblyCtl.schemes = [{ ...SCHEMES[0]!, serviceBindings: { 'svc-a': { alias: 't24-gone' } } }]
-    vi.mocked(listRunSchemes).mockResolvedValueOnce(assemblyCtl.schemes)
-    const w = await mountAndQueue('sc-1', (it) => pc(it?.schemeId ?? 'default',
-      it?.serviceBindings?.['svc-a']?.alias === 't24-gone'
-        ? { schemeValid: false, contextError: {
-          code: 'binding_alias_unknown', message: "别名 't24-gone' 不存在",
-          service: 'svc-a', alias: 't24-gone' } }
-        : {}))
-    const line = w.get('[data-testid="precheck-0"]')
-    const err = line.get('[data-testid="runner-context-error"]')
-    expect(err.text()).toContain("别名 't24-gone' 不存在")
-    expect(err.text()).toContain('方案里的绑定已失效')
-    expect(err.text()).toContain('方案工作台')
-    expect(line.get('a.pc-fix').attributes('href')).toBe('/scenarios/sc-1/schemes?scheme=default')
-    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
-
-    // 右栏改回「用服务键本身」→ 写回队列条 → 预检入参的绑定清空 → 通过
-    await w.get('[data-testid="binding-alias"]').setValue('')
-    await settled()
-    expect(precheckRun).toHaveBeenLastCalledWith([{
-      scenarioId: 'sc-1', schemeId: 'default', serviceBindings: {}, credentialSource: 'personal',
-    }])
-    expect(w.find('[data-testid="runner-context-error"]').exists()).toBe(false)
-    expect(w.text()).toContain('预检通过')
-    w.unmount()
-  })
+  // 「方案自带的绑定失效(别名已删)」用例随批 2(006)退役:方案不再
+  // 自带绑定 —— 别名失效只可能来自右栏本次的显式改绑,那一条路由上面
+  // 「上下文不可用(绑定别名失效)」用钉住(落点恒在「用户与服务」,
+  // 不再有「方案里的绑定已失效 / 去方案工作台」分支)。
 
   it('其余两类上下文错误:组合缺失 → 方案工作台;项目凭证用不了 → 指回右栏', async () => {
     const w = await mountAndQueue('sc-1', (it) => pc(it?.schemeId ?? 'default',
@@ -804,20 +787,19 @@ describe('Runner 第三份评审(2026-12-16):清空的配置要能恢复、快�
     (w.get(`[data-testid="${id}"]`).element as HTMLInputElement | HTMLSelectElement).value
 
   it('P1-01 清空默认方案自带的配置后切走再切回:右栏恢复清空后的状态,与发起一致', async () => {
-    // 默认方案自带:绑定 t24-a、2 次 × 3 并发
+    // 默认方案自带:2 次 × 3 并发(批 2 起不再自带绑定 —— 绑定恒从空开始)
     const own: SchemeV2[] = [{
-      ...SCHEMES[0]!, serviceBindings: { 'svc-a': { alias: 't24-a' } },
+      ...SCHEMES[0]!,
       options: { n_runs: 2, parallel: 3 },
     }]
     assemblyCtl.schemes = own
     vi.mocked(listRunSchemes).mockResolvedValue(own)
     const w = await mountAndQueue()                       // A = sc-1
-    expect(val(w, 'binding-alias')).toBe('t24-a')
+    expect(val(w, 'binding-alias')).toBe('')
     expect(val(w, 'n-runs')).toBe('2')
     expect(val(w, 'parallel')).toBe('3')
 
-    // 用户在右栏清掉:用服务键本身、改回 1 次 × 1 并发
-    await w.get('[data-testid="binding-alias"]').setValue('')
+    // 用户在右栏清掉参数:改回 1 次 × 1 并发(绑定本来就是空)
     await w.get('[data-testid="n-runs"]').setValue(1)
     await w.get('[data-testid="parallel"]').setValue(1)
     await settled()

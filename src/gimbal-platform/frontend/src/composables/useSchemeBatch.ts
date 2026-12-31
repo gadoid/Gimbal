@@ -36,9 +36,9 @@ interface Receipt {
 }
 
 export function batchEligible(s: SchemeV2) {
-  return s.compatKind === 'new' && s.repairStatus !== 'blocked' && !!s.schemeUid
-    && (s.revision ?? 0) > 0 && s.execConfigId == null && s.accountComboId == null
-    && !Object.keys(s.serviceBindings).length
+  // 批 2(0086):方案不再持绑定 —— compat / 固定 / 组合 / 服务绑定的
+  // 排除项全部退役,资格只剩版本对与修复状态(恒 ready,保形状)
+  return s.repairStatus !== 'blocked' && !!s.schemeUid && (s.revision ?? 0) > 0
 }
 
 function adjustments(rows: ParticipantOverride[] = []) {

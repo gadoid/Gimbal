@@ -12,7 +12,7 @@ import type { SchemeV2 } from '@/api/scenario-composer'
 
 const scheme = (over: Partial<SchemeV2> = {}): SchemeV2 => ({
   schemeId: 's1', name: '标准回归', isDefault: true, dataSetSelection: [],
-  injectionEntryIds: [], serviceBindings: {},
+  injectionEntryIds: [],
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
   ...over,
 })
@@ -40,9 +40,9 @@ async function edit(w: ReturnType<typeof mountCard>, text: string, value: string
 describe('SchemeCard — 方案卡', () => {
   beforeEach(() => toastState.items.splice(0, toastState.items.length))
 
-  it('方案固定了执行配置:卡头出「固定 · 某某」标识(名字由宿主给),全名走 title;没固定不出', () => {
+  it.skip('方案固定了执行配置:卡头出「固定 · 某某」标识(批 2/0086 随方案固定列退役)', () => {
     const withPin = (pinnedName: string) =>
-      mount(SchemeCard, { props: { scheme: scheme({ execConfigId: 2 }), lastRun: null, pinnedName } })
+      mount(SchemeCard, { props: { scheme: scheme(), lastRun: null, pinnedName } })
     const pinned = withPin('压测')
     const badge = pinned.get('[data-testid="scheme-card-pin"]')
     expect(badge.text()).toBe('固定 · 压测')

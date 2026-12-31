@@ -151,7 +151,8 @@ async def test_fork_pins_source_version_and_local_dispatch(
     assert out["schemeId"] and out["schemeId"] != src_scheme_id
     copy_scheme = (await _default_scheme(sid_a))
     assert copy_scheme.scheme_id == out["schemeId"]
-    assert copy_scheme.account_combo_id is None, "副本绑定恒剥(§20.3)"
+    # 批 2(0086):方案旧绑定列已剥 —— 副本方案纯数据(绑定恒无从谈起)
+    assert not hasattr(copy_scheme, "account_combo_id")
     # 首份订阅:确认整组落库,启用待派发
     sub_a = await _inst(tid_a, uid2)
     assert sub_a is not None and sub_a.enabled and sub_a.state == "idle"

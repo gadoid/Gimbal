@@ -42,7 +42,7 @@ _EMPTY_OPTIONS: dict = {
     "subscribe": None,
 }
 _EMPTY_PAYLOAD: dict = {
-    "dataSetSelection": [], "injectionEntryIds": [], "serviceBindings": {},
+    "dataSetSelection": [], "injectionEntryIds": [],
     "options": dict(_EMPTY_OPTIONS),
 }
 
@@ -75,10 +75,9 @@ def normalized(payload: dict | None) -> dict:
         out["dataSetSelection"] = [
             {"datasetId": d, "rowIndexes": []} for d in p["dataSetIds"]
         ]
-    # authz M2a S6:绑定 = 服务键 → {alias};存量形态的 url/authAlias
-    # 读面剥离(0047 已清洗落库值,此处兜底防旧行漏网)
-    from ..schemas.scenario_composer import scrub_retired_bindings
-    out["serviceBindings"] = scrub_retired_bindings(out["serviceBindings"])
+    # 批 2(0086):serviceBindings 不再出现在 wire 形状 —— normalized
+    # 不合成空键,行上残留键(迁移剥净前/旧客户端直写)也不投影
+    p.pop("serviceBindings", None)
     # authz M2a S2.1:方案环境(环境链第二位)—— 设置了才落键,未设置
     # 的方案 wire 形状不变(不补 null 键)
     if p.get("environmentId") is not None:
@@ -127,9 +126,8 @@ def _to_wire(row: ComposerRunScheme, *,
         "schemeId": row.scheme_id,
         "name": row.name,
         "isDefault": bool(row.is_default),
-        "accountComboId": row.account_combo_id,
-        # Q04:方案固定的执行配置(显式列;None = 不固定,运行时跟项目默认)
-        "execConfigId": row.exec_config_id,
+        # 批 2(0086):accountComboId / execConfigId 已随方案旧绑定退役
+        # —— wire 不再下发这两个键
         "repairStatus": row.repair_status,
         "repairReason": (repair_reason if row.repair_status == "blocked"
                          else None),
@@ -139,33 +137,8 @@ def _to_wire(row: ComposerRunScheme, *,
 
 
 #: 兼容分类(改造计划 §3.1「存量分类与迁移」;台账 §3.194)。原因的顺序即读面
-#: ``compatReasons`` 的顺序。
-COMPAT_NEW = "new"
-COMPAT = "compat"
-COMPAT_REASON_PIN = "pin"
-COMPAT_REASON_COMBO = "combo"
-COMPAT_REASON_BINDINGS = "bindings"
-COMPAT_REASON_BLOCKED = "blocked"
-
-
-def compat_kind(row: ComposerRunScheme) -> tuple[str, list[str]]:
-    """方案按行上**实际存储的值**分类 —— 每次读取重新识别,不落库、不重写数据:
-
-    * ``("new", [])``:无固定配置 / 直绑组合 / 服务绑定,且 ``ready`` —— 可进
-      新界面(数据、注入、策略与只读生效资源);
-    * ``("compat", [...])``:带哪几类绑定就点名哪几类(pin / combo / bindings);
-      待修复的即便三类绑定都空也算(blocked)—— 先修复,不绕过原修复状态。
-
-    旧客户端整稿 PUT 写回绑定,下一次读取就是 compat;清掉又回 new。只在路由
-    读面随行带出(``compatKind`` / ``compatReasons``),不进执行配方。"""
-    flags = scheme_write_audit.binding_flags(row)
-    reasons = [r for r, on in ((COMPAT_REASON_PIN, flags["hasPin"]),
-                               (COMPAT_REASON_COMBO, flags["hasCombo"]),
-                               (COMPAT_REASON_BINDINGS, flags["hasBindings"]))
-               if on]
-    if row.repair_status != "ready":
-        reasons.append(COMPAT_REASON_BLOCKED)
-    return (COMPAT, reasons) if reasons else (COMPAT_NEW, [])
+# (批 2 退役)compat_kind / compat 常量随旧绑定三件套一并移除 ——
+# 兼容形态不复存在,读面不再下发 compatKind / compatReasons。
 
 
 async def ensure_default_scheme(
@@ -209,8 +182,6 @@ async def list_schemes(
 async def create_scheme(
     db: AsyncSession, scenario_id: str, *,
     name: str, payload: dict, is_default: bool = False,
-    account_combo_id: int | None = None,
-    exec_config_id: int | None = None,
     actor: scheme_write_audit.Actor | None = None,
 ) -> dict:
     """新建方案。``actor``(改造计划 S00 旧写入观测;台账 §3.193):给了就在
@@ -231,11 +202,8 @@ async def create_scheme(
         scenario_id=scenario_id,
         project_id=await _scenario_project_id(db, scenario_id),
         name=name, is_default=is_default,
-        # 原生新建 = 已确认组合语义(绑定或空绑定都 ready;§20.3
-        # 状态机 [*] → Ready),修复状态不接受调用方指定
+        # 原生新建恒 ready;修复状态不接受调用方指定
         repair_status="ready",
-        account_combo_id=account_combo_id,
-        exec_config_id=exec_config_id,
         payload=_sanitize_default(payload) if is_default else normalized(payload),
     )
     db.add(row)
@@ -380,18 +348,12 @@ def check_scheme_version(scheme, expected_revision: int | None,
 async def update_scheme(
     db: AsyncSession, scenario_id: str, scheme_id: str, *,
     name: str | None, payload: dict | None,
-    account_combo_id: Any = _UNSET,
-    exec_config_id: Any = _UNSET,
     expected_revision: int | None = None,
     actor: scheme_write_audit.Actor | None = None,
     source: str = scheme_write_audit.SOURCE_LEGACY_PUT,
 ) -> dict:
-    """方案保存(整稿 PUT)。``account_combo_id``:_UNSET = 调用方未传
-    (保留存量);None = 解绑;int = 换绑 —— 绑定与 revision 同事务
-    (§16.1)。``exec_config_id`` 同一组语义(Q04:None = 取消固定;int =
-    固定为该行;不传不动)。blocked 方案的绑定改动由 ck_scheme_combo_repair 在库层
-    拒绝(普通 PATCH 不得清除阻塞,§20.3)—— 修复命令经
-    ``services.scheme_repair`` 专用路径,不经此处。
+    """方案保存(整稿 PUT)。批 2(0086)起不收绑定三件套 —— 方案只保存
+    数据与参数(绑定请写执行配置;旧绑定字面在请求模型层 422 指路)。
 
     ``expected_revision``(评审二轮 P2-14,可选 CAS):传入时在恒取的
     行锁内校验,不匹配抛 ``ValueError("revision_conflict")``;未传
@@ -434,17 +396,6 @@ async def update_scheme(
             row.name = name
         if payload is not None:
             row.payload = normalized(payload)
-    if account_combo_id is not _UNSET:
-        if (row.repair_status == "blocked"
-                and account_combo_id is not None):
-            # §20.3:普通保存不得解除/改绑 blocked —— 修复命令是仅有入口
-            # (库层 ck_scheme_combo_repair 兜底;此处先行给人话错误)
-            raise ValueError("scheme_repair_required")
-        row.account_combo_id = account_combo_id
-    if exec_config_id is not _UNSET:
-        # Q04:固定 / 取消固定(可空性由路由层 require_exec_config_bindable
-        # 先校验;修复状态机只管组合,固定与 blocked 互不相干)
-        row.exec_config_id = exec_config_id
     row.revision += 1
     await db.flush()
     if actor is not None:

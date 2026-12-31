@@ -49,9 +49,9 @@ vi.mock('@/api/scenario-composer', () => ({
   listRunSchemes: vi.fn().mockImplementation(async (id: string) =>
     id === 'f-a'
       ? [
-          { schemeId: 'sch-1', name: '标准回归', isDefault: true, dataSetSelection: [], injectionEntryIds: [], serviceBindings: {}, stepTo: null, nRuns: 2, parallel: 1 },
-          { schemeId: 'sch-2', name: '边界值', isDefault: false, dataSetSelection: [], injectionEntryIds: [], serviceBindings: {}, stepTo: null, nRuns: 1, parallel: 1 },
-          { schemeId: 'sch-3', name: '夜间巡检', isDefault: false, dataSetSelection: [], injectionEntryIds: [], serviceBindings: {}, stepTo: null, nRuns: 1, parallel: 1 },
+          { schemeId: 'sch-1', name: '标准回归', isDefault: true, dataSetSelection: [], injectionEntryIds: [], stepTo: null, nRuns: 2, parallel: 1 },
+          { schemeId: 'sch-2', name: '边界值', isDefault: false, dataSetSelection: [], injectionEntryIds: [], stepTo: null, nRuns: 1, parallel: 1 },
+          { schemeId: 'sch-3', name: '夜间巡检', isDefault: false, dataSetSelection: [], injectionEntryIds: [], stepTo: null, nRuns: 1, parallel: 1 },
         ]
       : []),
 }))

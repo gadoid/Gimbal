@@ -411,7 +411,7 @@ describe('Executions.vue — 配方标签迁移(T13 残留面)', () => {
         runId: 'run-8',
         scenarioId: 'sc_demo',
         envId: 'env_dev',
-        serviceBindings: { 'fin-service': { alias: 'qa1' } },
+       
         injectedAuths: ['qa1'],
         prefix: 'T-1',
       },
@@ -445,7 +445,7 @@ describe('Executions.vue — 配方字段审计(中文标签 + 白名单)', () =
     runId: 'run-a1',
     scenarioId: 'sc_demo',
     dataSetIds: ['ds-a'],
-    serviceBindings: { svc: { alias: 'qa1' } },
+   
     injectedAuths: ['qa1'],
     schemeId: 'rs-060',
     schemeName: '默认方案',
@@ -645,7 +645,7 @@ describe('Executions.vue — 执行信息(标题 + 场景本体)', () => {
         runId: 'run-42',
         scenarioId: 'sc_demo',
         dataSetIds: [],          // 基线执行(D12:空数据集 = 一个隐式空覆盖行)
-        serviceBindings: {},     // 无服务绑定
+        serviceBindings: {},     // 无服务绑定(批 2:方案不带,请求显式空)
         injectedAuths: [],       // 无凭证注入
         stepTo: 2,
         nRuns: 4,

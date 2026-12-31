@@ -94,11 +94,12 @@ async def _source_snapshot(ex_id: int) -> dict:
 async def test_same_row_through_pin_and_default_stays_one_version(
     client, plate_mock: PlateMock, monkeypatch, entry, pinned_first,  # noqa: F811
 ):
-    """单元 a 显式带了一个方案、该方案固定了项目的默认行;单元 b 不带方案、跟
-    项目默认 —— 两个单元用的是同一行。管理员在两个单元解析之间把这一行的
-    映射对调:两个单元仍按第一次读到的那一版(制单人、审核人各是各的账户,
-    修订号与执行投影逐项相同);每个单元的选择来源与显式语义照旧
-    (a = scheme、b = project_default)。"""
+    """两个单元进入同一次编排:单元 a 显式选了项目的默认行(批 2:方案固定
+    已退役,a 带方案 + 单元/请求级显式),单元 b 跟项目默认 —— 两个单元用的
+    是同一行。管理员在两个单元解析之间把这一行的映射对调:两个单元仍按
+    第一次读到的那一版(制单人、审核人各是各的账户,修订号与执行投影逐项
+    相同);每个单元的选择来源与显式语义照旧
+    (a = 显式、b = project_default)。"""
     user = "rv28mix"
     h, _uid, a, b = await g._same_label_two_units(client, user, *g._sids("mix"))
     pid = await g._scenario_project_id(a)
@@ -121,7 +122,7 @@ async def test_same_row_through_pin_and_default_stays_one_version(
 
     monkeypatch.setattr(ec, "resolve_effective_context", pause)
     eid = await _launch_mixed(client, h, entry, a, b, pinned=pinned,
-                              pinned_first=pinned_first)
+                              pinned_first=pinned_first, cfg=cfg_id)
     ex = await g._wait_final(eid)
     assert ex.status == "done", (entry, pinned_first, ex.status, ex.config_json)
     actual = g._dispatched(launched)
@@ -131,8 +132,12 @@ async def test_same_row_through_pin_and_default_stays_one_version(
     by_ref = g._units(snap)
     assert (by_ref["a"]["execConfig"]["id"],
             by_ref["b"]["execConfig"]["id"]) == (cfg_id, cfg_id)
+    # 批 2:suite 面请求级显式并进全部单元(两单元都显式);graph 面
+    # a 显式、b 跟默认 —— 同一行,仍是同一版
     assert (by_ref["a"]["execConfig"]["source"],
-            by_ref["b"]["execConfig"]["source"]) == ("scheme", "project_default")
+            by_ref["b"]["execConfig"]["source"]) == (
+        ("project", "project") if entry == "suite"
+        else ("project", "project_default"))
     assert by_ref["a"]["execConfig"]["projection"] == by_ref["b"]["execConfig"][
         "projection"]
     assert (by_ref["a"]["slotMap"], by_ref["b"]["slotMap"]) == (

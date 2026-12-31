@@ -32,7 +32,7 @@ const LABEL = 'p-maker-b0-svc'
 const DECL = [{ key: 'maker', display: '制单人', services: { [SVC]: LABEL } }]
 const scheme = (over: Partial<SchemeV2> = {}): SchemeV2 => ({
   schemeId: 'rs-1', name: '默认', isDefault: true, dataSetSelection: [], injectionEntryIds: [],
-  serviceBindings: { [SVC]: { alias: 'qa-a' } },
+ 
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
   ...over,
 }) as SchemeV2
@@ -106,7 +106,7 @@ describe('useComposerDebug · 前提与清单', () => {
 
   it('已保存:取个人配置、项目配置(场景在普通项目里)、方案表与环境;默认方案固定了配置时选择器带 pinned', async () => {
     vi.mocked(listRunSchemes).mockResolvedValue([
-      scheme(), scheme({ schemeId: 'rs-0', isDefault: false, execConfigId: 3 }),
+      scheme(), scheme({ schemeId: 'rs-0', isDefault: false }),
     ])
     const { debug } = mk()
     await wait()
@@ -128,12 +128,12 @@ describe('useComposerDebug · 前提与清单', () => {
     expect(debug.pinned.value).toBeNull()
   })
 
-  it('没有默认方案时回落首个(与后端 resolve_for_run 同一规则);首个固定了配置 → pinned 带名字', async () => {
-    vi.mocked(listRunSchemes).mockResolvedValue([scheme({ execConfigId: 3 })])
+  it('没有默认方案时回落首个(与后端 resolve_for_run 同一规则);批 2:pinned 恒 null(方案固定退役)', async () => {
+    vi.mocked(listRunSchemes).mockResolvedValue([scheme()])
     const { debug } = mk()
     await wait()
     expect(debug.scheme.value?.schemeId).toBe('rs-1')
-    expect(debug.pinned.value).toEqual({ id: 3, name: '我的回归' })
+    expect(debug.pinned.value).toBeNull()
   })
 
   it('场景不在普通项目里:没有项目凭证可选,清单也不取项目配置', async () => {
@@ -195,7 +195,7 @@ describe('useComposerDebug · 条件 → 预览 / 预检 / 取数同一份入参
     await wait()
     expect(previewEffectiveConfig).toHaveBeenCalledTimes(3)
     expect(debug.preview.value?.execConfigId).toBe(9)
-    resolveOld({ ...PREVIEW, execConfigId: 3 })
+    resolveOld({ ...PREVIEW })
     await Promise.resolve()
     expect(debug.preview.value?.execConfigId).toBe(9)      // 旧的那份没盖上来
   })
@@ -492,17 +492,18 @@ describe('useComposerDebug · 另存为执行配置的底与计划(2026-12-25 �
     expect(debug.saveAsBase.value).toEqual({ id: 9, name: 'SIT 标准', projectScope: true })
   })
 
-  it('预览没解析出配置时按选择链推:显式选的 > 方案固定 > 项目默认;都没有 = null(抽屉不出另存键)', async () => {
-    vi.mocked(previewEffectiveConfig).mockResolvedValue({ ...PREVIEW, execConfigId: undefined } as never)
-    // 方案固定了 #3:显式选的优先于固定,跟随时用固定的
-    vi.mocked(listRunSchemes).mockResolvedValue([scheme({ execConfigId: 3 })])
+  it('预览解析出配置时以它为底(最可靠);批 2:选择链 = 解析 > 显式 > 项目默认;都没有 = null', async () => {
+    vi.mocked(previewEffectiveConfig).mockResolvedValue({ ...PREVIEW } as never)
+    vi.mocked(listRunSchemes).mockResolvedValue([scheme()])
     const { debug } = mk()
     await wait()
-    debug.conditions.execChoice = '3'   // 显式选「我的回归」(个人配置 #3)
-    expect(debug.saveAsBase.value).toEqual({ id: 3, name: '我的回归', projectScope: false })
-    debug.conditions.execChoice = ''    // 跟随 → 方案固定的 #3
-    expect(debug.saveAsBase.value).toEqual({ id: 3, name: '我的回归', projectScope: false })
-    // 都没有(单独一个 composable:方案没固定、项目没有默认、也没显式选)→ null
+    // 预览回传 #9(项目默认):显式选 #3 也不覆盖解析结果
+    debug.conditions.execChoice = '3'
+    expect(debug.saveAsBase.value).toEqual({ id: 9, name: 'SIT 标准', projectScope: true })
+    debug.conditions.execChoice = ''
+    expect(debug.saveAsBase.value?.id).toBe(9)
+    // 都没有(预览不回传、项目没有默认、也没显式选)→ null
+    vi.mocked(previewEffectiveConfig).mockResolvedValue({ ...PREVIEW, execConfigId: null, execConfigSource: null } as never)
     vi.mocked(listProjectExecConfigs).mockResolvedValue([])
     vi.mocked(listRunSchemes).mockResolvedValue([scheme()])
     const { debug: d2 } = mk()
@@ -542,9 +543,10 @@ describe('useComposerDebug · 另存为执行配置的底与计划(2026-12-25 �
       // 底是项目默认行:标出来,弹窗直接走项目入口(改造计划 S09;此前这里不标)
       baseScope: 'project',
     })
-    // 底算不出时给 null,宿主不开弹窗
-    vi.mocked(previewEffectiveConfig).mockResolvedValue({ ...PREVIEW, execConfigId: undefined } as never)
+    // 底算不出时给 null,宿主不开弹窗:预览也不再回传配置行,清单全空
+    vi.mocked(previewEffectiveConfig).mockResolvedValue({ ...PREVIEW, execConfigId: null, execConfigSource: null } as never)
     vi.mocked(listProjectExecConfigs).mockResolvedValue([])
+    vi.mocked(listExecConfigs).mockResolvedValue([])
     const { state, debug: d2 } = mk()
     state.stamp += 0
     await wait()
@@ -680,11 +682,11 @@ describe('从当前配置提取候选(改造计划 S07;台账 §3.198)', () => {
     expect(debug.currentConfig.value?.id).toBe(9)
   })
 
-  it('跟随时方案固定了配置:当前配置是固定的那一行(与后端解析同一优先级);显式选了听显式的', async () => {
-    vi.mocked(listRunSchemes).mockResolvedValue([scheme({ execConfigId: 3 })])
+  it('跟随时 = 项目默认行(批 2:方案固定退役);显式选了听显式的', async () => {
+    vi.mocked(listRunSchemes).mockResolvedValue([scheme()])
     const { debug } = mk()
     await wait()
-    expect(debug.currentConfig.value?.id).toBe(3)
+    expect(debug.currentConfig.value?.id).toBe(9)
     debug.setExecChoice('9')
     await nextTick()
     expect(debug.currentConfig.value?.id).toBe(9)

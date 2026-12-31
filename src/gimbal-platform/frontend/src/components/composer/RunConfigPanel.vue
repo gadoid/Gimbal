@@ -184,16 +184,7 @@
         </div>
         <div class="rd-sum-row">
           <span class="rd-sum-label">绑定</span>
-          <span class="rd-sum-value">
-            <template v-if="Object.keys(selected.serviceBindings).length">
-              <span v-for="(b, svc) in selected.serviceBindings" :key="svc" class="rd-sum-bind"
-                :class="{ 'is-degraded': degradedAliasOf(b.alias) }">
-                {{ svc }}{{ b.alias ? ` → ${b.alias}` : '' }}
-                <span v-if="degradedAliasOf(b.alias)" class="rd-sum-warn">别名已删,去工作台重选</span>
-              </span>
-            </template>
-            <template v-else>无显式绑定</template>
-          </span>
+          <span class="rd-sum-value rd-sum-bind">执行配置承载(方案不再自带)</span>
         </div>
         <div class="rd-sum-row">
           <span class="rd-sum-label">参数</span>
@@ -558,7 +549,7 @@ import type {
 import { EMPTY_RUN_OPTIONS, precheckRun } from '@/api/scenario-composer'
 import {
   EXEC_CHOICE_FOLLOW, buildPrecheckItem, effectiveConfigLabel, execChoiceName, execChoiceToRequest,
-  schemeKeepsOwnConfig, selectedVersion, withExecChoice,
+  selectedVersion, withExecChoice,
   isRunnableResult, schemeSig, type ExecChoice, type ExecConfigSource,
 } from '@/utils/run-precheck'
 import { evidenceFields } from '@/utils/exec-contract'
@@ -707,12 +698,9 @@ watch(() => props.projectId, () => {
 /** 选择器的值:'' = 跟随(方案固定了用固定的,否则项目默认)。是执行级的
  *  选择,换方案 chip 不重置(与凭证来源同语义) */
 const execChoice = ref<ExecChoice>(props.initialExecChoice ?? EXEC_CHOICE_FOLLOW)
-/** 所选方案固定的执行配置(Q04);名字在两份清单里找,找不到按 id 点名 */
-const pinned = computed<{ id: number; name: string } | null>(() => {
-  const id = selected.value?.execConfigId
-  if (id == null) return null
-  return { id, name: allConfigs.value.find((c) => c.id === id)?.name ?? `配置 #${id}` }
-})
+/** 所选方案固定的执行配置:批 2(0086)随方案固定列退役 —— 恒 null
+ *  (保留 computed 形状,选择器与另存底照常消费) */
+const pinned = computed<{ id: number; name: string } | null>(() => null)
 /** 进请求的两个键:开了选择器 = 选择器的值;没开(右栏内嵌)= 宿主经 prop
  *  给的整批共用配置(只给预览) */
 const execReq = computed<Pick<RunConfirmOpts, 'execConfigId' | 'execConfigMode' | 'execConfigContract'>>(
@@ -831,16 +819,8 @@ watch(selectedId, (id, old) => {
   }
 }, { flush: 'sync' })
 
-// 旧兼容方案(带固定配置 / 组合 / 绑定)默认保持自己的条件(改造计划 S08;收敛稿 §3 第 3
-// 条):宿主给的初值(编排页调试条的值 = 项目工作选择 / 临时改选)不套到它上面 —— 还
-// 没被用户动过的那一套收回到「跟随」(方案固定了就用它自己的);用户在弹窗里改选仍是
-// 明确的动作,不动。展示差异与确认在 S11
-watch(selected, (s) => {
-  if (schemeKeepsOwnConfig(s) && execChoice.value !== EXEC_CHOICE_FOLLOW
-      && execChoice.value === props.initialExecChoice) {
-    execChoice.value = EXEC_CHOICE_FOLLOW
-  }
-}, { immediate: true, flush: 'sync' })
+// 批 2(0086):旧兼容方案随方案旧绑定退役 —— 「保持自己条件」的回撤不复
+// 存在,所有方案的初值都按工作选择
 
 // 深链预选(工作台「▶ 运行此方案」):initialSchemeId 在列表中 → 预选;
 // 选中项被删(宿主整表回填收缩)→ 回默认方案。
@@ -883,10 +863,11 @@ watch([() => props.schemes, () => props.serviceRows, selected],
   const sameSelection = !!prevSel?.isDefault && prevSel.schemeId === sel?.schemeId
   if (d !== undefined && sameDefaultBindings(d, prevSchemes?.find((s) => s.isDefault))
       && rows === prevRows && sameSelection) return
+  // 批 2(006):默认方案不再自带绑定 —— 行落点恒空对象(右栏临时换绑
+  // 仍可写,随请求显式下发)
   const next: Record<string, ServiceBinding> = {}
   for (const r of rows) {
-    const b = d?.serviceBindings?.[r.service]
-    next[r.service] = { ...(b?.alias ? { alias: b.alias } : {}) }
+    next[r.service] = {}
   }
   bindings.value = next
 }, { immediate: true })
@@ -897,7 +878,6 @@ function sameDefaultBindings(a: SchemeV2, b: SchemeV2 | undefined): boolean {
   if (!b) return false
   if (a === b) return true
   return a.schemeId === b.schemeId
-    && JSON.stringify(a.serviceBindings ?? {}) === JSON.stringify(b.serviceBindings ?? {})
 }
 
 /** 绑定候选(M2a S6):与服务键同基的别名(见 utils/run-bindings.aliasCandidates) */
@@ -910,10 +890,6 @@ function degraded(svc: string): boolean {
   return degradedAlias(bindings.value[svc]?.alias, aliasNames.value)
 }
 /** 概要态降级(读方案存量绑定) */
-function degradedAliasOf(alias: string | undefined): boolean {
-  return degradedAlias(alias, aliasNames.value)
-}
-
 // ── 自建方案失效判定(活集 = registry 全集 − 宿主门控死集)─────────
 const liveEntries = computed(() =>
   liveEntryIdSet(props.assertionEntries, props.deadEntryIds))
@@ -998,13 +974,14 @@ watch(() => props.initialSchemeId, (id) => {
 })
 
 // ── 另存为方案(仅默认方案态)──────────────────────────────────
+// 批 2(006):另存的体不带 serviceBindings —— 方案不再自带绑定(创建面
+// 422 binding_field_retired);右栏的临时改绑是请求级的,存不进方案。
 function onSaveAsScheme() {
   const name = saveAsName.value.trim()
   if (!name) { toast.warning('请填写方案名'); return }
   if (name === '默认方案') { toast.warning('「默认方案」为保留名'); return }
   emit('saveAsScheme', {
     name, dataSetSelection: [], injectionEntryIds: [],
-    serviceBindings: assembleExplicitBindings(bindings.value, props.serviceRows),
     options: { ...EMPTY_RUN_OPTIONS,
                step_to: stepTo.value, n_runs: nRuns.value,
                parallel: parallel.value },
@@ -1319,7 +1296,6 @@ function currentPayload(): { selection: DataSetSelection[]; opts: RunConfirmOpts
       ...(s.options.step_to != null ? { stepTo: s.options.step_to } : {}),
       ...(s.options.n_runs !== 1 ? { nRuns: s.options.n_runs } : {}),
       ...(s.options.parallel !== 1 ? { parallel: s.options.parallel } : {}),
-      ...(Object.keys(s.serviceBindings).length ? { serviceBindings: { ...s.serviceBindings } } : {}),
       ...(s.injectionEntryIds.length ? { injectionEntryIds: [...s.injectionEntryIds] } : {}),
       ...credential,
       ...execPick,
@@ -1378,9 +1354,8 @@ const previewScenarioId = computed(() => props.scenario?.meta?.scenarioId ?? '')
  *  assembleExplicitBindings;自建方案按 D3 原样透传方案绑定),alias 空条目
  *  不送 —— 派发请求也是这样,后端对两个入口同一条规则:带了就只认请求 */
 const previewBindings = computed<Record<string, { alias: string }>>(() => {
-  const src = (selected.value && !selected.value.isDefault)
-    ? selected.value.serviceBindings
-    : assembleExplicitBindings(bindings.value, props.serviceRows)
+  // 批 2(0086):方案不再自带绑定 —— 预览透传 = 右栏显式改绑的那一份
+  const src = assembleExplicitBindings(bindings.value, props.serviceRows)
   const out: Record<string, { alias: string }> = {}
   for (const [svc, b] of Object.entries(src)) {
     if (b?.alias) out[svc] = { alias: b.alias }

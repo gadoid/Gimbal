@@ -1,13 +1,12 @@
 /**
- * SchemeWorkbench — 改造计划 S11(台账 §3.202;收敛稿 §3 第 3 条;改造计划「S10～S11
- * 新旧方案编辑」):按读面的 compatKind 把新方案与旧兼容方案分开显示。
- * - 新方案:只有「数据与参数」「生效资源(只读)」「生效预览」;固定 / 组合 / 服务绑定
- *   没有写入口(退役清单「S10 后在 S11 撤新界面写入口」);新建与另存不带旧人员绑定;
- * - 旧兼容方案:兼容区横幅写明它自带什么(来源)、当前工作条件是什么、两种条件下参与者
- *   解析差在哪;默认保持原条件(工作选择不套到它上面);原编辑 / 修复入口都在;
- * - 另存「转新」的预览:副本不带 schemeId 与服务绑定,只带工作选择。
- * 保存 / 重命名走哪条命令、改选先确认,在 SchemeWorkbench.save / p10 里。
- */
+ * SchemeWorkbench — 改造计划 S11(台账 §3.202)「新旧方案编辑」的**批 2
+ * (0086)重写**:方案旧绑定三件套随列退役,所有方案都是新形态 —— 兼容区 /
+ * 差异横幅 / 另存二选一 / 修复入口全部下线;存留的断言:
+ * - 新方案:只有「数据与参数」「生效资源(只读)」「生效预览」;新建与另存
+ *   不带旧人员绑定;另存没有二选一,恒为转新;
+ * - 保存 / 重命名走新编辑命令 PATCH(见 save / p10);
+ * - S12 工作台多方案入口。
+*/
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -15,7 +14,6 @@ import * as api from '@/api/scenario-composer'
 import * as runs from '@/api/runs'
 import * as combosApi from '@/api/accountCombos'
 import * as projects from '@/api/projects'
-import { useProjectStore } from '@/stores/project'
 import * as execConfigs from '@/api/execConfigs'
 import { execContract } from '@/utils/exec-contract'
 import { toast } from '@/utils/toast'
@@ -24,9 +22,6 @@ import type { PreviewRequest } from '@/api/runs'
 import type { ServiceAliasComboRow } from '@/api/accountCombos'
 import SchemeWorkbench from '@/views/SchemeWorkbench.vue'
 import SchemeListPanel from '@/components/schemes/SchemeListPanel.vue'
-import SchemeExecConfigSection from '@/components/schemes/SchemeExecConfigSection.vue'
-import SchemeLegacyBindingsSection from '@/components/schemes/SchemeLegacyBindingsSection.vue'
-import SchemeComboCard from '@/components/schemes/SchemeComboCard.vue'
 
 const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', async (importOriginal) => {
@@ -59,26 +54,17 @@ const OPTS = { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe
 
 const DEFAULT: SchemeV2 = {
   schemeId: 'rs-001', schemeUid: 'u-1', name: '默认方案', isDefault: true, revision: 3,
-  repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
-  options: OPTS, compatKind: 'new', compatReasons: [],
+  repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [],
+  options: OPTS,
 }
 /** 新方案:三类绑定都没有 */
 const FRESH: SchemeV2 = {
   schemeId: 'rs-002', schemeUid: 'u-2', name: '新流程', isDefault: false, revision: 7,
-  repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
-  options: OPTS, compatKind: 'new', compatReasons: [],
+  repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [],
+  options: OPTS,
 }
-/** 旧兼容方案:固定了「压测」(2)、直绑组合「全员 UAT」(1)、自带 1 条服务绑定 */
-const LEGACY: SchemeV2 = {
-  ...FRESH, name: '老流程', execConfigId: 2, accountComboId: 1,
-  serviceBindings: { 'svc-b': { alias: 'bob' } },
-  compatKind: 'compat', compatReasons: ['pin', 'combo', 'bindings'],
-}
-/** 只固定了配置的旧兼容方案(改选确认那几条用) */
-const PINNED: SchemeV2 = {
-  ...FRESH, name: '固定流程', execConfigId: 2,
-  compatKind: 'compat', compatReasons: ['pin'],
-}
+/** 批 2(006):所有方案都是新形态 —— 这里只是第二/第三个自建方案 */
+const LEGACY: SchemeV2 = { ...FRESH, name: '老流程', schemeId: 'rs-003', schemeUid: 'u-3' }
 
 const PARTICIPANT = (identity: string | null, username: string | null) => ({
   key: 'auditor', display: '审核人', service: 'svc-a', label: 'auditor',
@@ -141,24 +127,18 @@ async function mountWb(o: Opts = {}) {
   await settle()
   return w
 }
-const previewCalls = () =>
-  vi.mocked(runs.previewEffectiveConfig).mock.calls.map((c) => c[0] as PreviewRequest)
 const titles = (w: Wrapper) => w.findAll('.wb-group').map((g) => g.find('.group-title').text())
 
 beforeEach(() => { push.mockClear() })
 afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = '' })
 
 describe('SchemeWorkbench — 改造计划 S11:新方案只显示数据、注入、运行参数与只读生效资源', () => {
-  it('新方案:三个分组 数据与参数 / 生效资源(只读)/ 生效预览;固定区、存量绑定区、组合卡都不出,只出一行说明', async () => {
+  it('批 2(006):三个分组 数据与参数 / 生效资源(只读)/ 生效预览;绑定区已退役,只出一行说明', async () => {
     const w = await mountWb()
     expect(titles(w)).toEqual(['数据与参数', '生效资源(只读)', '生效预览'])
-    expect(w.findComponent(SchemeExecConfigSection).exists()).toBe(false)
-    expect(w.findComponent(SchemeLegacyBindingsSection).exists()).toBe(false)
-    // 项目开了组合能力也不出组合卡:新方案不绑组合
-    expect(w.findComponent(SchemeComboCard).exists()).toBe(false)
+    // 固定区 / 存量绑定区 / 组合卡已随方案旧绑定退役(批 2);不取组合清单
     expect(combosApi.listAccountCombos).not.toHaveBeenCalled()
-    expect(w.find(tid('scheme-compat-notice')).exists()).toBe(false)
-    expect(w.find(tid('scheme-new-no-bindings')).text()).toContain('新方案不固定执行配置、不绑账户组合')
+    expect(w.find(tid('scheme-new-no-bindings')).text()).toContain('方案不固定执行配置、不绑账户组合')
     // 参与者明细照出(只读生效资源),「去维护执行配置」在
     expect(w.find(tid('scheme-participant-table')).exists()).toBe(true)
     expect(w.find(tid('scheme-participants-manage')).exists()).toBe(true)
@@ -197,214 +177,6 @@ describe('SchemeWorkbench — 改造计划 S11:新方案只显示数据、注入
   })
 })
 
-describe('SchemeWorkbench — 改造计划 S11:旧兼容方案显示来源、差异和原编辑 / 修复入口', () => {
-  it('固定 + 组合 + 绑定都在的旧方案:兼容区横幅写明自带什么与当前工作条件;原编辑入口都在;左栏出「兼容」', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, LEGACY] })
-    expect(titles(w)).toEqual(['数据与参数', '参与者与组合', '兼容区:固定与存量绑定(原编辑入口)', '生效预览'])
-    expect(w.find(tid('scheme-compat-source')).text()).toBe('方案自带:固定了执行配置「压测」、直绑账户组合「全员 UAT」、自带 1 条服务绑定')
-    expect(w.find(tid('scheme-compat-working')).text()).toBe('当前工作条件:跟随项目默认')
-    // 原编辑入口:固定区、存量绑定区、组合卡(项目开了组合能力)
-    expect(w.findComponent(SchemeExecConfigSection).exists()).toBe(true)
-    expect(w.findComponent(SchemeLegacyBindingsSection).exists()).toBe(true)
-    expect(w.findComponent(SchemeComboCard).exists()).toBe(true)
-    // 「运行此方案」可用(没有被新界面挡住)
-    expect((w.find(tid('run-scheme')).element as HTMLButtonElement).disabled).toBe(false)
-    const items = w.findAll(tid('scheme-item'))
-    expect(items[0]!.find(tid('scheme-item-compat')).exists()).toBe(false)
-    expect(items[1]!.get(tid('scheme-item-compat')).text()).toBe('兼容')
-    w.unmount()
-  })
-
-  it('先开新方案、再切到旧兼容方案:组合清单这时才取、组合卡随之出现(新方案上不白取)', async () => {
-    // LEGACY 与 FRESH 默认同号(各条用例只用其一);这里两份同屏,给旧方案另一个号
-    const w = await mountWb({ schemes: [DEFAULT, FRESH, { ...LEGACY, schemeId: 'rs-003', schemeUid: 'u-3' }] })
-    expect(w.findComponent(SchemeComboCard).exists()).toBe(false)
-    expect(combosApi.listAccountCombos).not.toHaveBeenCalled()
-    await w.findAll(tid('scheme-item'))[2]!.trigger('click')
-    await settle()
-    expect(w.find('.scheme-item.selected').text()).toContain('老流程')
-    expect(combosApi.listAccountCombos).toHaveBeenCalledTimes(1)
-    expect(w.findComponent(SchemeComboCard).exists()).toBe(true)
-    expect(titles(w)).toContain('兼容区:固定与存量绑定(原编辑入口)')
-    w.unmount()
-  })
-
-  it('工作选择是「跟随」:与方案自己的条件相同,不为差异再发解析', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, LEGACY] })
-    expect(previewCalls()).toHaveLength(1)                       // 只有参与者区那一次
-    expect(w.find(tid('scheme-compat-diff-follow')).text()).toContain('与方案自己的条件相同')
-    expect(w.find(tid('scheme-compat-diff-table')).exists()).toBe(false)
-    w.unmount()
-  })
-
-  it('工作选择是显式某一套:按自己的条件与按工作条件各解析一次,差异逐格列出(身份变了的格)', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, LEGACY] })
-    useProjectStore().setWorkingChoice(7, '5')
-    await settle()
-    expect(w.find(tid('scheme-compat-working')).text()).toBe('当前工作条件:显式选了「我的 SIT」')
-    // 参与者区按跟随解析(旧方案默认保持原条件)+ 横幅的两次(自己的条件 / 工作条件)
-    const bodies = previewCalls()
-    expect(bodies).toHaveLength(3)
-    expect(bodies[0]).not.toHaveProperty('execConfigId')
-    expect(bodies[1]).toMatchObject({ schemeId: 'rs-002', serviceBindings: { 'svc-b': { alias: 'bob' } } })
-    expect(bodies[1]).not.toHaveProperty('execConfigId')
-    expect(bodies[2]).toMatchObject({ schemeId: 'rs-002', execConfigId: 5 })
-    const row = w.find(tid('scheme-compat-diff-row-auditor'))
-    expect(row.exists()).toBe(true)
-    expect(row.text()).toContain('alice · alice-u')
-    expect(row.text()).toContain('carol · alice-u')
-    expect(w.find(tid('scheme-compat-diff-summary')).text()).toContain('1 处不同')
-    w.unmount()
-  })
-
-  it('两种条件解析相同 → 说「相同」;差异解析失败 → 报错 + 重试,不显示成没有差异', async () => {
-    let w = await mountWb({ schemes: [DEFAULT, LEGACY] })
-    // 挂载后再换实现(挂载函数铺的是缺省实现);工作选择还是跟随 → 横幅先不解析
-    vi.mocked(runs.previewEffectiveConfig).mockImplementation(async () =>
-      ({ ...CFG_BASE, participants: [PARTICIPANT('alice', 'alice-u')] }) as never)
-    useProjectStore().setWorkingChoice(7, '5')
-    await settle()
-    expect(w.find(tid('scheme-compat-diff-same')).text()).toContain('参与者解析相同')
-    w.unmount()
-
-    let fail = true
-    w = await mountWb({ schemes: [DEFAULT, LEGACY] })
-    vi.mocked(runs.previewEffectiveConfig).mockImplementation(async (body) => {
-      if (fail && body.execConfigId != null) throw new Error('网关超时')
-      return previewFor(body) as never
-    })
-    useProjectStore().setWorkingChoice(7, '5')
-    await settle()
-    expect(w.find(tid('scheme-compat-diff-error')).text()).toContain('网关超时')
-    expect(w.find(tid('scheme-compat-diff-same')).exists()).toBe(false)
-    fail = false
-    await w.find(tid('scheme-compat-diff-retry')).trigger('click')
-    await settle()
-    expect(w.find(tid('scheme-compat-diff-error')).exists()).toBe(false)
-    expect(w.find(tid('scheme-compat-diff-row-auditor')).exists()).toBe(true)
-    w.unmount()
-  })
-
-  it('待修复的旧方案:横幅在、差异不解析(修复后再比),修复横幅照出', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, { ...LEGACY, repairStatus: 'blocked', repairReason: 'combo_cross_zone', compatReasons: ['pin', 'combo', 'bindings', 'blocked'] }] })
-    useProjectStore().setWorkingChoice(7, '5')
-    await settle()
-    expect(w.find(tid('scheme-compat-diff-blocked')).text()).toContain('修复后再比较')
-    expect(previewCalls()).toHaveLength(0)
-    expect(w.find(tid('scheme-repair-banner')).exists()).toBe(true)
-    w.unmount()
-  })
-
-  it('差异解析撞上方案版本冲突(409)→ 交给宿主重取方案表(草稿干净:直接重取)', async () => {
-    const { ApiError } = await import('@/api/httpError')
-    vi.spyOn(toast, 'error').mockReturnValue(undefined as never)
-    const w = await mountWb({ schemes: [DEFAULT, LEGACY] })
-    expect(api.listRunSchemes).toHaveBeenCalledTimes(1)
-    // 只有「按工作条件」的那一次撞冲突(方案自己的条件那次照常)
-    vi.mocked(runs.previewEffectiveConfig).mockImplementation(async (body) => {
-      if (body.execConfigId != null) throw new ApiError(409, 'scheme_revision_conflict', '方案版本不一致')
-      return previewFor(body) as never
-    })
-    useProjectStore().setWorkingChoice(7, '5')
-    await settle()
-    expect(api.listRunSchemes).toHaveBeenCalledTimes(2)
-    expect(toast.error).toHaveBeenCalledWith('方案已被他人修改,已刷新为最新内容')
-    expect(w.find(tid('scheme-compat-diff-error')).text()).toContain('方案版本不一致')
-    w.unmount()
-  })
-
-  it('晚到的差异结论不落地:工作条件改了以后,上一次的解析回来也不盖掉新的', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, LEGACY] })
-    let release: (() => void) | null = null
-    vi.mocked(runs.previewEffectiveConfig).mockImplementation(async (body) => {
-      // 按第一套(5)解析挂起,直到按第二套(1)的那一次回来之后才放行
-      if (body.execConfigId === 5) {
-        await new Promise<void>((resolve) => { release = resolve })
-        return { ...CFG_BASE, participants: [PARTICIPANT('carol', 'carol-u')] } as never
-      }
-      if (body.execConfigId === 1) return { ...CFG_BASE, participants: [PARTICIPANT('dave', 'dave-u')] } as never
-      return previewFor(body) as never
-    })
-    useProjectStore().setWorkingChoice(7, '5')
-    await settle()
-    expect(w.find(tid('scheme-compat-diff-loading')).exists()).toBe(true)
-    expect(w.find(tid('scheme-compat-diff-row-auditor')).exists()).toBe(false)
-    useProjectStore().setWorkingChoice(7, '1')
-    await settle()
-    expect(w.find(tid('scheme-compat-diff-loading')).exists()).toBe(false)
-    expect(w.find(tid('scheme-compat-diff-row-auditor')).text()).toContain('dave · dave-u')
-    release!()
-    await settle()
-    const row = w.find(tid('scheme-compat-diff-row-auditor'))
-    expect(row.text()).toContain('dave · dave-u')
-    expect(row.text()).not.toContain('carol')
-    w.unmount()
-  })
-})
-
-describe('SchemeWorkbench — 改造计划 S11:另存旧兼容方案,转新的预览按副本的形状解析', () => {
-  it('选「转为新方案」:预览不带 schemeId 与服务绑定,只带工作选择;两次解析(自己 / 副本)', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, LEGACY] })
-    useProjectStore().setWorkingChoice(7, '5')
-    await settle()
-    vi.mocked(runs.previewEffectiveConfig).mockClear()
-    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...LEGACY })
-    await settle()
-    await new DOMWrapper(q('scheme-saveas-mode-fresh')!).setValue()
-    await settle()
-    const bodies = previewCalls()
-    expect(bodies).toHaveLength(2)
-    // 自己的条件:同一个方案(自带的绑定照旧)、跟随
-    expect(bodies[0]).toMatchObject({ schemeId: 'rs-002', serviceBindings: { 'svc-b': { alias: 'bob' } } })
-    expect(bodies[0]).not.toHaveProperty('execConfigId')
-    // 副本:不带 schemeId(后端不会按方案读它的固定 / 组合)、不带服务绑定、只带工作选择
-    expect(bodies[1]).not.toHaveProperty('schemeId')
-    expect(bodies[1]).not.toHaveProperty('expectedSchemeUid')
-    expect(bodies[1]!.serviceBindings).toEqual({})
-    expect(bodies[1]!.execConfigId).toBe(5)
-    expect(q('scheme-compat-diff-row-auditor')).not.toBeNull()
-    // 弹窗里那张表的第二列写明是「转新之后」;副本那一格按工作条件那套解析(这里 = carol)
-    expect(q('scheme-compat-diff-table')!.textContent).toContain('转新之后')
-    expect(q('scheme-compat-diff-row-auditor')!.textContent).toContain('carol · alice-u')
-    w.unmount()
-  })
-
-  it('工作选择是「跟随」时转新仍要比:副本按项目默认行解析,与固定了配置的旧方案可能不同', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, PINNED] })
-    vi.mocked(runs.previewEffectiveConfig).mockClear()
-    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...PINNED })
-    await settle()
-    await new DOMWrapper(q('scheme-saveas-mode-fresh')!).setValue()
-    await settle()
-    expect(previewCalls()).toHaveLength(2)
-    expect(previewCalls()[1]).not.toHaveProperty('schemeId')
-    expect(previewCalls()[1]).not.toHaveProperty('execConfigId')
-    expect(q('scheme-compat-diff')).not.toBeNull()
-    w.unmount()
-  })
-
-  it('打开弹窗还没选方式:不出转新预览、不解析、不能确认;选「保留兼容」也不比,选了「转为新方案」才比', async () => {
-    const w = await mountWb({ schemes: [DEFAULT, LEGACY] })
-    vi.mocked(runs.previewEffectiveConfig).mockClear()
-    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...LEGACY })
-    await settle()
-    expect(q('scheme-saveas-mode')).not.toBeNull()
-    expect(q('scheme-compat-diff')).toBeNull()
-    expect(previewCalls()).toHaveLength(0)
-    expect((q('scheme-saveas-confirm') as HTMLButtonElement).disabled).toBe(true)
-    await new DOMWrapper(q('scheme-saveas-mode-keep')!).setValue()
-    await settle()
-    expect(q('scheme-compat-diff')).toBeNull()
-    expect(previewCalls()).toHaveLength(0)
-    await new DOMWrapper(q('scheme-saveas-mode-fresh')!).setValue()
-    await settle()
-    expect(q('scheme-compat-diff')).not.toBeNull()
-    expect(previewCalls()).toHaveLength(2)
-    w.unmount()
-  })
-})
-
-
 describe('S12 工作台多方案入口', () => {
   afterEach(() => { execContract.enabled = false; execContract.schemeBatch = false })
 
@@ -416,13 +188,13 @@ describe('S12 工作台多方案入口', () => {
     w.unmount()
   })
 
-  it('只读可运行的成员也能多选，新旧方案不能混选', async () => {
+  it('只读可运行的成员也能多选(批 2:方案不再分新旧形态,恒可勾)', async () => {
     execContract.enabled = true
     execContract.schemeBatch = true
     const w = await mountWb({ schemes: [DEFAULT, FRESH, { ...LEGACY, schemeUid: 'legacy', schemeId: 'rs-003' }],
       caps: { edit: false, run: true } })
     expect(w.get(tid('batch-pick-rs-002')).attributes('disabled')).toBeUndefined()
-    expect(w.get(tid('batch-pick-rs-003')).attributes('disabled')).toBeDefined()
+    expect(w.get(tid('batch-pick-rs-003')).attributes('disabled')).toBeUndefined()
     w.unmount()
   })
 

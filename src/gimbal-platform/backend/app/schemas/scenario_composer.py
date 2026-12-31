@@ -337,9 +337,23 @@ class RunScheme(BaseModel):
     """场景级运行方案(工作台一等实体,plate 零感知,spec §4)。
 
     /run-schemes CRUD(方案唯一读写面)的请求/响应 wire 契约;
-    isDefault/options(M10 RunOptions)为工作台键。
+    isDefault/options(M10 RunOptions)为工作台键。批 2 起旧绑定三字段
+    退役,带字面 → 422 指路。
     """
     model_config = _CAMEL
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_retired_bindings(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            hit = [k for k in ("serviceBindings", "accountComboId",
+                               "execConfigId") if k in data]
+            if hit:
+                raise ValueError(
+                    f"binding_field_retired: 方案不再收 {', '.join(hit)}"
+                    "(参与者与映射由执行配置承载;方案固定/直绑组合/服务"
+                    "绑定已随剥离兼容层批 2 退役,绑定请写在执行配置行)")
+        return data
 
     name: str = Field(min_length=1, max_length=64)
     is_default: bool = Field(default=False, alias="isDefault")
@@ -352,22 +366,10 @@ class RunScheme(BaseModel):
     data_set_selection: list[DataSetSelection] = Field(
         default_factory=list, alias="dataSetSelection"
     )
-    service_bindings: dict[str, ServiceBinding] = Field(default_factory=dict,
-                                                        alias="serviceBindings")
-    # UPC M2(§16.1/§20.2):方案绑定的账户组合 —— **DTO 字段映射到
-    # composer_run_schemes.account_combo_id 显式列**(唯一持久化事实,
-    # 不落 payload —— scheme_store.normalized 对该键恒剥)。null/缺省 =
-    # 未绑定。方案工作台「保存」随整稿 PUT 生效(v4 §3.4 口径)。
-    account_combo_id: int | None = Field(default=None,
-                                         alias="accountComboId", ge=1)
-    # Q04(2026-12-22):方案固定的执行配置 —— 同款映射到
-    # composer_run_schemes.exec_config_id 显式列(不落 payload)。null/缺省
-    # = 不固定(运行时跟场景所属项目的默认行);PUT 是整稿保存,缺省即取消
-    # 固定。能固定的只有本人个人行或场景所属项目的项目行(写面 422)。
-    exec_config_id: int | None = Field(default=None,
-                                       alias="execConfigId", ge=1)
-    # 评审 P2-14(可选 CAS):传入时普通保存按 revision 条件更新(与
-    # §20.3 修复命令同一乐观锁面);缺省 = 最后写入(存量客户端兼容)
+    # 剥离兼容层批 2(0086):方案旧绑定三件套(serviceBindings /
+    # accountComboId / execConfigId)退役 —— 参与者与映射全部由执行配置
+    # 承载,方案只是数据与参数。字面带进写面 422 ``binding_field_retired``
+    # 指路(不静默忽略,不留第二个写面)。
     expected_revision: int | None = Field(default=None,
                                           alias="expectedRevision", ge=1)
     # §8.2(ADR-0003 #21):方案环境链位退役 —— 存量 payload
@@ -452,6 +454,9 @@ class GraphUnitSpec(BaseModel):
         "{datasetId, rowIndex}(0-based,与编辑器一致;缺省=裸基线)"))
     # 连线改名(上游输出名 → 本地输入名),对应执行器 UnitDecl.map
     map: dict[str, str] = Field(default_factory=dict)
+    # 请求级显式执行配置(批 2:方案固定退役后的单元显式入口)——
+    # 单元生效配置 = 这一行;缺省取该单元场景所属项目的默认行
+    exec_config_id: int | None = Field(default=None, alias="execConfigId")
     # 逐单元的请求级临时调整(第五步 5-3,Q08 2026-12-28 用户评审定):这一个
     # 单元里「参与者 × 服务」这一次用哪个身份条目,形状与单场景请求顶层的
     # 那一份相同;units / before / after 的单元各自带各自的。并进该单元生效

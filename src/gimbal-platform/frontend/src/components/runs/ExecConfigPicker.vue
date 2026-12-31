@@ -3,9 +3,9 @@
   执行器启动条与编排页运行弹窗共用,台账 §3.141)。
 
   纯展示组件:选项与值都由宿主给,自己不取数、不拼请求。
-  * 值 = ''(跟随):请求不带两个键,后端按「方案固定 > 项目默认」解析;
-    所选方案固定了执行配置时,这一项的文案是「跟随方案固定 · 某某」并
-    多出一项「跟随项目默认」(值 project_default,压过固定);
+ * 值 = ''(跟随):请求不带两个键,后端按「请求显式 > 项目默认」解析;
+ * 「跟随项目默认」(值 project_default)= 明确按项目默认行解析(批 2/0086:
+ * 方案固定退役后与「跟随」的差别只在显式语义与回传来源);
   * 值 = 配置行 id:请求带 execConfigId(显式选定 —— 那一行的换用、圈定、
     carry 都生效)。项目配置与我的配置分组列出;项目配置的清单由宿主按
     场景所属项目取(执行器此前只列个人配置,页面稿 P07 的口径是两类都列)。
@@ -21,15 +21,9 @@
     @change="resyncLater"
   >
     <option value="">{{ followText }}</option>
-    <!-- 「跟随项目默认」项:方案固定了才有意义(压过固定)。选了它之后换到
-         没固定的方案时仍留着这一项(此时与「跟随」同义)—— 值是执行级的
-         选择,不静默改写;换回固定的方案时还是用户选的这一项 -->
-    <option
-      v-if="pinned || model === EXEC_CHOICE_PROJECT_DEFAULT"
-      :value="EXEC_CHOICE_PROJECT_DEFAULT"
-    >
-      {{ pinned ? '跟随项目默认(不用方案固定的配置)' : followLabel }}
-    </option>
+    <!-- 「跟随项目默认」项:批 2(0086)起方案固定已退役,恒可选 ——
+         显式要求按项目默认行解析(与「跟随」的差别:回传来源与语义) -->
+    <option :value="EXEC_CHOICE_PROJECT_DEFAULT">跟随项目默认</option>
     <option v-if="missing" :value="model" disabled>
       配置 #{{ model }}(不在清单里,可能已删除或无权查看)
     </option>
@@ -84,8 +78,7 @@ function resyncLater(e: Event): void {
   void nextTick(() => { if (el.value !== model.value) el.value = model.value })
 }
 
-const followText = computed(() =>
-  props.pinned ? `跟随方案固定 · ${props.pinned.name}` : props.followLabel)
+const followText = computed(() => props.followLabel)
 
 /** 选中的行不在两份清单里(已删、或换了归属):留一个不可选的占位,
  *  不让下拉显示成空白 —— 用户看得见「选着一个取不到的配置」 */

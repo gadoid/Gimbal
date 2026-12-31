@@ -44,16 +44,15 @@ const SCHEME_DEFAULT: SchemeV2 = {
   // 分层⑤:存量绑定在场(alias 空 = 用服务键本身)→ 绑定区按方案
   // 遗留口径渲染;空方案则指到执行配置(pointer 卡)
   dataSetSelection: [], injectionEntryIds: [],
-  serviceBindings: { 'svc-decl': { alias: '' } },
+ 
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
   // 改造计划 S11:存量绑定区只在旧兼容方案的兼容区出 —— 这份夹具按后端的分类
   // 标成 compat(带服务绑定),下面几条钉的是兼容区里的行为
-  compatKind: 'compat', compatReasons: ['bindings'],
 }
 const SCHEME_A: SchemeV2 = {
   schemeId: 'rs-002', name: '冒烟', isDefault: false,
   dataSetSelection: [{ datasetId: 'ds-001', rowIndexes: [0] }],
-  injectionEntryIds: [], serviceBindings: {},
+  injectionEntryIds: [],
   options: { step_from: null, step_to: null, n_runs: 2, parallel: 1, subscribe: null },
 }
 const SCHEME_COPY: SchemeV2 = { ...SCHEME_A, schemeId: 'rs-009', name: '冒烟 副本' }
@@ -89,32 +88,12 @@ describe('SchemeWorkbench 左栏操作 + 运行配置区', () => {
     return w
   }
 
-  // ── 运行配置区(default 方案可见;数据区隐藏)─────────────────────────
-  it('default 方案渲染运行配置区:绑定行 = 声明∪引用并集,数据区隐藏', async () => {
+  // ── 运行参数区(default 方案可见;数据区隐藏;批 2:绑定区退役)────────
+  it('default 方案渲染运行参数区:绑定行已退役(批 2),数据区隐藏', async () => {
     const w = await mountWb()   // 自动选中置顶 default(rs-001)
     expect(w.find('[data-testid="ds-tile"]').exists()).toBe(false)
-    const rows = w.findAll('[data-testid="binding-alias"]')
-    expect(rows).toHaveLength(2)   // svc-decl(声明)+ svc-ref(引用)
-    expect(w.text()).toContain('svc-decl')
-    expect(w.text()).toContain('http://decl')
-    expect(w.text()).toContain('svc-ref')
-    // 别名下拉选项 = 与该服务同基的注册表别名(M2a S6;服务键本身不列)
-    const opts = rows[0].findAll('option').map((o) => (o.element as HTMLOptionElement).value)
-    expect(opts).toEqual(['', 'alias-1'])
+    expect(w.findAll('[data-testid="binding-alias"]')).toHaveLength(0)
     expect(w.find('[data-testid="total-preview"]').exists()).toBe(true)
-  })
-
-  it('绑定选择写入 draft.serviceBindings(显式口径)→ 脏态', async () => {
-    vi.spyOn(api, 'updateRunScheme').mockResolvedValue(SCHEME_DEFAULT)
-    const w = await mountWb()
-    await w.findAll('[data-testid="binding-alias"]')[0].setValue('alias-1')   // svc-decl 行
-    expect(w.emitted()).toBeTruthy()
-    const saveBtn = w.find('[data-testid="save-scheme"]').element as HTMLButtonElement
-    expect(saveBtn.disabled).toBe(false)               // 深度 watch → dirty
-    await w.find('[data-testid="save-scheme"]').trigger('click')
-    await flushPromises()
-    expect(api.updateRunScheme).toHaveBeenCalledWith('sc-wb', 'rs-001',
-      expect.objectContaining({ serviceBindings: { 'svc-decl': { alias: 'alias-1' } } }))
   })
 
   // ── 头部「▶ 运行此方案」(阶段③:深链预选)──────────────────────────
@@ -126,8 +105,8 @@ describe('SchemeWorkbench 左栏操作 + 运行配置区', () => {
     // 默认选中置顶 default(rs-001)→ 深链预选该方案(composerUrl 已含
     // ?step=1,故用 & 追加 runScheme)
     expect(push).toHaveBeenCalledWith(`${composerUrl('sc-wb')}&runScheme=rs-001`)
-    // 绑定变更 → 脏 → 禁用(先保存再运行);禁用态再点不产生导航
-    await w.findAll('[data-testid="binding-alias"]')[0].setValue('alias-1')
+    // 运行参数变更 → 脏 → 禁用(先保存再运行);禁用态再点不产生导航
+    await w.find('[data-testid="param-nruns"]').setValue('3')
     expect((btn.element as HTMLButtonElement).disabled).toBe(true)
     await btn.trigger('click')
     expect(push).toHaveBeenCalledTimes(1)
@@ -173,8 +152,8 @@ describe('SchemeWorkbench 左栏操作 + 运行配置区', () => {
     vi.mocked(confirmAction).mockResolvedValueOnce(false)
     const spy = vi.spyOn(api, 'createRunScheme').mockResolvedValue(SCHEME_COPY)
     const w = await mountWb()
-    // 绑定变更 → 脏(运行配置区 default 亦可见,与上文 save 断言同款设置法)
-    await w.findAll('[data-testid="binding-alias"]')[0].setValue('alias-1')
+    // 运行参数变更 → 脏(批 2:绑定区退役,运行参数区是 default 亦可见的输入)
+    await w.find('[data-testid="param-nruns"]').setValue('3')
     expect((w.find('[data-testid="save-scheme"]').element as HTMLButtonElement).disabled).toBe(false)
     await w.findComponent(SchemeListPanel).vm.$emit('create')
     await flushPromises()
