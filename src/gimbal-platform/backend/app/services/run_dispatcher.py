@@ -1233,12 +1233,7 @@ async def dispatch_target(
     # 超过 total_runs 出现 failed > total 的怪状态。
     run_id = run_id or _new_run_id()
     total_runs = fanout_total(fanout_datasets, injections)
-    if total_runs > settings.MAX_RUNS_PER_EXECUTION:
-        raise Conflict(
-            "too_many_runs",
-            f"total runs {total_runs} exceed platform cap "
-            f"{settings.MAX_RUNS_PER_EXECUTION} (rows x injections)",
-        )
+    _check_run_limit(total_runs)
     # 注入清单(唯一实现)与 graph 全图缺槽 fail-fast → _resolve_auth_aliases
     # (graph 另带回派发这一刻的逐单元执行上下文快照,随任务下发)
     auth_aliases, _graph_context = await _resolve_auth_aliases(
@@ -1963,6 +1958,34 @@ async def _dispatch_precheck_gate(
         raise Conflict(e.code, e.message, extra=e.detail) from None
 
 
+def _check_run_limit(total_runs: int) -> None:
+    if total_runs > settings.MAX_RUNS_PER_EXECUTION:
+        raise Conflict(
+            "too_many_runs",
+            f"total runs {total_runs} exceed platform cap "
+            f"{settings.MAX_RUNS_PER_EXECUTION} (rows x injections)",
+        )
+
+
+async def check_scheme_rows(
+    db: AsyncSession, user_id: int, scen: ComposerScenario, ctx: EffectiveContext,
+    req: RunRequest, *, cross_owner: bool,
+) -> dict:
+    """S12 在首条发起前检查所选行，派发时仍按实时数据再核对一次。"""
+    datasets, injections, entries, _ = await compute_run_fanout(
+        db, scen.scenario_id, scen.payload, req)
+    total = fanout_total(datasets, injections)
+    _check_run_limit(total)
+    if cross_owner:
+        _, datasets = _strip_cross_owner_payload(scen.payload, datasets)
+    await _resolve_row_bindings(
+        db, user_id, datasets, req, circled=ctx.circled, token=None,
+        cred_project_id=ctx.cred_project_id, overrides=ctx.participant_overrides)
+    return {"rowCount": sum(len(d["rows"]) for d in datasets),
+            "injectionCount": len(entries), "totalRuns": total,
+            "credentialSource": "project" if ctx.cred_project_id is not None else "personal"}
+
+
 async def _resolve_row_bindings(db: AsyncSession, user_id: int,
                                 fanout_datasets: list, req: RunRequest, *,
                                 circled, token: object | None,
@@ -1982,8 +2005,8 @@ async def _resolve_row_bindings(db: AsyncSession, user_id: int,
     (界面据此同时显示两处并定位到那一行)。按**身份条目**比,不按显示名,
     也不按账户 —— 两个条目指向同一个账户也是两处指定。行里指的就是临时
     调整的那一个条目不算冲突(同一处指定说了两遍)。没有临时调整的标签
-    照旧 —— 行级覆盖执行配置的映射是旧模式,行为不变。预检不扫数据行,
-    这一道只在派发。
+    照旧 —— 行级覆盖执行配置的映射是旧模式,行为不变。普通预检不扫数据行，
+    工作台多方案预检与派发共用此检查。
     """
     _row_refs = [
         (fd.get("datasetId"), i, slot, alias)

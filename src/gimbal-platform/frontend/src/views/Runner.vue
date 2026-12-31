@@ -93,6 +93,11 @@
                   <span class="queue-name">{{ item.name }}</span>
                   <span class="queue-sid mono">{{ item.scenarioId }}</span>
                   <span v-if="isCustomized(item)" class="queue-custom" title="右栏改过方案原值以外的配置">已定制</span>
+                  <!-- 旧兼容方案(改造计划 S11):按方案自己的固定配置 / 组合 / 绑定运行,
+                       启动条的执行配置不套到它上面;与新方案混批时分开发起 -->
+                  <span v-if="keepsOwnConfig(item)" class="queue-custom queue-compat"
+                        :data-testid="`queue-compat-${i}`"
+                        title="旧兼容方案:带固定配置 / 账户组合 / 服务绑定,按方案自己的条件运行;启动条的执行配置不套到它上面,与新方案分开发起">旧兼容</span>
                   <span class="zone-spacer"></span>
                   <a class="queue-open" title="在编排页打开这条场景" @click.stop
                     :href="composerUrl(item.scenarioId)">打开编排 ↗</a>
@@ -325,6 +330,7 @@
               <template v-if="blockedCount"> · {{ blockedCount }} 条预检未过(修复后重新预检,不连坐)</template>
               <template v-if="incompleteCount"> · {{ incompleteCount }} 条预检没完成(重新预检)</template>
               <template v-if="precheckingCount"> · {{ precheckingCount }} 条预检中</template>
+              <template v-if="mixedCompatCount"> · 其中 {{ mixedCompatCount }} 条是旧兼容方案,与新方案分开发起</template>
               · 逐条顺序发起 · 按批次在执行记录里归并
             </template>
           </div>
@@ -350,13 +356,20 @@
             <Button v-if="batchOverridden" variant="outline" size="sm"
               data-testid="runner-exec-config-restore" :disabled="launching"
               @click="batchOverride = null">恢复</Button>
-            <QTip text="执行配置 = 这批执行共用的一套外部条件:条目换用、carry 覆盖和圈定。显式选定一套 = 它的三样都生效。不选 = 默认链,逐条各按自己的:方案固定了执行配置的,用固定的那一套(与显式选定同样生效);否则用项目的默认配置 —— 只带它的 carry 覆盖和圈定,不自动换用条目(没有默认配置 = 不带配置)。同一批里各条的方案固定可以不同,用的配置也就不同。初值是你在选中条所属项目里的工作配置(项目页顶部切换);这里改选只对本批生效,「恢复」回到工作选择。环境不由配置指定,按生效身份的标签解析(条目标签 > 项目默认 > 平台默认)。预览可自证每个值的来路。" />
+            <QTip text="执行配置 = 这批执行共用的一套外部条件:条目换用、carry 覆盖和圈定。显式选定一套 = 它的三样都生效。不选 = 默认链,逐条各按自己的:方案固定了执行配置的,用固定的那一套(与显式选定同样生效);否则用项目的默认配置 —— 只带它的 carry 覆盖和圈定,不自动换用条目(没有默认配置 = 不带配置)。同一批里各条的方案固定可以不同,用的配置也就不同。旧兼容方案(带固定配置 / 账户组合 / 服务绑定的,卡片上标「旧兼容」)始终按方案自己的条件运行,这里选的不套到它上面;队列里新旧方案都有时分开发起:主键发新方案,「单独发起旧兼容方案」另发一批。初值是你在选中条所属项目里的工作配置(项目页顶部切换);这里改选只对本批生效,「恢复」回到工作选择。环境不由配置指定,按生效身份的标签解析(条目标签 > 项目默认 > 平台默认)。预览可自证每个值的来路。" />
             <Button v-if="queue.length" variant="outline" size="sm" :disabled="launching"
               data-testid="runner-clear" @click="clearQueue">清空</Button>
+            <!-- 混批(改造计划 S11「旧方案混批先分开处理」;收敛稿 §3 第 3 条「与新方案混批时
+                 先拆出旧方案单独确认,首版不混跑」):主键只发新方案,旧兼容方案的留给这个键
+                 —— 单独确认、单独一个批次,预检与发起都不带启动条的执行配置 -->
+            <Button v-if="mixedCompatCount" variant="outline" size="sm" data-testid="runner-launch-compat"
+              :disabled="launching"
+              title="旧兼容方案按方案自己的固定配置 / 组合 / 绑定运行,不套启动条的执行配置;与新方案分开发起"
+              @click="launchCompatQueue">单独发起旧兼容方案 {{ mixedCompatCount }} 条 ▸</Button>
             <Button size="sm" data-testid="runner-launch"
               :disabled="runnableCount === 0 || launching"
               @click="launchQueue">
-              {{ launching ? launchProgress : `启动可跑的 ${runnableCount} 条 ▸` }}
+              {{ launching ? launchProgress : (mixedCompatCount ? `启动新方案 ${mainLaunchCount} 条 ▸` : `启动可跑的 ${runnableCount} 条 ▸`) }}
             </Button>
           </div>
         </div>
@@ -385,6 +398,7 @@ import {
 import type { ScenarioOptionsItem } from '@/types/scenario-composer'
 import { useRunAssembly } from '@/composables/useRunAssembly'
 import { useRunnerQueue, type QueueItem } from '@/composables/useRunnerQueue'
+import { provideExecEntries } from '@/composables/useExecEntries'
 import {
   buildBlockingLines, contextErrorText, contextErrorFixHref,
   contextErrorFixLabel, execConfigErrorText, queueRowMeta, type RunnerLineCtx,
@@ -474,17 +488,28 @@ const execConfigs = computed<ExecConfigRow[]>(() =>
 const {
   queue, selectedIdx, panelEpoch, selectedItem, launching, launchProgress,
   runnableCount, blockedCount, incompleteCount, precheckingCount,
+  mixedCompatCount, mainLaunchCount,
   inQueue, addToQueue, removeFromQueue, clearQueue,
   onItemSchemeChange, onPanelChange, onPreviewConflict,
   retryPrecheck, refreshSchemes, refreshLabel, selectedSchemeStale,
   isFatal, isRunnableResult, isSchemeStale, schemeStaleKind,
   schemeMeta, isCustomized, panelInitialOpts,
-  launchQueue,
+  launchQueue, launchCompatQueue, keepsOwnConfig,
 } = useRunnerQueue({
   execConfigId,
   scenarioNameOf: (sid) => pickerList.value.find((s) => s.scenarioId === sid)?.name,
   onAllLaunched: (batchId) => { void router.push(executionsBatchUrl(batchId)) },
+  // 这条场景所属项目的新入口开放状态(改造计划 S15):选择器清单带 projectId,先让
+  // 那个项目的授权请求落地再答(ensureReadyAsync → entriesOf);没有项目 / 读不到 = null
+  entriesOf: async (sid) => {
+    const pid = pickerList.value.find((s) => s.scenarioId === sid)?.projectId ?? null
+    if (pid == null) return null
+    await projectStore.ensureReadyAsync(pid)
+    return projectStore.entriesOf(pid) ?? null
+  },
 })
+/** 右栏内嵌的运行面板(预检 / 生效预览)inject 选中条那一份:与这条的预检入参同源 */
+provideExecEntries(computed(() => selectedItem.value?.entries ?? null))
 
 // ── 右栏装配(选中条一个装配体,选中变化即 load)───────────────────
 const assembly = useRunAssembly(computed(() => selectedItem.value?.scenarioId ?? null))
@@ -701,6 +726,8 @@ onMounted(() => {
   flex: none; font-size: 0.625rem; font-weight: 600; padding: 0.0625rem 0.375rem; border-radius: 62.4375rem;
   background: var(--soft-accent-bg); color: var(--sl-accent);
 }
+/* 旧兼容方案的标识(改造计划 S11):warn 色系,与「待修复」同一族 */
+.queue-compat { background: var(--proof-warning-bg); color: var(--sl-warn); }
 .queue-open {
   flex: none; font-size: 0.6875rem; color: var(--sl-accent); cursor: pointer; white-space: nowrap;
 }

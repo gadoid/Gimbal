@@ -150,6 +150,17 @@ export function getProject(id: number): Promise<ProjectOut> {
  *  不返回秘密或全部对象级权限 —— 行上的按钮读行能力位。myRole 只用于
  *  展示与筛选文案,不拿来判权。可见性与列表同源:不可见统一 404 not_found
  *  (项目级失效的判定源之一,见 stores/project.ts)。 */
+/** 新入口在本项目的开放状态(后端 ProjectEntriesOut;改造计划 S15)。不是授权,
+ *  只决定界面走哪套规则、后端认不认新请求面:
+ *  contractV2 = 新工作选择(新版交互契约 v2:跟随项目默认时完整换用 + 预检证据链);
+ *  schemeBatch = 同场景多方案的批量发起(后端保证蕴含 contractV2);
+ *  schemeEdit = 新方案编辑(新界面 + 新编辑命令 PATCH;关 = 兼容区整稿保存)。 */
+export interface ProjectEntries {
+  contractV2: boolean
+  schemeBatch: boolean
+  schemeEdit: boolean
+}
+
 export interface ProjectContext {
   id: number
   uid: string
@@ -166,6 +177,9 @@ export interface ProjectContext {
     defaultEnvironmentId: number | null
     defaultEnvironmentName: string | null
   }
+  /** 新入口在本项目的开放状态(改造计划 S15)。旧后端没有这个字段(undefined)
+   *  = 落到 utils/exec-contract 的兜底:v2 / 批量关、新方案编辑开。 */
+  entries?: ProjectEntries
 }
 
 export function getProjectContext(id: number): Promise<ProjectContext> {

@@ -177,8 +177,12 @@ describe('账户组合模块(切片 13)', () => {
         tags: [], starred: false, visibility: 'private', projectId: 7,
       }] as never, total: 1, page: 1, pageSize: 100,
     })
+    // 缺省的可绑定方案 = 旧兼容方案(自带服务绑定):改造计划 S11 起方案的组合绑定只对这一类保留
     vi.mocked(composerApi.listRunSchemes).mockResolvedValue([
-      schemeOf('sk-1', { isDefault: true, name: '默认方案' }),
+      schemeOf('sk-1', {
+        isDefault: true, name: '默认方案', compatKind: 'compat', compatReasons: ['bindings'],
+        serviceBindings: { fin: { alias: 'fin-qa1' } },
+      }),
     ])
     vi.mocked(composerApi.updateRunScheme).mockResolvedValue(schemeOf('sk-1'))
   })
@@ -352,11 +356,16 @@ describe('账户组合模块(切片 13)', () => {
     w.unmount()
   })
 
-  it('绑定候选:同项目场景;blocked 方案禁选;绑定成功后刷新', async () => {
+  it('绑定候选:同项目场景;blocked 方案禁选;新方案(无三类绑定)禁选并说明(改造计划 S11);绑定成功后刷新', async () => {
     vi.mocked(api.listAccountCombos).mockResolvedValue([rowOf(12)])
     vi.mocked(composerApi.listRunSchemes).mockResolvedValue([
-      schemeOf('sk-1', { isDefault: true, name: '默认方案' }),
-      schemeOf('sk-2', { name: '待修复方案', repairStatus: 'blocked' }),
+      // 旧兼容方案(自带服务绑定):组合页的「绑定方案」只对这一类保留
+      schemeOf('sk-1', {
+        isDefault: true, name: '老的', compatKind: 'compat', compatReasons: ['bindings'],
+        serviceBindings: { fin: { alias: 'fin-qa1' } },
+      }),
+      schemeOf('sk-2', { name: '待修复方案', repairStatus: 'blocked', compatKind: 'compat', compatReasons: ['blocked'] }),
+      schemeOf('sk-3', { name: '新方案', compatKind: 'new', compatReasons: [] }),
     ])
 
     const w = await mountModule()
@@ -371,12 +380,15 @@ describe('账户组合模块(切片 13)', () => {
     await flushPromises()
     expect(vi.mocked(composerApi.listRunSchemes)).toHaveBeenCalledWith('sc-1')
 
-    // blocked 方案 option disabled(待修复须经方案工作台修复命令)
     const schemeSel = w.find('[data-testid="prj-acb-bind-scheme"]')
-    const blockedOpt = schemeSel.findAll('option')
-      .find((o) => o.element.value === 'sk-2')
-    expect(blockedOpt).toBeDefined()
-    expect(blockedOpt!.element.disabled).toBe(true)
+    const optionOf = (id: string) => schemeSel.findAll('option').find((o) => o.element.value === id)!
+    // blocked 方案 option disabled(待修复须经方案工作台修复命令)
+    expect(optionOf('sk-2').element.disabled).toBe(true)
+    // 新方案不绑组合(参与者与映射来自执行配置):禁选,并在名字后说明
+    expect(optionOf('sk-3').element.disabled).toBe(true)
+    expect(optionOf('sk-3').text()).toContain('新方案')
+    expect(optionOf('sk-1').element.disabled).toBe(false)
+    expect(w.find('[data-testid="prj-acb-bindzone"]').text()).toContain('只对旧兼容方案保留')
 
     await schemeSel.setValue('sk-1')
     await w.find('[data-testid="prj-acb-save"]').trigger('click')
@@ -384,7 +396,38 @@ describe('账户组合模块(切片 13)', () => {
     expect(vi.mocked(composerApi.updateRunScheme)).toHaveBeenCalledWith(
       'sc-1', 'sk-1',
       expect.objectContaining({ accountComboId: 12, expectedRevision: 3 }))
+    // 整稿体不回传读面事实(含兼容判定;utils/scheme-workbench.schemeSaveBody 单源)
+    const body = vi.mocked(composerApi.updateRunScheme).mock.calls.at(-1)![2] as Record<string, unknown>
+    for (const k of ['compatKind', 'compatReasons', 'schemeUid', 'repairStatus', 'repairReason', 'revision', 'schemeId', 'isDefault']) {
+      expect(body).not.toHaveProperty(k)
+    }
     expect(w.find('[data-testid="prj-acb-dialog"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('写入前再拦一道:下拉选好之后方案在别处被清成了新方案 → 不发整稿 PUT,「绑定未保存」说明原因', async () => {
+    vi.mocked(api.listAccountCombos).mockResolvedValue([rowOf(12)])
+    vi.mocked(composerApi.listRunSchemes).mockResolvedValue([
+      schemeOf('sk-1', {
+        isDefault: true, compatKind: 'compat', compatReasons: ['bindings'],
+        serviceBindings: { fin: { alias: 'fin-qa1' } },
+      }),
+    ])
+    const w = await mountModule()
+    await flushPromises()
+    await w.find('[data-testid="prj-acb-bind-12"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-testid="prj-acb-bind-scenario"]').setValue('sc-1')
+    await flushPromises()
+    await w.find('[data-testid="prj-acb-bind-scheme"]').setValue('sk-1')
+    // 绑定那一步会重取方案表(fresh revision):此刻它已是新方案
+    vi.mocked(composerApi.listRunSchemes).mockResolvedValue([
+      schemeOf('sk-1', { isDefault: true, compatKind: 'new', compatReasons: [] }),
+    ])
+    await w.find('[data-testid="prj-acb-save"]').trigger('click')
+    await flushPromises()
+    expect(composerApi.updateRunScheme).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="prj-acb-binderror"]').text()).toContain('新方案')
     w.unmount()
   })
 
@@ -520,7 +563,7 @@ describe('账户组合 — 绑定候选失败态(§3.88 同款②)', () => {
     await flushPromises()
     expect(w.find('[data-testid="prj-acb-bind-scheme-err"]').exists()).toBe(false)
     expect(w.findAll('[data-testid="prj-acb-bind-scheme"] option').map((o) => o.text()))
-      .toEqual(['— 选择运行方案 —', '方案sk-1(默认)'])
+      .toEqual(['— 选择运行方案 —', '方案sk-1(默认)(新方案,不绑组合)'])
     w.unmount()
   })
 
@@ -550,7 +593,7 @@ describe('账户组合 — 绑定候选失败态(§3.88 同款②)', () => {
     b.resolve([schemeOf('sk-b', { isDefault: true })])
     await flushPromises()
     expect(w.findAll('[data-testid="prj-acb-bind-scheme"] option').map((o) => o.text()))
-      .toEqual(['— 选择运行方案 —', '方案sk-b(默认)'])
+      .toEqual(['— 选择运行方案 —', '方案sk-b(默认)(新方案,不绑组合)'])
     w.unmount()
   })
 })

@@ -362,13 +362,57 @@ describe('SuiteCompose — 完成编排与非属主(13)', () => {
       { executionId: 5, batchId: 'suite-5-x', mode: 'chain', units: 2, estimatedRuns: 2 } as never)
     const { w, router } = await mountCompose('/suites/5/compose')
     const push = vi.spyOn(router, 'push')
-    // 界面一侧的补齐 / 临时调整在 SuiteRunPreflight.units 用例里;这里只验交接
+    vi.mocked(suitesApi.validateSuite).mockResolvedValue({
+      ok: true, mode: 'chain', unitCount: 2, estimatedRuns: 2, runCap: 1000,
+      gates: 0, degraded: false, inFlight: null, items: [],
+    })
+    vi.mocked(suitesApi.patchSuite).mockResolvedValue(draftSummary({ suiteId: 5 }))
+    await w.find('[data-testid="suite-compose-finish"]').trigger('click')
+    await flushPromises()
+    await dq('input[value="run"]')!.setValue(true)
+    await dq('[data-testid="suite-compose-finish-save"]')!.trigger('click')
+    await flushPromises()
+    expect(w.findComponent(SuiteRunPreflight).props('open')).toBe(true)
     const ov = { 'sc-a': [{ key: 'maker', service: 'svc', identity: 't1' }] }
     w.findComponent(SuiteRunPreflight).vm.$emit('run', 'personal', ov)
+    w.findComponent(SuiteRunPreflight).vm.$emit('run', 'personal', ov)
+    expect(suitesApi.runSuite).toHaveBeenCalledTimes(1)
     await flushPromises()
     expect(suitesApi.runSuite)
       .toHaveBeenCalledWith(5, { credentialSource: 'personal', participantOverrides: ov })
     expect(push).toHaveBeenCalledWith('/executions/5')
+    w.unmount()
+  })
+
+  it('选中段试跑先预检，失败后重试通过才按同一个 ref 发起，连击只提交一次', async () => {
+    vi.mocked(suitesApi.getSuite).mockResolvedValue(detailOf({ modeConfig: { units: { 'sc-b': { ref: 'buy' } } } }))
+    vi.mocked(suitesApi.validateSuite).mockRejectedValueOnce(new Error('503')).mockResolvedValueOnce({
+      ok: true, mode: 'chain', unitCount: 2, estimatedRuns: 2, runCap: 1000,
+      gates: 0, degraded: false, inFlight: null, items: [],
+    })
+    let finish!: () => void
+    vi.mocked(suitesApi.runSuite).mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ executionId: 42, batchId: 'b', mode: 'chain', units: 2, estimatedRuns: 2 })
+    }))
+    const { w } = await mountCompose('/suites/5/compose')
+    w.findComponent({ name: 'VueFlow' }).vm.$emit('node-click', { node: { id: 'sc-b' } })
+    await flushPromises()
+    await w.find('[data-testid="suite-compose-tryrun"]').trigger('click')
+    await flushPromises()
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(5, undefined, undefined, { only: ['buy'] })
+    expect(suitesApi.runSuite).not.toHaveBeenCalled()
+    expect(dq('[data-testid="suite-preflight-run"]')!.attributes('disabled')).toBeDefined()
+    await dq('[data-testid="suite-preflight-retry"]')!.trigger('click')
+    await flushPromises()
+    const button = dq('[data-testid="suite-preflight-run"]')!.element as HTMLButtonElement
+    button.click()
+    button.click()
+    await flushPromises()
+    expect(button.disabled).toBe(true)
+    expect(suitesApi.runSuite).toHaveBeenCalledTimes(1)
+    expect(suitesApi.runSuite).toHaveBeenCalledWith(5, { only: ['buy'], credentialSource: 'personal' })
+    finish()
+    await flushPromises()
     w.unmount()
   })
 

@@ -658,7 +658,7 @@ export const CONTRACT_SCHEMA_DOC =
         "type": "object"
       },
       "ProjectContextOut": {
-        "description": "§9 ProjectContext:前端 ProjectLayout 的统一上下文入口。\n\neffectivePermissions = 表 C 的项目级行为投影(``project_behaviors()``,\n已按生命周期冻结)—— 项目内动作的唯一出口;capabilities = 容器能力\n矩阵(§7)。不返回秘密或全部对象级权限;行上的按钮读行能力位,对象\n状态约束由资源接口及后端实时判断。``myRole`` 只用于展示与筛选文案。",
+        "description": "§9 ProjectContext:前端 ProjectLayout 的统一上下文入口。\n\neffectivePermissions = 表 C 的项目级行为投影(``project_behaviors()``,\n已按生命周期冻结)—— 项目内动作的唯一出口;capabilities = 容器能力\n矩阵(§7)。不返回秘密或全部对象级权限;行上的按钮读行能力位,对象\n状态约束由资源接口及后端实时判断。``myRole`` 只用于展示与筛选文案。\n``entries`` = 新入口在本项目的开放状态(S15;与 capabilities 分开:\n那个是容器能做什么,这个是本次放量开到哪)。",
         "properties": {
           "capabilities": {
             "additionalProperties": {
@@ -676,6 +676,9 @@ export const CONTRACT_SCHEMA_DOC =
             },
             "title": "Effectivepermissions",
             "type": "object"
+          },
+          "entries": {
+            "$ref": "#/$defs/ProjectEntriesOut"
           },
           "id": {
             "title": "Id",
@@ -722,9 +725,34 @@ export const CONTRACT_SCHEMA_DOC =
           "status",
           "effectivePermissions",
           "capabilities",
-          "configuration"
+          "configuration",
+          "entries"
         ],
         "title": "ProjectContextOut",
+        "type": "object"
+      },
+      "ProjectEntriesOut": {
+        "description": "新入口按本项目的开放状态(改造计划 S15;``services/entry_flags``):不是\n授权,只决定界面走哪套规则、后端认不认新请求面。\n\ncontractV2 = 新工作选择(新版交互契约 v2:跟随项目默认时完整换用 + 预检\n证据链);schemeBatch = 同场景多方案的批量发起(要求 v2 也开,否则恒假);\nschemeEdit = 新方案编辑(新界面 + 新编辑命令 PATCH;关 = 兼容区整稿保存)。",
+        "properties": {
+          "contractV2": {
+            "title": "Contractv2",
+            "type": "boolean"
+          },
+          "schemeBatch": {
+            "title": "Schemebatch",
+            "type": "boolean"
+          },
+          "schemeEdit": {
+            "title": "Schemeedit",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "contractV2",
+          "schemeBatch",
+          "schemeEdit"
+        ],
+        "title": "ProjectEntriesOut",
         "type": "object"
       },
       "ProjectSettingsOut": {

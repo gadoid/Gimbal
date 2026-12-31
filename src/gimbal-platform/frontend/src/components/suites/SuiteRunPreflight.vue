@@ -15,9 +15,11 @@
   <Dialog :open="open" @update:open="$emit('update:open', $event)">
     <DialogContent class="pf-dialog" :class="{ 'has-units': units.length > 0 }" data-testid="suite-preflight">
       <DialogHeader>
-        <DialogTitle>运行预检</DialogTitle>
+        <DialogTitle>{{ replayId ? '重跑失败单元预检' : '运行预检' }}</DialogTitle>
       </DialogHeader>
 
+      <p v-if="scope?.only" class="pf-summary">试跑选中段 {{ scope.only.join('、') }}，包含上游</p>
+      <p v-if="scope?.toNode" class="pf-summary">串联运行至 {{ scope.toNode }}</p>
       <div v-if="loading && !out" class="pf-loading">检查中…</div>
       <template v-else-if="out">
         <p class="pf-summary" data-testid="suite-preflight-summary">
@@ -33,15 +35,22 @@
         </p>
         <!-- 重新校验期间上一份明细还在(改了一格临时调整 / 换了凭证来源):
              这里说一声,结论以回来后的那一份为准,发起键此时不可点 -->
-        <p v-if="loading" class="pf-rechecking" data-testid="suite-preflight-rechecking">重新检查中…</p>
-        <p v-if="out.degraded" class="pf-degraded">
-          执行器编译链路不可用,已降级为本地结构检查 —— 未校验变量
+        <p v-if="loading" class="pf-rechecking" data-testid="suite-preflight-rechecking">重新检查中…下方为上次明细，仅供对照。</p>
+        <p v-if="replayId && out.rerun?.only?.length" class="pf-summary" data-testid="suite-replay-pools">
+          原凭证池为{{ poolLabel(out.rerun.originalCredentialSource) }}，本次凭证池{{ out.rerun.currentCredentialSource ? '为' + poolLabel(out.rerun.currentCredentialSource) : '不可用' }}。
+          按当前编排重跑 {{ out.rerun.only.join('、') }} 及其上游，沿用原执行的临时调整。
+        </p>
+        <p v-if="!loading && !failed && (out.degraded || !out.ok || !poolVerified)" class="pf-degraded">
+          <template v-if="out.degraded">执行器编译暂不可用，变量尚未校验。</template>
+          <template v-else-if="!poolVerified">无法核对原凭证池与本次凭证池，请检查权限或重新发起运行。</template>
+          <template v-else>预检未通过，请处理下方问题后重试。</template>
+          <button type="button" class="pf-go" data-testid="suite-preflight-retry" @click="retryCheck">重试</button>
         </p>
 
         <!-- S8 收口:凭证来源(场景在普通项目时可选项目凭证) -->
-        <div v-if="projectId != null" class="pf-cred" data-testid="pf-cred">
+        <div v-if="!replayId && projectId != null" class="pf-cred" data-testid="pf-cred">
           <span class="pf-cred-label">凭证来源</span>
-          <select v-model="credentialSource" data-testid="pf-cred-source">
+          <select v-model="credentialSource" :disabled="running" @change="check" data-testid="pf-cred-source">
             <option value="personal">个人凭证</option>
             <option value="project">项目凭证</option>
           </select>
@@ -68,10 +77,17 @@
           </li>
         </ul>
 
+        <ul v-if="out.memberSources?.length" class="pf-list" data-testid="suite-member-sources">
+          <li v-for="m in out.memberSources" :key="m.scenarioId" class="pf-item">
+            {{ m.name }} · 方案 {{ m.schemeId }} · {{ poolLabel(m.credentialSource) }} ·
+            {{ m.configError ? '执行配置不可用' : effectiveConfigLabel(m.execConfigSource, m.execConfigId, execRows) }}
+          </li>
+        </ul>
         <!-- 逐单元明细 + 就地补齐 / 临时调整(编排模式才有;聚合模式 units 为空) -->
         <SuiteUnitContexts
           v-if="units.length"
           :units="units"
+          :readonly="!!replayId || running"
           :exec-rows="execRows"
           :env-names="envNames"
           :credential-source="credentialSource"
@@ -82,7 +98,7 @@
         />
       </template>
       <div v-else-if="failed" class="pf-loading" data-testid="suite-preflight-failed">
-        预检服务不可用{{ failReason ? `:${failReason}` : '' }} —— 可直接发起(运行侧仍有同口径校验)
+        预检未完成{{ failReason ? `，${failReason}` : '' }}。通过预检后才能发起。
         <button type="button" class="pf-go" data-testid="suite-preflight-retry" @click="retryCheck">重试</button>
       </div>
 
@@ -101,8 +117,8 @@
           class="btn-primary"
           data-testid="suite-preflight-run"
           :disabled="!canRun || running"
-          @click="emit('run', credentialSource, overrides)"
-        >{{ running ? '发起中…' : '开始运行' }}</button>
+          @click="submit"
+        >{{ running ? '发起中…' : replayId ? '确认重跑' : '开始运行' }}</button>
       </DialogFooter>
     </DialogContent>
   </Dialog>
@@ -113,7 +129,8 @@ import { computed, ref, watch } from 'vue'
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
-import { validateSuite, type ValidateOut } from '@/api/suites'
+import { effectiveConfigLabel } from '@/utils/run-precheck'
+import { validateSuite, type SuiteValidationScope, type ValidateOut } from '@/api/suites'
 import { ApiError } from '@/api/http'
 import type { ParticipantOverride } from '@/api/runs'
 import { listExecConfigs, listProjectExecConfigs, type ExecConfigRow } from '@/api/execConfigs'
@@ -127,6 +144,7 @@ const props = defineProps<{
   open: boolean
   suiteId: number
   running?: boolean
+  scope?: SuiteValidationScope
   /** S8 收口:suite 所属的普通项目(我为其成员时才传;null = 只显个人) */
   projectId?: number | null
   /** 外层已有最新 detail 时传入(仅用于打开时跳过重复拉取,不必须)。 */
@@ -143,7 +161,10 @@ const emit = defineEmits<{
 
 /** 凭证来源(S8 收口):预检与运行同池;换来源即按新池重新预检 */
 const credentialSource = ref<'personal' | 'project'>('personal')
-watch(credentialSource, () => { if (props.open) void check() })
+const replayId = computed(() => props.scope?.rerunExecutionId)
+function poolLabel(pool: string): string {
+  return pool === 'project' ? '项目凭证' : pool === 'personal' ? '个人凭证' : '未知'
+}
 
 const loading = ref(false)
 const failed = ref(false)
@@ -154,7 +175,8 @@ const out = ref<ValidateOut | null>(null)
 /** 逐单元的生效明细(编排模式才有;聚合模式 / 旧后端缺键 = 空) */
 const units = computed(() => out.value?.units ?? [])
 
-const inFlightBatch = computed(() => out.value?.inFlight?.batchId ?? null)
+const inFlightBatch = computed(() =>
+  loading.value || failed.value ? null : out.value?.inFlight?.batchId ?? null)
 
 // ── 逐单元的临时调整(第五步 5-4;后端 5-3)─────────────────────
 /** {单元 ref: [{key, service, identity}]}。只存在这次预检里:关掉即清、不落
@@ -166,20 +188,26 @@ const overrides = ref<Record<string, ParticipantOverride[]>>({})
  *  发起才放行 —— 「临时调整或凭证池一变,上次结论即作废;仅当最近一次通过的
  *  输入和提交内容一致时允许发起」(2026-12-29 外部评审 P1)。 */
 function inputKey(): string {
-  const pool = props.projectId != null && credentialSource.value === 'project'
-    ? 'project' : ''
-  return JSON.stringify([pool, overrides.value])
+  return JSON.stringify([props.suiteId, props.projectId, props.scope, credentialSource.value, overrides.value])
 }
 const passedKey = ref('')
-/** 服务端结论 ok 才放行,且输入没变;预检服务本身不可用时不拦(运行侧仍有同
- *  口径校验)—— 只对「手里没有结论」的首次加载成立。重新校验期间(手里是上
- *  一份结论)、重新校验没有回来(手里是改动之前的那一份)、输入变了而结论还
- *  是旧输入的,都不放行。 */
+const poolVerified = computed(() => {
+  if (!replayId.value) return true
+  const r = out.value?.rerun
+  return r?.executionId === replayId.value && Array.isArray(r.only) && r.only.length > 0
+    && (r.originalCredentialSource === 'personal' || r.originalCredentialSource === 'project')
+    && r.currentCredentialSource === r.originalCredentialSource
+})
 const canRun = computed(() =>
-  out.value
-    ? !loading.value && !failed.value && out.value.ok && !inFlightBatch.value
-      && passedKey.value === inputKey()
-    : failed.value)
+  props.open && !props.running && !loading.value && !failed.value
+  && out.value?.ok === true && !out.value.degraded && !inFlightBatch.value
+  && poolVerified.value && passedKey.value === inputKey())
+
+function submit(): void {
+  if (!canRun.value) return
+  const source = replayId.value ? out.value?.rerun?.currentCredentialSource : credentialSource.value
+  if (source) emit('run', source, overrides.value)
+}
 
 function withoutOverride(ref: string, p: ParticipantTarget): ParticipantOverride[] {
   return (overrides.value[ref] ?? []).filter((o) => !(o.key === p.key && o.service === p.service))
@@ -214,6 +242,8 @@ async function loadNames(): Promise<void> {
   const pid = props.projectId ?? null
   if (namesLoadedFor === pid) return
   namesLoadedFor = pid
+  execRows.value = []
+  envNames.value = {}
   const [personal, project, envs] = await Promise.all([
     listExecConfigs().catch(() => [] as ExecConfigRow[]),
     pid != null
@@ -221,6 +251,7 @@ async function loadNames(): Promise<void> {
       : Promise.resolve([] as ExecConfigRow[]),
     listEnvironments().catch(() => []),
   ])
+  if (namesLoadedFor !== pid) return
   execRows.value = [...project, ...personal]
   envNames.value = Object.fromEntries(envs.map((e) => [e.id, e.name]))
 }
@@ -229,7 +260,9 @@ async function loadNames(): Promise<void> {
 let seq = 0
 
 async function check(): Promise<void> {
+  if (!props.open) return
   const my = ++seq
+  passedKey.value = ''
   loading.value = true
   failed.value = false
   failReason.value = ''
@@ -239,20 +272,21 @@ async function check(): Promise<void> {
     ? 'project' : undefined
   const ov = overrides.value
   const withOv = Object.keys(ov).length > 0
-  const key = JSON.stringify([pool ? 'project' : '', ov])
+  const key = inputKey()
   try {
-    const res = withOv
-      ? await validateSuite(props.suiteId, pool, ov)
-      : pool
-        ? await validateSuite(props.suiteId, pool)
-        : await validateSuite(props.suiteId)
-    if (my !== seq) return
+    const res = props.scope
+      ? await validateSuite(props.suiteId, pool, withOv ? ov : undefined, props.scope)
+      : withOv
+        ? await validateSuite(props.suiteId, pool, ov)
+        : pool
+          ? await validateSuite(props.suiteId, pool)
+          : await validateSuite(props.suiteId)
+    if (my !== seq || key !== inputKey()) return
     out.value = res
     passedKey.value = key
-    // 明细里要把配置与环境的 id 写成名字:回包带逐单元明细才取(聚合模式不多发请求)
-    if (res.units?.length) void loadNames()
+    if (res.units?.length || res.memberSources?.length) void loadNames()
   } catch (e) {
-    if (my !== seq) return
+    if (my !== seq || key !== inputKey()) return
     if (withOv && e instanceof ApiError && e.status === 422
       && e.code === 'participant_override_invalid') {
       // 调整指向的单元已不属于这个场景集(别处改过):调整留不住,清掉重校验一次
@@ -280,23 +314,21 @@ function viewInFlight(): void {
 // 打开即校验;关掉时临时调整随之清掉(仅这次运行),结论也清掉 —— 宿主复用
 // 这一个弹窗(场景集列表整页共用),换一个场景集再开不能显示上一个场景集的
 // 结论;在途的回包作废(序号前进)
-watch(() => props.open, (v) => {
-  if (v) {
-    void check()
-    return
-  }
+watch([() => props.open, () => props.suiteId, () => props.projectId, () => JSON.stringify(props.scope)], () => {
+  seq += 1
   overrides.value = {}
+  credentialSource.value = 'personal'
   out.value = null
   failed.value = false
   failReason.value = ''
   passedKey.value = ''
   loading.value = false
-  seq += 1
-})
+  if (props.open) void check()
+}, { immediate: true })
 </script>
 
 <style scoped>
-.pf-dialog { display: flex; flex-direction: column; gap: 0.75rem; max-width: 33.75rem; }
+.pf-dialog { max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; gap: 0.75rem; max-width: 33.75rem; }
 /* 带逐单元明细(参与者表七列)时放宽 */
 .pf-dialog.has-units { max-width: min(60rem, calc(100vw - 2rem)); width: min(60rem, calc(100vw - 2rem)); }
 .pf-loading { padding: 1.125rem 0; text-align: center; color: var(--proof-muted); font-size: 0.8125rem; }

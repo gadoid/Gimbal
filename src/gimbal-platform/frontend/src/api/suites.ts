@@ -220,7 +220,28 @@ export interface ValidateItem {
   action?: string
 }
 
+export interface SuiteValidationScope {
+  only?: string[]
+  toNode?: string
+  rerunExecutionId?: number
+}
+
 export interface ValidateOut {
+  memberSources?: {
+    scenarioId: string
+    name: string
+    schemeId: string
+    execConfigId: number | null
+    execConfigSource: SuiteUnitContext['execConfigSource']
+    credentialSource: 'personal' | 'project'
+    configError: boolean
+  }[]
+  rerun?: {
+    executionId: number
+    only: string[]
+    originalCredentialSource: 'personal' | 'project'
+    currentCredentialSource: 'personal' | 'project' | null
+  }
   ok: boolean
   mode: string
   unitCount: number
@@ -375,10 +396,11 @@ export async function rerunFailedUnits(
 export async function validateSuite(
   suiteId: number, credentialSource?: 'personal' | 'project',
   participantOverrides?: Record<string, ParticipantOverride[]>,
+  scope?: SuiteValidationScope,
 ): Promise<ValidateOut> {
   const { data } = await http.post<ValidateOut>(
     `/suites/${suiteId}/validate`,
-    participantOverrides ? { participantOverrides } : null,
+    scope || participantOverrides ? { ...scope, ...(participantOverrides ? { participantOverrides } : {}) } : null,
     { params: credentialSource ? { credentialSource } : {} })
   return data
 }

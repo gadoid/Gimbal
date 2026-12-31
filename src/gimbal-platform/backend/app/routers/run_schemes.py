@@ -52,6 +52,7 @@ from ..services import (
     scheme_store,
     scheme_write_audit,
 )
+from ..services.entry_flags import ENTRY_SCHEME_EDIT, require_entry
 from ._error_mapping import not_found_404
 
 router = APIRouter(prefix="/scenarios", tags=["run-schemes"])
@@ -307,7 +308,10 @@ async def edit_run_scheme(
 ) -> dict:
     """新编辑命令(改造计划 S10):白名单字段的无损保存 —— 旧绑定原值保留,
     实体 + 修订必带。旧整稿 PUT 不动。"""
-    _, scheme = await _load_scheme(db, user, scenario_id, scheme_id)
+    scen, scheme = await _load_scheme(db, user, scenario_id, scheme_id)
+    # 改造计划 S15:新方案编辑的入口闸 —— 本项目没开放(或已关闭)403
+    # (点名 scheme_edit);旧整稿 PUT 不受影响,界面退回兼容区整稿保存
+    require_entry(ENTRY_SCHEME_EDIT, scen.project_id)
     # pydantic 的 fields_set 记的是字段名;字段闸按 wire 名比(与白名单一致)
     wire_of = {n: (f.alias or n) for n, f in SchemeEditIn.model_fields.items()}
     given = ({wire_of.get(k, k) for k in body.model_fields_set}

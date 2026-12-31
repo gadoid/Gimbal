@@ -26,6 +26,7 @@ import type { SchemeV2 } from '@/api/scenario-composer'
 import type { ScenarioParticipant } from '@/types/plate'
 import { participantGapName, participantUsedBy } from '@/utils/participants'
 import { buildSchemePreviewBody, execSourceText, type CredentialSource } from '@/utils/scheme-workbench'
+import { useExecEntries } from '@/composables/useExecEntries'
 
 const props = withDefaults(defineProps<{
   scenarioId: string
@@ -80,11 +81,14 @@ const declared = computed(() => props.participantDecls.length > 0)
 const active = computed(() =>
   !blocked.value && (declared.value || props.resolveSource))
 
+/** 场景所属项目的新入口开放状态(S15;工作台 provide):v2 开着预览才带契约标记 */
+const entries = useExecEntries()
 const body = computed<PreviewRequest | null>(() => buildSchemePreviewBody({
   scenarioId: props.scenarioId,
   scheme: props.scheme,
   execChoice: props.execChoice, participantOverrides: overrides.value,
   credentialSource: props.projectId != null ? cred.value : undefined,
+  entries: entries.value,
 }))
 
 /** 抽屉的候选按这次生效的配置选择认圈定(改造计划 S09):与预览同一个请求体里

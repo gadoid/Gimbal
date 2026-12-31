@@ -13,7 +13,10 @@ import {
   effectiveConfigLabel, execChoiceName, execChoiceToRequest, hasGateSignals, isRunnableResult,
   matrixState, schemeSig, selectedVersion, withExecChoice, workingChoiceLabel,
 } from '@/utils/run-precheck'
-import { contractFields, evidenceFields, execContract } from '@/utils/exec-contract'
+import {
+  contractFields, contractV2Open, evidenceFields, execContract, schemeBatchEnabled, schemeEditEnabled,
+  type ProjectEntries,
+} from '@/utils/exec-contract'
 import type { PrecheckItem, PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 
 const scheme = (over: Partial<SchemeV2> = {}): SchemeV2 => ({
@@ -338,6 +341,57 @@ describe('新版交互契约标记与证据(改造计划 S05;台账 §3.196)', (
     expect(evidenceFields(result({ inputCredential: 'a.b' }))).toEqual({})
     expect(evidenceFields(null)).toEqual({})
     expect(evidenceFields(undefined)).toEqual({})
+  })
+})
+
+describe('开关按项目(改造计划 S15;台账 §3.206):给了 entries 只认 entries,没给才落兜底开关', () => {
+  const OPEN: ProjectEntries = { contractV2: true, schemeBatch: true, schemeEdit: true }
+  const V2_CLOSED: ProjectEntries = { contractV2: false, schemeBatch: false, schemeEdit: true }
+  const EDIT_CLOSED: ProjectEntries = { contractV2: true, schemeBatch: false, schemeEdit: false }
+  const args = { scenarioId: 'sc-1', schemeId: 'rs-1', opts: { schemeId: 'rs-1', schemeName: '冒烟' } }
+  afterEach(() => { execContract.enabled = false; execContract.schemeBatch = false })
+
+  it('三个入口各看各的键;兜底开关与 entries 互不串门', () => {
+    expect(contractV2Open(OPEN)).toBe(true)
+    expect(contractV2Open(V2_CLOSED)).toBe(false)
+    expect(schemeBatchEnabled(OPEN)).toBe(true)
+    expect(schemeBatchEnabled(EDIT_CLOSED)).toBe(false)
+    expect(schemeEditEnabled(OPEN)).toBe(true)
+    expect(schemeEditEnabled(EDIT_CLOSED)).toBe(false)
+    // 没给 entries(null / undefined)= 兜底:部署缺省 v2 / 批量关、新方案编辑开
+    expect(contractV2Open(null)).toBe(false)
+    expect(contractV2Open(undefined)).toBe(false)
+    expect(schemeBatchEnabled(null)).toBe(false)
+    expect(schemeEditEnabled(null)).toBe(true)
+    execContract.enabled = true; execContract.schemeBatch = true
+    expect(contractV2Open(null)).toBe(true)
+    expect(schemeBatchEnabled(null)).toBe(true)
+  })
+
+  it('本项目 v2 开着:四个请求面的标记与证据都带(兜底关着也带)', () => {
+    expect(contractFields(OPEN)).toEqual({ execConfigContract: 'v2' })
+    expect(execChoiceToRequest('', OPEN)).toEqual({ execConfigContract: 'v2' })
+    expect(execChoiceToRequest('12', OPEN)).toEqual({ execConfigId: 12, execConfigContract: 'v2' })
+    expect(buildPrecheckItem({ ...args, entries: OPEN })).toMatchObject({ execConfigContract: 'v2' })
+    expect(evidenceFields(result({ scenarioRevision: 3, inputCredential: 'a.b' }), OPEN))
+      .toEqual({ expectedScenarioRevision: 3, inputCredential: 'a.b' })
+  })
+
+  it('本项目 v2 关着:标记与证据都不带 —— 兜底开关开着也不带(按项目,不是按部署)', () => {
+    execContract.enabled = true
+    expect(contractFields(V2_CLOSED)).toEqual({})
+    expect(execChoiceToRequest('12', V2_CLOSED)).toEqual({ execConfigId: 12 })
+    expect(buildPrecheckItem({ ...args, entries: V2_CLOSED })).not.toHaveProperty('execConfigContract')
+    expect(evidenceFields(result({ scenarioRevision: 3, inputCredential: 'a.b' }), V2_CLOSED)).toEqual({})
+    expect(withExecChoice({ scenarioId: 'sc-1', schemeId: 'rs-1' }, '9', V2_CLOSED))
+      .toEqual({ scenarioId: 'sc-1', schemeId: 'rs-1', execConfigId: 9 })
+  })
+
+  it('试算入参的标记与原入参同一个来源:entries 开着带、关着不带', () => {
+    const base: PrecheckItem = { scenarioId: 'sc-1', schemeId: 'rs-1', execConfigId: 5 }
+    expect(withExecChoice(base, '9', OPEN)).toEqual({ scenarioId: 'sc-1', schemeId: 'rs-1', execConfigId: 9, execConfigContract: 'v2' })
+    expect(withExecChoice({ ...base, execConfigContract: 'v2' }, EXEC_CHOICE_FOLLOW, V2_CLOSED))
+      .toEqual({ scenarioId: 'sc-1', schemeId: 'rs-1' })
   })
 })
 

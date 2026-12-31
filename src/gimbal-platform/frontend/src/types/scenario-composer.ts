@@ -166,6 +166,9 @@ export interface ScenarioOptionsItem {
   name: string
   visibility: 'private' | 'public'
   owner: string
+  /** 所属项目(改造计划 S15):执行器入队时按它取那个项目的新入口开放状态;
+   *  旧后端没有这个字段 */
+  projectId?: number | null
 }
 
 export interface ScenarioOptionsPage {

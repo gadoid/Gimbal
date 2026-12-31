@@ -368,6 +368,7 @@ import RunDialog from '@/components/composer/RunDialog.vue'
 import ComposerDebugBar from '@/components/composer/ComposerDebugBar.vue'
 import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue'
 import { useComposerDebug } from '@/composables/useComposerDebug'
+import { provideExecEntries } from '@/composables/useExecEntries'
 import { EXEC_CHOICE_FOLLOW, execChoiceToRequest } from '@/utils/run-precheck'
 import ConstantPoolPanel from '@/components/composer/ConstantPoolPanel.vue'
 import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
@@ -687,10 +688,17 @@ const debug = useComposerDebug({
     ? EXEC_CHOICE_FOLLOW : projectStore.workingChoiceOf(workingProjectId.value)),
   // 配置清单与参与者组合按场景所属项目取(改造计划 S07;未保存的场景也取)
   configProjectId: () => workingProjectId.value,
+  // 新入口开放状态按场景所属项目(改造计划 S15):v2 开着三个请求面才带契约标记
+  entries: () => contractEntries.value,
 })
+/** 场景所属项目的新入口开放状态(S15):授权请求成功前读不到(null → 兜底:关) */
+const contractEntries = computed(() => (workingProjectId.value == null
+  ? null : projectStore.entriesOf(workingProjectId.value)))
+// 树里的叶子(运行面板等)inject 这一份,不逐层透传
+provideExecEntries(contractEntries)
 const debugPreviewOpen = ref(false)
 /** 「生效明细」弹层的入参与调试预览同一份:选择器的值 → 请求键 */
-const debugExec = computed(() => execChoiceToRequest(debug.conditions.execChoice))
+const debugExec = computed(() => execChoiceToRequest(debug.conditions.execChoice, contractEntries.value))
 
 /** 深链预选(方案工作台「▶ 运行此方案」,阶段③):?runScheme=rs-xxx 传入;
  *  ?runCred=project 一并预选项目凭证(第三步第二片:方案卡快捷运行转弹窗)。

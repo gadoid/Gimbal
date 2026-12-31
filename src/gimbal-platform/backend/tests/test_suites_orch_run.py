@@ -292,6 +292,16 @@ async def test_rerun_failed_units(client, monkeypatch):
     ex = await _wait_final(exec_id)
     assert ex.status == "failed"
 
+    assert ex.config_json["credentialSource"] == "personal"
+    # 旧执行没有显式个人池，逐单元冻结的空项目 id 仍可确认来源。
+    async with db_module.SessionLocal() as db:
+        old = await db.get(Execution, exec_id)
+        old.config_json = {k: v for k, v in old.config_json.items() if k != "credentialSource"}
+        await db.commit()
+    preview = await client.post(f"/api/suites/{sid}/validate", headers=owner,
+                                json={"rerunExecutionId": exec_id})
+    assert preview.json()["rerun"]["currentCredentialSource"] == "personal", preview.text
+
     # 非发起人重跑失败单元 → 403/404(S7.4 引用通道退役后无访问)
     roster = (await client.get(
         "/api/users/roster", headers=owner)).json()["items"]
@@ -365,3 +375,88 @@ async def test_list_latest_run_summary_own_initiated_only(client, monkeypatch):
     assert item["latestRun"]["status"] == "done"
     assert item["latestRun"]["executionId"] > 0
     assert item["latestRun"]["batchId"].startswith(f"suite-{sid}-")
+
+
+async def test_project_rerun_checks_pool_before_preview_and_dispatch(client, monkeypatch):
+    from app.routers import suites
+    from app.services import zone
+
+    from tests.helpers import mk_normal_project
+
+    await register_and_login(client, "rr_boot", "rr_bootpass123")
+    h = await register_and_login(client, "rr_admin", "rr_adminpass123")
+    pid = await mk_normal_project("rr-pool", {"rr_admin": "admin"})
+    base = f"/api/projects/{pid}"
+    r = await client.post(f"{base}/scenarios", headers=h, json=make_draft(
+        "sc-rr-pool", steps=STEPS))
+    assert r.status_code in (200, 201), r.text
+    sid = (await client.post(f"{base}/suites", headers=h, json={"name": "重跑项目池"})).json()["suiteId"]
+    url = f"/api/suites/{sid}"
+    r = await client.put(f"{url}/composition", headers=h, json={
+        "rev": 0, "mode": "compose", "members": [{"scenarioId": "sc-rr-pool"}],
+        "modeConfig": {"units": {"sc-rr-pool": {"ref": "main"}}}})
+    assert r.status_code == 200, r.text
+    _patch_pipeline(monkeypatch, _events(("main", "failed")))
+    r = await client.post(f"{url}/run", headers=h, json={"credentialSource": "project"})
+    assert r.status_code == 201, r.text
+    first = await _wait_final(r.json()["executionId"])
+    assert first.status == "failed"
+    body = {"rerunExecutionId": first.id}
+    rerun = f"{url}/runs/{first.id}/rerun-failed"
+    compiled = []
+    monkeypatch.setattr(suites, "_executor_compile", lambda g: compiled.append(g) or [])
+    r = await client.post(f"{url}/validate", headers=h, json=body)
+    assert r.json()["ok"] and not r.json()["degraded"], r.text
+    assert compiled[0]["control"] == {"only": ["main"]}
+    assert r.json()["rerun"] == {
+        "executionId": first.id, "only": ["main"],
+        "originalCredentialSource": "project", "currentCredentialSource": "project"}
+    assert r.json()["units"][0]["credentialSource"] == "project"
+    r = await client.post(f"{url}/validate?credentialSource=personal", headers=h, json=body)
+    assert r.status_code == 422
+    with monkeypatch.context() as patch:
+        async def unavailable(*args):
+            return False
+        patch.setattr(zone, "can_use_project_credentials", unavailable)
+        r = await client.post(f"{url}/validate", headers=h, json=body)
+        assert not r.json()["ok"] and not r.json()["units"]
+        assert r.json()["rerun"]["currentCredentialSource"] is None
+        r = await client.post(rerun, headers=h)
+        assert r.status_code == 409 and r.json()["detail"]["code"] == "credential_source_invalid"
+
+    _patch_pipeline(monkeypatch, _events(("main", "passed")))
+    r = await client.post(rerun, headers=h)
+    assert r.status_code == 201, r.text
+    second = await _wait_final(r.json()["executionId"])
+    assert second.config_json["credentialProjectId"] == pid
+    assert second.config_json["credentialSource"] == "project"
+    async with db_module.SessionLocal() as db:
+        old = await db.get(Execution, first.id)
+        old.config_json = {"graphSpec": first.config_json["graphSpec"]}
+        await db.execute(sa.update(ExecutionSnapshot).where(
+            ExecutionSnapshot.execution_id == first.id).values(execution_context_snapshot=None))
+        await db.commit()
+    for endpoint, data in ((f"{url}/validate", body), (rerun, None)):
+        r = await client.post(endpoint, headers=h, json=data)
+        assert r.status_code == 409 and "原凭证池无法确定" in r.text, r.text
+
+
+def test_conflicting_or_incomplete_original_credential_pool_is_rejected():
+    import pytest
+    from app.routers.suites import _original_pool
+    from app.services.execution_snapshot import graph_snapshot
+    from fastapi import HTTPException
+
+    personal = {"credProjectId": None}
+    project = {"credProjectId": 42}
+    assert _original_pool({}, graph_snapshot([project, project]), 42) == "project"
+    for cfg, units in [
+        ({}, [personal, project]),
+        ({}, [personal, {}]),
+        ({"credentialSource": "personal"}, [project]),
+        ({"credentialSource": "project", "credentialProjectId": 42}, [personal]),
+        ({}, [{"credProjectId": 35}]),
+    ]:
+        with pytest.raises(HTTPException) as error:
+            _original_pool(cfg, graph_snapshot(units), 42)
+        assert error.value.status_code == 409

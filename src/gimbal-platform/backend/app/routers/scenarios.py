@@ -841,6 +841,7 @@ async def _list_scenarios_core(
                     visibility=("public" if r.project_id == _pub_pid_list
                                 else "private"),
                     owner=r.owner_name or "",
+                    projectId=r.project_id,
                 )
                 for r in page_rows
             ]
@@ -920,6 +921,7 @@ async def _list_scenarios_core(
                 visibility=("public" if r.project_id == _pub_pid_opts
                             else "private"),
                 owner=r.owner_name or "",
+                projectId=r.project_id,
             )
             for r in page_rows
         ]

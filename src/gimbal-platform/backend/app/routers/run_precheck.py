@@ -32,15 +32,17 @@ from ..models import ComposerDataSet, ComposerRunScheme
 from ..models.composer_scenario import ComposerScenario
 from ..schemas.scenario_composer import (
     ParticipantOverride,
+    RunRequest,
     ServiceBinding,
     require_scheme_version_pair,
 )
 from ..services import run_dispatcher, scenario_store, scheme_store
 from ..services.access_token import Principal
+from ..services.entry_flags import ENTRY_SCHEME_BATCH, require_entry
 from ..services.exec_config import ExecConfigNotFound
 from ..services.run_dispatcher import definition_from_payload
 from ..services.run_params import RAW_SCHEME_ID
-from ._ownership import can_read_scenario_row
+from ._ownership import can_read_scenario_row, can_run_scenario, is_row_owner_id
 
 router = APIRouter(prefix="/run", tags=["runs"])
 
@@ -139,11 +141,28 @@ class PrecheckItem(BaseModel):
     expected_scheme_uid: str | None = Field(
         default=None, alias="expectedSchemeUid", max_length=64)
 
+    # S12 由工作台显式请求逐行检查，普通队列即便属于同场景也不切换语义。
+    scheme_batch: bool = Field(default=False, alias="schemeBatch")
+
     @model_validator(mode="after")
     def _expected_scheme_pair(self) -> PrecheckItem:
         require_scheme_version_pair(
             self.expected_revision, self.expected_scheme_uid)
+        if self.scheme_batch and (
+                self.exec_config_contract != "v2" or not self.expected_scheme_uid
+                or self.scheme_id in (DEFAULT_SCHEME_ID, RAW_SCHEME_ID)
+                or self.service_bindings):
+            raise ValueError("多方案预检须使用 v2、具体方案及版本，不能携带服务绑定")
         return self
+
+
+class SchemeBatchFacts(BaseModel):
+    """与派发记录同口径，空选择含一条隐式基线，n_runs 在单行内执行。"""
+
+    row_count: int = Field(alias="rowCount")
+    injection_count: int = Field(alias="injectionCount")
+    total_runs: int = Field(alias="totalRuns")
+    credential_source: Literal["personal", "project"] = Field(alias="credentialSource")
 
 
 class PrecheckResult(BaseModel):
@@ -238,6 +257,7 @@ class PrecheckResult(BaseModel):
     # 场景所属项目的默认行)。界面据此显示「方案固定 · 某某」或
     # 「跟随项目默认 · 某某」;配置不可加载时两者皆空。
     exec_config_id: int | None = Field(default=None, alias="execConfigId")
+    batch_facts: SchemeBatchFacts | None = Field(default=None, alias="batchFacts")
     resource_version: str | None = Field(default=None, alias="resourceVersion")
     exec_config_source: str | None = Field(default=None,
                                              alias="execConfigSource")
@@ -366,6 +386,9 @@ async def precheck_run(
         if not one.repair_blocked and one.exec_config_error is None:
             one.builtin_auth_shadowed = await builtin_auth_shadowed(
                 user.id if user is not None else None, scen_row)
+        # 包括环境混拼、凭证池不可用等提前返回的分支，多方案仅给通过项凭据。
+        if item.scheme_batch and not one.scheme_valid:
+            one.input_credential = None
         out.append(one)
     return out
 
@@ -501,6 +524,18 @@ async def _precheck_one(
         db, result, scen, item, user=user)
     if early is not None:
         return early
+    if item.scheme_batch:
+        # 改造计划 S15:批量发起的入口闸 —— 本项目没开放(或已关闭)403,与 v2
+        # 那道同一码(点名 scheme_batch);不悄悄退成单条预检
+        require_entry(ENTRY_SCHEME_BATCH, scen.project_id)
+        if scheme is None or scheme_store.compat_kind(scheme)[0] != scheme_store.COMPAT_NEW:
+            return _unrunnable(item, context_error={
+                "code": "scheme_batch_incompatible", "message": "旧兼容方案请单独运行"})
+        if user is None or not await can_run_scenario(
+                db, user, scenario_id=scen.scenario_id,
+                owner_id=scen.owner_id, project_id=scen.project_id):
+            return _unrunnable(item, context_error={
+                "code": "not_owner", "message": "当前没有场景执行权限"})
     selection = payload.get("dataSetSelection") or []
     entry_ids = payload.get("injectionEntryIds") or []
 
@@ -612,6 +647,19 @@ async def _precheck_one(
     # ── 可跑与否 = 派发硬门会不会拒,清单在 blocking_reasons 一处 ────
     result.scheme_valid = result.scheme_valid and not blocking_reasons(
         result, project_pool=ctx.cred_project_id is not None)
+    if item.scheme_batch and result.scheme_valid:
+        assert user_id is not None
+        try:
+            facts = await run_dispatcher.check_scheme_rows(
+                db, user_id, scen, ctx, RunRequest(
+                    scenarioId=scen.scenario_id, dataSetSelection=selection,
+                    injectionEntryIds=entry_ids),
+                cross_owner=scen.owner_id is not None and not is_row_owner_id(user_id, scen))
+            result.batch_facts = SchemeBatchFacts.model_validate(facts)
+        except (run_dispatcher.Conflict, run_dispatcher.NotFound) as exc:
+            result.scheme_valid = False
+            result.context_error = {"code": exc.code, "message": exc.message,
+                                    **getattr(exc, "extra", {})}
     return result
 
 

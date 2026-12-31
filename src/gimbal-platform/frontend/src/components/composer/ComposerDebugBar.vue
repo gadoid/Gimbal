@@ -197,7 +197,7 @@ const execGuard = useExecSwitchGuard({
   overrides: () => conditions.overrides,
   probe: (next) => {
     const item = props.scenarioId ? debug.precheckItem(props.scenarioId) : null
-    return item ? withExecChoice(item, next) : null
+    return item ? withExecChoice(item, next, debug.contractEntries.value) : null
   },
   nameOf: (next) => execChoiceName(next, [
     ...debug.projectConfigs.value, ...debug.personalConfigs.value]),

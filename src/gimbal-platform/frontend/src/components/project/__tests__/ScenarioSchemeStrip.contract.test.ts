@@ -14,7 +14,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ScenarioSchemeStrip from '@/components/project/ScenarioSchemeStrip.vue'
 import type { PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
-import { execContract } from '@/utils/exec-contract'
+import { execContract, type ProjectEntries } from '@/utils/exec-contract'
+import { getProjectContext } from '@/api/projects'
 vi.mock('@/api/projects', () => ({
   getProjectContext: vi.fn(async (id: number) => (
     { id, uid: `pc-${id}`, kind: 'normal', name: `项目 ${id}`, isDefault: false, status: 'active',
@@ -128,6 +129,50 @@ describe('ScenarioSchemeStrip · 快捷运行(改造计划 S08)', () => {
     } finally {
       execContract.enabled = false
     }
+  })
+
+  it('按项目(改造计划 S15):场景所属项目的 context 说 v2 开着 —— 兜底关着也带标记与证据', async () => {
+    vi.mocked(getProjectContext).mockResolvedValueOnce(
+      { id: 7, uid: 'pc-7', kind: 'normal', name: '项目 7', isDefault: false, status: 'active',
+        effectivePermissions: {}, capabilities: { execution: true },
+        configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
+        entries: { contractV2: true, schemeBatch: true, schemeEdit: true } } as never)
+    vi.mocked(precheckRun).mockResolvedValue([pass({ resourceVersion: 'rv-1', scenarioRevision: 4, inputCredential: 'c' } as Partial<PrecheckResult>)])
+    vi.mocked(runScenario).mockResolvedValue({ runId: 'r1', executionId: 9 } as never)
+    const { w } = await mountStrip({ projectId: 7 })
+    await w.find('[data-testid="card-run"]').trigger('click')
+    await flushPromises()
+    expect(getProjectContext).toHaveBeenCalledWith(7)
+    expect(lastItem()).toHaveProperty('execConfigContract', 'v2')
+    expect(lastRequest()).toMatchObject({
+      execConfigContract: 'v2', expectedScenarioRevision: 4, inputCredential: 'c',
+    })
+    w.unmount()
+  })
+
+  it('按项目(改造计划 S15):本项目 v2 关着 —— 兜底开关开着也不带;旧后端的 context 没有 entries 落兜底', async () => {
+    execContract.enabled = false
+    const ctx = (entries?: ProjectEntries) => (
+      { id: 7, uid: 'pc-7', kind: 'normal', name: '项目 7', isDefault: false, status: 'active',
+        effectivePermissions: {}, capabilities: { execution: true },
+        configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
+        ...(entries ? { entries } : {}) })
+    vi.mocked(getProjectContext).mockResolvedValueOnce(ctx({ contractV2: false, schemeBatch: false, schemeEdit: true }) as never)
+    vi.mocked(precheckRun).mockResolvedValue([pass({ resourceVersion: 'rv-1', scenarioRevision: 4, inputCredential: 'c' } as Partial<PrecheckResult>)])
+    vi.mocked(runScenario).mockResolvedValue({ runId: 'r1', executionId: 9 } as never)
+    const closed = await mountStrip({ projectId: 7 })
+    await closed.w.find('[data-testid="card-run"]').trigger('click')
+    await flushPromises()
+    expect(lastItem()).not.toHaveProperty('execConfigContract')
+    expect(lastRequest()).not.toHaveProperty('inputCredential')
+    closed.w.unmount()
+    // 旧后端(没有 entries 字段):同样落兜底
+    vi.mocked(getProjectContext).mockResolvedValueOnce(ctx() as never)
+    const legacy = await mountStrip({ projectId: 7 })
+    await legacy.w.find('[data-testid="card-run"]').trigger('click')
+    await flushPromises()
+    expect(lastItem()).not.toHaveProperty('execConfigContract')
+    legacy.w.unmount()
   })
 
   it('发起被判 409 precheck_input_changed:不说成「执行失败」,转运行弹窗重新检查', async () => {

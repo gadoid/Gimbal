@@ -446,6 +446,8 @@ export interface RunRequest {
   /** 批次键(执行设计 §1.2):执行器队列逐条顺序发起时共用;纯归并键,
    *  不参与分发语义 — 每条仍是独立 execution。单条发起不传。 */
   batchId?: string
+  /** 多方案逐条对账键，重试同一请求时复用。 */
+  clientRef?: string
   /** §8.2(ADR-0003 #21):显式 environmentId 全链不承载(发送
    *  被后端静默忽略)—— 执行标签按 身份 > 项目默认 > 平台默认 自动解析 */
   /** C5(P3-05):suite 编排执行 — 非空时走 graph 链(单元=平台场景);
@@ -629,8 +631,14 @@ export async function listRunSchemes(scenarioId: string): Promise<SchemeV2[]> {
   const { data } = await http.get<SchemeV2[]>(`/scenarios/${enc(scenarioId)}/run-schemes`)
   return data
 }
+/** 新建方案的体(改造计划 S11):新界面的新建**不带旧人员绑定** —— 固定执行配置 /
+ *  账户组合 / 服务绑定三样可给可不给。整稿 POST 照旧收它们(旧客户端、与旧方案
+ *  「保留兼容」的另存仍带)。 */
+export type SchemeCreateBody = Pick<SchemeV2, 'name' | 'dataSetSelection' | 'injectionEntryIds' | 'options'>
+  & Partial<Pick<SchemeV2, 'serviceBindings' | 'accountComboId' | 'execConfigId' | 'dataSetIds'>>
+
 export async function createRunScheme(
-  scenarioId: string, body: Omit<SchemeV2, 'schemeId' | 'isDefault'>,
+  scenarioId: string, body: SchemeCreateBody,
 ): Promise<SchemeV2> {
   const { data } = await http.post<SchemeV2>(
     `/scenarios/${enc(scenarioId)}/run-schemes`, body)
@@ -644,6 +652,29 @@ export async function updateRunScheme(
   },
 ): Promise<SchemeV2> {
   const { data } = await http.put<SchemeV2>(
+    `/scenarios/${enc(scenarioId)}/run-schemes/${enc(schemeId)}`, body)
+  return data
+}
+
+/** 新编辑命令的请求体(改造计划 S10 后端一片 `PATCH /scenarios/{id}/run-schemes/{sid}`;
+ *  S11 起工作台的保存 / 重命名走这里,台账 §3.194 / §3.202):版本成对必带;开放字段
+ *  四选若干,没给的不动。**没有绑定三字段**(固定执行配置 / 账户组合 / 服务绑定)—
+ *  带了后端 422 `scheme_edit_binding_forbidden`;改绑定仍走整稿 PUT / 修复命令。
+ *  默认方案给了名称、非空数据行或断言注入 → 422 `scheme_edit_default_restricted`。
+ *  版本落空 409 `scheme_revision_conflict`(与整稿 PUT / 预检 / 生效预览同码同形)。 */
+export interface SchemeEditBody {
+  expectedSchemeUid: string
+  expectedRevision: number
+  name?: string
+  dataSetSelection?: SchemeV2['dataSetSelection']
+  injectionEntryIds?: string[]
+  options?: SchemeV2['options']
+}
+
+export async function editRunScheme(
+  scenarioId: string, schemeId: string, body: SchemeEditBody,
+): Promise<SchemeV2> {
+  const { data } = await http.patch<SchemeV2>(
     `/scenarios/${enc(scenarioId)}/run-schemes/${enc(schemeId)}`, body)
   return data
 }
@@ -771,6 +802,7 @@ export async function validateEndpointFieldStates(
 // ── 执行器预检(执行设计 §1.6)────────────────────────────────
 /** 「这条用例 × 这个方案」预检入参 */
 export interface PrecheckItem {
+  schemeBatch?: boolean
   scenarioId: string
   /** 方案编号;保留值两个:``"raw"`` = 零方案的裸配方;``"default"``(P06 检查
    *  矩阵,2026-12-26)= 该场景的默认方案,回包的 schemeId 换成真实编号
@@ -805,6 +837,7 @@ export interface PrecheckItem {
 
 /** 单条预检结论 — 全部是「这条方案配置」的事实,不是用例状态(§1.4) */
 export interface PrecheckResult {
+  batchFacts?: import('./generated/openapi').SchemeBatchFacts | null
   resourceVersion?: string | null
   /** 这次预检实际读取的场景行版本(改造计划 S05):调用方 v2 发起时经
    *  expectedScenarioRevision 原样带回(初值 0 合法)。场景不可读的结论里为空;

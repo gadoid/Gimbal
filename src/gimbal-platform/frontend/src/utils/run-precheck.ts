@@ -22,7 +22,7 @@
 import type { PrecheckItem, PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 import type { ExecConfigRow } from '@/api/execConfigs'
 import type { RunConfirmOpts } from '@/composables/useRunAssembly'
-import { contractFields } from '@/utils/exec-contract'
+import { contractFields, type ProjectEntries } from '@/utils/exec-contract'
 
 /** 执行配置选择器的值:'' = 跟随(方案固定了用固定的那一行,否则项目默认)
  *  —— 请求不带两个键;'project_default' = 明确跟随项目默认,压过方案固定;
@@ -47,28 +47,36 @@ export function schemeKeepsOwnConfig(
  *  不发坏请求。改造计划 S05 起这是四个请求面**唯一**的转换函数:新版交互
  *  契约的标记 execConfigContract 也在这里并入(由 utils/exec-contract 的开关
  *  控制 —— 关着 = 不带,旧规则;开着 = 跟随 / 显式 / project_default 都带),
- *  调用方不必各自记得。 */
+ *  调用方不必各自记得。`entries` = 场景所属项目的新入口开放状态(S15,宿主从
+ *  stores/project 的 entriesOf 读);不给 = 兜底开关(部署缺省关)。 */
+export function execChoiceKeys(
+  choice: ExecChoice,
+): Pick<RunConfirmOpts, 'execConfigId' | 'execConfigMode'> {
+  if (choice === EXEC_CHOICE_PROJECT_DEFAULT) return { execConfigMode: 'project_default' }
+  if (choice !== EXEC_CHOICE_FOLLOW) {
+    const id = Number(choice)
+    if (Number.isInteger(id) && id > 0) return { execConfigId: id }
+  }
+  return {}
+}
+
 export function execChoiceToRequest(
   choice: ExecChoice,
+  entries?: ProjectEntries | null,
 ): Pick<RunConfirmOpts, 'execConfigId' | 'execConfigMode' | 'execConfigContract'> {
-  let keys: Pick<RunConfirmOpts, 'execConfigId' | 'execConfigMode'>
-  if (choice === EXEC_CHOICE_PROJECT_DEFAULT) keys = { execConfigMode: 'project_default' }
-  else if (choice !== EXEC_CHOICE_FOLLOW) {
-    const id = Number(choice)
-    keys = Number.isInteger(id) && id > 0 ? { execConfigId: id } : {}
-  } else keys = {}
-  return { ...keys, ...contractFields() }
+  return { ...execChoiceKeys(choice), ...contractFields(entries) }
 }
 
 /** 切换执行配置前的试算入参(改造计划 S09 评审项;收敛稿 §2.3):现有的预检入参只换
  *  配置的两个键,其余(调整、绑定、凭证来源、版本对)原样 —— 试算与切换后的正式预检
- *  才是同一个方案、同一份输入。跟随 / 认不出的值 = 两个键都不带(execChoiceToRequest
- *  同一条规则);入参不动。 */
-export function withExecChoice(item: PrecheckItem, next: ExecChoice): PrecheckItem {
-  const rest: PrecheckItem = { ...item }
-  delete rest.execConfigId
-  delete rest.execConfigMode
-  return { ...rest, ...execChoiceToRequest(next) }
+ *  才是同一个方案、同一份输入。跟随 / 认不出的值 = 两个键都不带(execChoiceKeys
+ *  同一条规则);入参不动。契约标记与原入参同一个来源:`entries` = 那个项目的开放
+ *  状态(S15,宿主给;不给 = 兜底开关)。 */
+export function withExecChoice(
+  item: PrecheckItem, next: ExecChoice, entries?: ProjectEntries | null,
+): PrecheckItem {
+  const { execConfigId: _id, execConfigMode: _mode, execConfigContract: _contract, ...rest } = item
+  return { ...rest, ...execChoiceToRequest(next, entries) }
 }
 
 /** 选择器的值写成一句(切换前的确认文案用;改造计划 S09 评审项):跟随 / 跟随项目
@@ -120,6 +128,8 @@ export function buildPrecheckItem(args: {
   scheme?: SchemeV2 | null
   execConfigId?: number | null
   execConfigMode?: 'project_default' | null
+  /** 场景所属项目的新入口开放状态(S15):v2 开着才带标记;不给 = 兜底开关 */
+  entries?: ProjectEntries | null
 }): PrecheckItem {
   const { scenarioId, schemeId, opts, scheme } = args
   // 执行配置的两个键:调用方单独给(执行器启动条的值),或已经在 opts 里
@@ -131,8 +141,8 @@ export function buildPrecheckItem(args: {
     ...(execId != null ? { execConfigId: execId } : {}),
     ...(execMode ? { execConfigMode: execMode } : {}),
     // 新版交互契约的标记(改造计划 S05):与发起请求同一个 —— 预检带了它,
-    // 回包才签发 inputCredential(开关关着 = 不带)
-    ...contractFields(),
+    // 回包才签发 inputCredential(本项目没开 = 不带)
+    ...contractFields(args.entries),
     serviceBindings: opts.serviceBindings ?? {},
     // 凭证来源恒带(个人 = 'personal',与缺省同义):执行器的预检体一直是这样,
     // 弹窗沿用同一份形状

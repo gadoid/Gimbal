@@ -72,6 +72,8 @@ function ctxFixture(kind: 'private' | 'public' | 'normal'): ProjectContextOut {
     effectivePermissions: perms[kind],
     capabilities: { ...MATRIX[kind] },
     configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
+    // 新入口在本项目的开放状态(改造计划 S15;后端 ProjectEntriesOut)
+    entries: { contractV2: false, schemeBatch: false, schemeEdit: true },
   }
 }
 

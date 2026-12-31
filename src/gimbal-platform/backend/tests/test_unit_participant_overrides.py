@@ -408,16 +408,18 @@ async def test_an_ambiguous_unit_key_is_refused_not_guessed(
 
 
 def test_launch_overrides_replay_is_all_or_nothing():
-    """留档形状不对 → 整份按空表(与自述一致),不回放一半:单元 a 合法、
-    单元 b 的条目多带一个键(模型 extra=forbid)→ 空表;全部合法才回放。"""
+    """任一单元留档损坏就阻断，不得静默切回默认映射。"""
     from app.routers.suites import _launch_overrides
+    from fastapi import HTTPException
 
     def _ex(units: list[dict]) -> Execution:
         return Execution(config_json={"graphSpec": {"units": units}})
 
     bad = dict(_over(OTHER), junk=1)
-    assert _launch_overrides(_ex([{"ref": "a", "participantOverrides": [_over(OTHER)]},
-                                  {"ref": "b", "participantOverrides": [bad]}])) == {}
+    with pytest.raises(HTTPException) as error:
+        _launch_overrides(_ex([{"ref": "a", "participantOverrides": [_over(OTHER)]},
+                               {"ref": "b", "participantOverrides": [bad]}]))
+    assert error.value.status_code == 409
     ok = _launch_overrides(_ex([{"ref": "a", "participantOverrides": [_over(OTHER)]},
                                 {"ref": "b", "participantOverrides": [_over(OTHER)]}]))
     assert {k: [o.model_dump() for o in v] for k, v in ok.items()} == {
@@ -492,6 +494,9 @@ async def test_rerun_failed_replays_the_launch_time_overrides(
     assert ex.status == "failed", ex.status
     assert _users_by_ref(launched[0]) == {"a": {LABEL: "upo_rr-t24-b"}}
 
+    preview = await client.post(f"/api/suites/{suite_id}/validate", headers=h,
+                                json={"rerunExecutionId": first})
+    assert preview.json()["units"][0]["participants"][0]["identity"] == OTHER, preview.text
     relaunched = _patch_pipeline(monkeypatch, _events(("a", "passed")))
     r = await client.post(
         f"/api/suites/{suite_id}/runs/{first}/rerun-failed", headers=h)
@@ -501,3 +506,49 @@ async def test_rerun_failed_replays_the_launch_time_overrides(
     assert _users_by_ref(relaunched[0]) == {"a": {LABEL: "upo_rr-t24-b"}}
     assert (await _last_cfg())["graphSpec"]["units"][0]["participantOverrides"] == [
         _over(OTHER)]
+
+
+async def test_suite_all_roles_keep_their_own_identity_through_replay(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    from app.routers import suites
+
+    h, _, _, _ = await _pair(client, "s13_all", "sc-s13-main", extra=(OTHER,))
+    for extra in ("sc-s13-before", "sc-s13-after"):
+        r = await client.post("/api/scenarios", headers=h, json=_draft(extra))
+        assert r.status_code in (200, 201), r.text
+    r = await client.post("/api/suites", headers=h, json={"name": "三段核对"})
+    url = f"/api/suites/{r.json()['suiteId']}"
+    roles = {"before": "setup", "main": "order", "after": "clean"}
+    r = await client.put(f"{url}/composition", headers=h, json={
+        "rev": 0, "mode": "chain",
+        "members": [{"scenarioId": f"sc-s13-{role}", "role": role} for role in roles],
+        "modeConfig": {"units": {f"sc-s13-{role}": {"ref": ref}
+                                 for role, ref in roles.items()}}})
+    assert r.status_code == 200, r.text
+    monkeypatch.setattr(suites, "_executor_compile", lambda graph: [])
+    expected = {"setup": OTHER, "order": BOUND, "clean": OTHER}
+    body = {"participantOverrides": {ref: [_over(name)] for ref, name in expected.items()}}
+    for attempt in range(2):
+        launched = _patch_pipeline(monkeypatch, _events(
+            ("setup", "passed"), ("order", "failed" if not attempt else "passed"),
+            ("clean", "passed")))
+        r = await client.post(f"{url}/validate", headers=h, json=body)
+        assert r.json()["ok"] and not r.json()["degraded"], r.text
+        units = r.json()["units"]
+        assert {u["role"]: u["ref"] for u in units} == roles
+        assert {u["ref"]: u["participants"][0]["identity"] for u in units} == expected
+        if attempt:
+            r = await client.post(f"{url}/runs/{body['rerunExecutionId']}/rerun-failed", headers=h)
+        else:
+            r = await client.post(f"{url}/run", headers=h, json=body)
+        assert r.status_code == 201, r.text
+        ex = await _wait_final(r.json()["executionId"])
+        body = {"rerunExecutionId": ex.id}
+        assert _users_by_ref(launched[0]) == {
+            "setup": {LABEL: "s13_all-t24-b"}, "order": {LABEL: "s13_all-t24-a"},
+            "clean": {LABEL: "s13_all-t24-b"}}
+        graph = ex.config_json["graphSpec"]
+        for section in ("before", "units", "after"):
+            unit = graph[section][0]
+            assert unit["participantOverrides"] == [_over(expected[unit["ref"]])]

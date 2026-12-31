@@ -77,15 +77,24 @@ const OPTS = { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe
 const DEFAULT: SchemeV2 = {
   schemeId: 'rs-001', schemeUid: 'u-1', name: '默认方案', isDefault: true, revision: 3,
   repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
-  options: OPTS,
+  options: OPTS, compatKind: 'new', compatReasons: [],
 }
+/** 「冒烟」自带服务绑定 —— 按后端的分类(改造计划 S10)是旧兼容方案;S11 起存量绑定区、
+ *  组合卡、固定提示这些原编辑入口只在兼容区出,这份夹具照读面标成 compat */
 const A: SchemeV2 = {
   schemeId: 'rs-002', schemeUid: 'u-2', name: '冒烟', isDefault: false, revision: 7,
   repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [],
   serviceBindings: { 'svc-a': { alias: 'a-uat' } }, options: OPTS,
+  compatKind: 'compat', compatReasons: ['bindings'],
 }
-const BLOCKED: SchemeV2 = { ...A, repairStatus: 'blocked', repairReason: 'combo_cross_zone' }
-const READY: SchemeV2 = { ...BLOCKED, repairStatus: 'ready', repairReason: null, revision: 8 }
+const BLOCKED: SchemeV2 = {
+  ...A, repairStatus: 'blocked', repairReason: 'combo_cross_zone', compatReasons: ['bindings', 'blocked'],
+}
+const READY: SchemeV2 = { ...BLOCKED, repairStatus: 'ready', repairReason: null, revision: 8, compatReasons: ['bindings'] }
+/** 新方案(无三类绑定):S11 的「只显示数据、注入、运行参数与只读生效资源」落在它身上 */
+const FRESH: SchemeV2 = {
+  ...A, serviceBindings: {}, compatKind: 'new', compatReasons: [],
+}
 
 const PARTICIPANTS: ScenarioParticipant[] = [
   { key: 'auditor', display: '审核人', services: { 'svc-a': 'auditor' } },
@@ -174,6 +183,7 @@ async function mountWb(o: Opts = {}) {
   vi.spyOn(envs, 'listEnvironments').mockResolvedValue([
     { id: 3, name: 'UAT', description: '', lines: {}, owner_id: null, is_default: true }])
   vi.spyOn(api, 'updateRunScheme').mockResolvedValue(A)
+  vi.spyOn(api, 'editRunScheme').mockResolvedValue(A)
   const w = mount(SchemeWorkbench, { global: { plugins: [] } })
   await settle()
   return w
@@ -184,6 +194,9 @@ const previewCalls = () =>
 const saveDisabled = (w: Wrapper) =>
   (w.find(tid('save-scheme')).element as HTMLButtonElement).disabled
 const putBody = () => vi.mocked(api.updateRunScheme).mock.calls.at(-1)?.[2] as Record<string, unknown>
+const patchBody = () => vi.mocked(api.editRunScheme).mock.calls.at(-1)?.[2] as unknown as Record<string, unknown>
+/** 兼容区的段题(改造计划 S11:原「执行选项」,只对旧兼容方案出) */
+const COMPAT_GROUP = '兼容区:固定与存量绑定(原编辑入口)'
 /** 把草稿弄脏:运行参数区改每行次数(所有方案可见、可编辑) */
 async function makeDirty(w: Wrapper) {
   await w.find(tid('param-nruns')).setValue('3')
@@ -207,18 +220,18 @@ beforeEach(() => { push.mockClear() })
 afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = '' })
 
 describe('SchemeWorkbench — 四段重排(P10)', () => {
-  it('编辑区四个分组按序:数据与参数 / 参与者与组合 / 执行选项 / 生效预览,各装各的', async () => {
+  it('旧兼容方案:编辑区四个分组按序:数据与参数 / 参与者与组合 / 兼容区 / 生效预览,各装各的', async () => {
     const w = await mountWb()
     expect(w.findAll('.wb-group').map((g) => g.find('.group-title').text()))
-      .toEqual(['数据与参数', '参与者与组合', '执行选项', '生效预览'])
+      .toEqual(['数据与参数', '参与者与组合', COMPAT_GROUP, '生效预览'])
     expect(groupOf(w, SchemeDataSection as never)).toBe('数据与参数')
     expect(groupOf(w, SchemeInjectionSection as never)).toBe('数据与参数')
     expect(groupOf(w, SchemeRunParamsSection as never)).toBe('数据与参数')
     expect(groupOf(w, SchemeParticipantsSection as never)).toBe('参与者与组合')
     expect(groupOf(w, SchemeComboCard as never)).toBe('参与者与组合')
-    expect(groupOf(w, SchemeExecConfigSection as never)).toBe('执行选项')
-    expect(groupOf(w, SchemeLegacyBindingsSection as never)).toBe('执行选项')
-    // 编辑类分区各进一个禁用容器(数据与参数 / 组合卡 / 执行选项);参与者区是
+    expect(groupOf(w, SchemeExecConfigSection as never)).toBe(COMPAT_GROUP)
+    expect(groupOf(w, SchemeLegacyBindingsSection as never)).toBe(COMPAT_GROUP)
+    // 编辑类分区各进一个禁用容器(数据与参数 / 组合卡 / 兼容区);参与者区是
     // 只读视图,不进
     const fieldsets = w.findAll('fieldset.wb-editor-body')
     expect(fieldsets).toHaveLength(3)
@@ -230,7 +243,7 @@ describe('SchemeWorkbench — 四段重排(P10)', () => {
     w.unmount()
   })
 
-  it('默认方案:「数据与参数」只有运行参数(数据区 / 注入区不可编辑);其余三段照出', async () => {
+  it('默认方案:「数据与参数」只有运行参数(数据区 / 注入区不可编辑);新方案没有兼容区(S11)', async () => {
     const w = await mountWb()
     await w.findAll('.scheme-item')[0]!.trigger('click')
     await settle()
@@ -238,7 +251,10 @@ describe('SchemeWorkbench — 四段重排(P10)', () => {
     expect(data.text()).toContain('默认方案不可编辑数据区')
     expect(data.find(tid('scheme-run-params-section')).exists()).toBe(true)
     expect(w.find(tid('scheme-participants-section')).exists()).toBe(true)
-    expect(w.find(tid('scheme-exec-config-section')).exists()).toBe(true)
+    // 默认方案不带三类绑定 = 新方案:固定 / 存量绑定区不出,只出一行说明
+    expect(w.find(tid('scheme-exec-config-section')).exists()).toBe(false)
+    expect(w.find(tid('scheme-compat-notice')).exists()).toBe(false)
+    expect(w.find(tid('scheme-new-no-bindings')).exists()).toBe(true)
     w.unmount()
   })
 })
@@ -617,9 +633,9 @@ describe('SchemeWorkbench — 另存为方案', () => {
   }
   const nameInput = () => q('scheme-saveas-name') as HTMLInputElement
 
-  it('左栏操作只打开弹窗(列出副本会带过去的六样);确认才建,选中新副本', async () => {
+  it('左栏操作只打开弹窗;旧兼容方案二选一、没选不能确认(S11);选「保留兼容」列出六样,确认才建、选中新副本', async () => {
     const ok = vi.spyOn(toast, 'success').mockReturnValue(undefined as never)
-    const PINNED: SchemeV2 = { ...A, execConfigId: 1, accountComboId: 1 }
+    const PINNED: SchemeV2 = { ...A, execConfigId: 1, accountComboId: 1, compatReasons: ['pin', 'combo', 'bindings'] }
     const COPY = { ...PINNED, schemeId: 'rs-009', schemeUid: 'u-9', name: '冒烟 副本' }
     const create = vi.spyOn(api, 'createRunScheme').mockResolvedValue(COPY)
     const w = await mountWb({ schemes: [DEFAULT, PINNED], schemesLater: [DEFAULT, PINNED, COPY] })
@@ -627,6 +643,11 @@ describe('SchemeWorkbench — 另存为方案', () => {
     await settle()
     expect(create).not.toHaveBeenCalled()                       // 没确认不建
     expect(nameInput().value).toBe('冒烟 副本')
+    // 还没选方式:确认键不可点,清单按转新只列三样
+    expect((q('scheme-saveas-confirm') as HTMLButtonElement).disabled).toBe(true)
+    expect(itemTexts()).toEqual(['全量基线', '无', '运行全部步骤 · 每行 1 次 · 并发 1'])
+    await new DOMWrapper(q('scheme-saveas-mode-keep')!).setValue()
+    await settle()
     expect(itemTexts()).toEqual([
       '全量基线', '无', '1 条', '运行全部步骤 · 每行 1 次 · 并发 1', '「常设」', '「全员 UAT」',
     ])
@@ -634,11 +655,11 @@ describe('SchemeWorkbench — 另存为方案', () => {
     expect(create).toHaveBeenCalledTimes(1)
     const [sid, body] = create.mock.calls[0]! as [string, Record<string, unknown>]
     expect(sid).toBe('sc-wb')
-    // 副本保留固定与组合引用(v0.27 落地时定的差别;绑定同一做法)
+    // 保留兼容:副本带走固定与组合引用(v0.27 落地时定的差别;绑定同一做法)
     expect(body).toMatchObject({ name: '冒烟 副本', execConfigId: 1, accountComboId: 1 })
     for (const k of READ_ONLY_FACTS) expect(body).not.toHaveProperty(k)
     expect(w.find('.scheme-item.selected').text()).toContain('冒烟 副本')
-    expect(ok).toHaveBeenCalledWith('已另存为方案')
+    expect(ok).toHaveBeenCalledWith('已另存为方案(保留兼容)')
     w.unmount()
   })
 
@@ -656,8 +677,8 @@ describe('SchemeWorkbench — 另存为方案', () => {
     let release!: (v: SchemeV2) => void
     vi.spyOn(api, 'createRunScheme')
       .mockReturnValue(new Promise<SchemeV2>((r) => { release = r }))
-    const w = await mountWb()
-    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...A })
+    const w = await mountWb({ schemes: [DEFAULT, FRESH] })
+    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...FRESH })
     await settle()
     await confirmSaveAs()
     expect(q('scheme-saveas-confirm')!.textContent).toContain('保存中')
@@ -675,8 +696,8 @@ describe('SchemeWorkbench — 另存为方案', () => {
   it('弹窗里改了名字 → 用改过的名字建', async () => {
     const create = vi.spyOn(api, 'createRunScheme')
       .mockResolvedValue({ ...A, schemeId: 'rs-009', name: '回归集' })
-    const w = await mountWb()
-    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...A })
+    const w = await mountWb({ schemes: [DEFAULT, FRESH] })
+    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...FRESH })
     await settle()
     await new DOMWrapper(nameInput()).setValue('  回归集  ')
     await confirmSaveAs()
@@ -686,8 +707,8 @@ describe('SchemeWorkbench — 另存为方案', () => {
 
   it('取消 → 不建;弹窗关闭', async () => {
     const create = vi.spyOn(api, 'createRunScheme')
-    const w = await mountWb()
-    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...A })
+    const w = await mountWb({ schemes: [DEFAULT, FRESH] })
+    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...FRESH })
     await settle()
     const cancel = [...document.body.querySelectorAll('button')]
       .find((b) => b.textContent?.trim() === '取消') as HTMLButtonElement
@@ -701,9 +722,9 @@ describe('SchemeWorkbench — 另存为方案', () => {
   it('草稿脏着确认另存 → 先过脏态闸;拒绝 → 不建,弹窗保持打开', async () => {
     vi.mocked(confirmAction).mockResolvedValueOnce(false)
     const create = vi.spyOn(api, 'createRunScheme')
-    const w = await mountWb()
+    const w = await mountWb({ schemes: [DEFAULT, FRESH] })
     await makeDirty(w)
-    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...A })
+    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...FRESH })
     await settle()
     expect(confirmAction).not.toHaveBeenCalled()       // 打开弹窗时不问(取消就白问了)
     await confirmSaveAs()
@@ -717,8 +738,8 @@ describe('SchemeWorkbench — 另存为方案', () => {
   it('另存失败 → 报错,弹窗保持打开、名字保留(不吞用户输入)', async () => {
     const err = vi.spyOn(toast, 'error').mockReturnValue(undefined as never)
     vi.spyOn(api, 'createRunScheme').mockRejectedValue(new Error('名字已被占用'))
-    const w = await mountWb()
-    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...A })
+    const w = await mountWb({ schemes: [DEFAULT, FRESH] })
+    await w.findComponent(SchemeListPanel).vm.$emit('duplicate', { ...FRESH })
     await settle()
     await new DOMWrapper(nameInput()).setValue('回归集')
     await confirmSaveAs()
@@ -736,7 +757,7 @@ describe('SchemeWorkbench — 「运行此方案」带上工作台里选的凭�
   }
 
   it('临时改选和抽屉调整只进入预览与一次运行，不弄脏方案', async () => {
-    const w = await mountWb()
+    const w = await mountWb({ schemes: [DEFAULT, FRESH] })
     await w.get(tid('scheme-temporary-config')).setValue('5')
     await settle()
     expect(previewCalls().at(-1)?.execConfigId).toBe(5)
@@ -808,14 +829,22 @@ describe('SchemeWorkbench — 组合能力迟到(评审整改;台账 §3.156)', 
 })
 
 describe('SchemeWorkbench — 保存体与生效预览', () => {
-  it('保存体不回传读面事实(方案身份 / 修复状态与原因 / 修订号),expectedRevision = 读取时的修订', async () => {
+  it('保存体不回传读面事实(方案身份 / 修复状态与原因 / 修订号);新编辑命令的体只有可编辑字段 + 版本对(S11)', async () => {
     const w = await mountWb()
     await makeDirty(w)
     await w.find(tid('save-scheme')).trigger('click')
     await settle()
-    const body = putBody()
-    expect(body).toMatchObject({ name: '冒烟', expectedRevision: 7 })
-    for (const k of READ_ONLY_FACTS) expect(body).not.toHaveProperty(k)
+    // 旧兼容方案只改运行参数:绑定没动 → PATCH,不走整稿 PUT
+    expect(api.updateRunScheme).not.toHaveBeenCalled()
+    const body = patchBody()
+    expect(body).toEqual({
+      expectedRevision: 7, expectedSchemeUid: 'u-2',
+      dataSetSelection: [], injectionEntryIds: [],
+      options: { step_from: null, step_to: null, n_runs: 3, parallel: 1, subscribe: null },
+    })
+    for (const k of [...READ_ONLY_FACTS, 'execConfigId', 'accountComboId', 'serviceBindings']) {
+      expect(body).not.toHaveProperty(k)
+    }
     w.unmount()
   })
 
@@ -917,9 +946,10 @@ describe('本次执行配置的初值 = 场景所属项目的工作选择(改造
     void w.find(tid('run-scheme')).trigger('click')
     return push.mock.calls.at(-1)![0] as string
   }
-  /** 挂载后把这个项目的工作选择设成 choice(宿主从 store 读;授权闸由 ensureReady 过) */
+  /** 挂载后把这个项目的工作选择设成 choice(宿主从 store 读;授权闸由 ensureReady 过)。
+   *  方案用新方案 FRESH:旧兼容方案的初值回「跟随」(S08,见下一组用例) */
   async function mountWithWorking(choice: string): Promise<Wrapper> {
-    const w = await mountWb()
+    const w = await mountWb({ schemes: [DEFAULT, FRESH] })
     useProjectStore().setWorkingChoice(7, choice)
     await settle()
     return w
@@ -970,14 +1000,35 @@ describe('本次执行配置的初值 = 场景所属项目的工作选择(改造
     w.unmount()
   })
 
-  it('旧兼容方案(带固定配置 / 组合 / 绑定)不套工作选择:初值按跟随(用它自己的条件);改选仍是「仅本次」', async () => {
+  it('旧兼容方案(带固定配置 / 组合 / 绑定)不套工作选择:初值按跟随(用它自己的条件);改选先确认(S11)、仍是「仅本次」', async () => {
     const w = await mountWb({ schemes: [DEFAULT, { ...A, compatKind: 'compat', compatReasons: ['pin'], execConfigId: 1 }] })
     useProjectStore().setWorkingChoice(7, '5')
     await settle()
     expect(pickerValue(w), '跟随:方案固定了(1)就用它自己的').toBe('')
     expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(false)
+    vi.mocked(confirmAction).mockClear()
     await w.get(tid('scheme-temporary-config')).setValue('5')
+    await settle()
+    // 在旧兼容方案上显式改选 = 用户明确动作:先问一句(不让工作偏好默默盖过它自己的条件)
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(confirmAction).mock.calls[0]![0]).toContain('固定了执行配置')
+    expect(pickerValue(w)).toBe('5')
     expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('旧兼容方案上改选、取消确认 → 保持跟随(方案自己的条件),预览不变', async () => {
+    const w = await mountWb({ schemes: [DEFAULT, { ...A, compatKind: 'compat', compatReasons: ['pin'], execConfigId: 1 }] })
+    useProjectStore().setWorkingChoice(7, '5')
+    await settle()
+    const before = previewCalls().length
+    vi.mocked(confirmAction).mockClear().mockResolvedValueOnce(false)
+    await w.get(tid('scheme-temporary-config')).setValue('5')
+    await settle()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(pickerValue(w)).toBe('')
+    expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(false)
+    expect(previewCalls().length).toBe(before)
     w.unmount()
   })
 
@@ -999,7 +1050,7 @@ describe('切换本次执行配置前先看哪些调整会失效(改造计划 S0
     (w.find(tid('scheme-temporary-config')).element as HTMLSelectElement).value
   const TEMP = { key: 'auditor', service: 'svc-a', identity: 'a-prod' }
   async function mountWithAdjust() {
-    const w = await mountWb()
+    const w = await mountWb({ schemes: [DEFAULT, FRESH] })
     useProjectStore().setWorkingChoice(7, '5')
     await settle()
     expect(pickerValue(w)).toBe('5')
@@ -1019,7 +1070,7 @@ describe('切换本次执行配置前先看哪些调整会失效(改造计划 S0
     expect(probe).toHaveBeenCalledTimes(1)
     expect(probe.mock.calls[0][0][0] as PrecheckItem).toMatchObject({
       scenarioId: 'sc-wb', schemeId: 'rs-002', execConfigId: 1,
-      serviceBindings: { 'svc-a': { alias: 'a-uat' } }, credentialSource: 'personal',
+      serviceBindings: {}, credentialSource: 'personal',
       participantOverrides: [TEMP],
       expectedRevision: 7, expectedSchemeUid: 'u-2',
     })
@@ -1054,7 +1105,7 @@ describe('切换本次执行配置前先看哪些调整会失效(改造计划 S0
   })
 
   it('没有临时调整:直接切,不发试算、不问', async () => {
-    const w = await mountWb()
+    const w = await mountWb({ schemes: [DEFAULT, FRESH] })
     useProjectStore().setWorkingChoice(7, '5')
     await settle()
     const probe = vi.spyOn(api, 'precheckRun').mockResolvedValue([{}] as never)

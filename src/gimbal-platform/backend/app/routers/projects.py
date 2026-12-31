@@ -58,6 +58,7 @@ from ..models.user import User
 from ..policies import capabilities_of_kind
 from ..services import notifications as notify_svc
 from ..services import project_access
+from ..services.entry_flags import entries_of
 from ..services.project_join import ROLE_LABELS, supersede_pending
 from ..services.project_space import (
     count_valid_admins,
@@ -169,6 +170,19 @@ class ProjectConfigurationSummary(BaseModel):
     defaultEnvironmentName: str | None = None
 
 
+class ProjectEntriesOut(BaseModel):
+    """新入口按本项目的开放状态(改造计划 S15;``services/entry_flags``):不是
+    授权,只决定界面走哪套规则、后端认不认新请求面。
+
+    contractV2 = 新工作选择(新版交互契约 v2:跟随项目默认时完整换用 + 预检
+    证据链);schemeBatch = 同场景多方案的批量发起(要求 v2 也开,否则恒假);
+    schemeEdit = 新方案编辑(新界面 + 新编辑命令 PATCH;关 = 兼容区整稿保存)。"""
+
+    contractV2: bool
+    schemeBatch: bool
+    schemeEdit: bool
+
+
 class ProjectContextOut(BaseModel):
     """§9 ProjectContext:前端 ProjectLayout 的统一上下文入口。
 
@@ -176,6 +190,8 @@ class ProjectContextOut(BaseModel):
     已按生命周期冻结)—— 项目内动作的唯一出口;capabilities = 容器能力
     矩阵(§7)。不返回秘密或全部对象级权限;行上的按钮读行能力位,对象
     状态约束由资源接口及后端实时判断。``myRole`` 只用于展示与筛选文案。
+    ``entries`` = 新入口在本项目的开放状态(S15;与 capabilities 分开:
+    那个是容器能做什么,这个是本次放量开到哪)。
     """
 
     id: int
@@ -188,6 +204,7 @@ class ProjectContextOut(BaseModel):
     effectivePermissions: dict[str, bool]
     capabilities: dict[str, bool]
     configuration: ProjectConfigurationSummary
+    entries: ProjectEntriesOut
 
 
 class MemberCapabilities(BaseModel):
@@ -639,7 +656,8 @@ async def project_context(
         configuration=ProjectConfigurationSummary(
             defaultEnvironmentId=proj.default_environment_id,
             defaultEnvironmentName=await _env_name(
-                db, proj.default_environment_id)))
+                db, proj.default_environment_id)),
+        entries=ProjectEntriesOut(**entries_of(proj.id)))
 
 
 async def _creator_label(db: AsyncSession, proj: Project) -> str:

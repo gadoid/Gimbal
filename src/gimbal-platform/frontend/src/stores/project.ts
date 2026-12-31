@@ -48,7 +48,7 @@
  */
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
-import { getProjectContext, type ProjectContext } from '@/api/projects'
+import { getProjectContext, type ProjectContext, type ProjectEntries } from '@/api/projects'
 import { ApiError } from '@/api/httpError'
 import { useAuthStore } from '@/stores/auth'
 import { useScenarioDraftStore } from '@/stores/scenario-draft'
@@ -383,6 +383,17 @@ export const useProjectStore = defineStore('project', () => {
     if (username) writeWorking(username, projectId, value)
   }
 
+  /** 这个项目的新入口开放状态(改造计划 S15;后端三张「已开放的项目」清单经
+   *  读面 entries 下发)。与工作选择同一道闸:授权请求成功前读不到(null)、项目级
+   *  失效后同样读不到;读不到 = 宿主按兜底算(v2 / 批量关、新方案编辑开,与
+   *  utils/exec-contract 的 execContract 同一份缺省)。旧后端的读面没有 entries
+   *  时为 undefined,落到的也是兜底。 */
+  function entriesOf(projectId: number): ProjectEntries | null | undefined {
+    const e = entries.value[projectId]
+    if (!e || e.state !== 'ready') return null
+    return e.context?.entries
+  }
+
   /** 项目外的宿主(编排页 / 方案工作台 / 执行器)读工作选择之前,先把场景所属
    *  项目的授权请求发出去(改造计划 S06):条目没就绪就拉一次 context(seq 护着,
    *  过期不落地;失败按 fetchContext 既有口径 —— 404 not_found 仍是项目级失效)。
@@ -392,6 +403,13 @@ export const useProjectStore = defineStore('project', () => {
    *  bindWithoutLayout)也不插手 —— 插手会让 seq 错位,恢复在途的那枚标记就
    *  清不掉。其余停在 loading 的(leave() 取消在飞后的悬挂)分不出真在途,重发。 */
   function ensureReady(projectId: number): void {
+    void ensureReadyAsync(projectId)
+  }
+
+  /** ensureReady 的可等待版(改造计划 S15):执行器入队要先知道那个项目的新入口
+   *  开没开,再拼预检入参 —— 等这一次授权请求落地(成功 / 失败都返回;别人正在
+   *  驱动的在途不插手,立即返回,那一会儿读到的仍是 null)。 */
+  async function ensureReadyAsync(projectId: number): Promise<void> {
     const e = ensureEntry(projectId)
     const driven = resuming.value === projectId
       || (layoutBound.value && currentId.value === projectId)
@@ -400,7 +418,7 @@ export const useProjectStore = defineStore('project', () => {
     e.state = 'loading'
     e.errorKind = null
     e.errorMsg = null
-    void fetchContext(projectId, e.seq)
+    await fetchContext(projectId, e.seq)
   }
 
   // ── 身份变化全清(挂同一触发源,不靠各处记得调用)─────────────
@@ -453,6 +471,9 @@ export const useProjectStore = defineStore('project', () => {
     setWorkingChoice,
     /** 项目外的宿主读工作选择前调用(S06):让那个项目的条目过授权闸 */
     ensureReady,
+    ensureReadyAsync,
+    /** 新入口在本项目的开放状态(S15):读走同一道授权闸 */
+    entriesOf,
     /** 只读入口(诊断/测试):按 id 取条目;非当前绑定项目也可查。 */
     entryOf(projectId: number): Readonly<ProjectEntry> | undefined {
       return entries.value[projectId]

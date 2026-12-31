@@ -53,15 +53,19 @@ const OPTS = { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe
 const DEFAULT: SchemeV2 = {
   schemeId: 'rs-001', schemeUid: 'u-1', name: '默认方案', isDefault: true, revision: 3,
   repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
-  options: OPTS,
+  options: OPTS, compatKind: 'new', compatReasons: [],
 }
+/** 「冒烟」自带服务绑定 = 旧兼容方案(改造计划 S10 的分类;S11 起修复入口只对旧方案出) */
 const A: SchemeV2 = {
   schemeId: 'rs-002', schemeUid: 'u-2', name: '冒烟', isDefault: false, revision: 7,
   repairStatus: 'ready', dataSetSelection: [], injectionEntryIds: [],
   serviceBindings: { 'svc-a': { alias: 'a-uat' } }, options: OPTS,
+  compatKind: 'compat', compatReasons: ['bindings'],
 }
-const BLOCKED: SchemeV2 = { ...A, repairStatus: 'blocked', repairReason: 'combo_cross_zone' }
-const READY: SchemeV2 = { ...BLOCKED, repairStatus: 'ready', repairReason: null, revision: 8 }
+const BLOCKED: SchemeV2 = {
+  ...A, repairStatus: 'blocked', repairReason: 'combo_cross_zone', compatReasons: ['bindings', 'blocked'],
+}
+const READY: SchemeV2 = { ...BLOCKED, repairStatus: 'ready', repairReason: null, revision: 8, compatReasons: ['bindings'] }
 
 const PARTICIPANTS: ScenarioParticipant[] = [
   { key: 'auditor', display: '审核人', services: { 'svc-a': 'auditor' } },
@@ -143,7 +147,8 @@ afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = '' })
 describe('SchemeWorkbench — 保存 / 修复在途锁住编辑区(第三十一轮评审整改)', () => {
   it('保存请求在途:编辑区整体禁用;回包后放开,草稿干净、值 = 保存后的', async () => {
     let resolveSave!: (v: SchemeV2) => void
-    vi.spyOn(api, 'updateRunScheme').mockImplementation(
+    // 改造计划 S11:新方案绑定没动,保存走新编辑命令(PATCH);在途锁与整稿 PUT 同一套
+    vi.spyOn(api, 'editRunScheme').mockImplementation(
       () => new Promise<SchemeV2>((res) => { resolveSave = res }))
     // 保存成功后方案表回:rev 8、n_runs=3(服务端收下了这次编辑)
     const w = await mountWb({
@@ -159,7 +164,8 @@ describe('SchemeWorkbench — 保存 / 修复在途锁住编辑区(第三十一�
     expect(parallelDisabled(w)).toBe(true)
     expect(discardDisabled(w)).toBe(true)
     const fieldsets = w.findAll('fieldset.wb-editor-body')
-    expect(fieldsets.length).toBeGreaterThanOrEqual(2)
+    // 改造计划 S11:新方案没有兼容区(固定 / 存量绑定)与组合卡 —— 这里只剩「数据与参数」一个
+    expect(fieldsets.length).toBeGreaterThanOrEqual(1)
     for (const fs of fieldsets) {
       expect((fs.element as HTMLFieldSetElement).disabled).toBe(true)
     }

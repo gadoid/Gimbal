@@ -224,3 +224,26 @@ async def test_run_suite_infra_exception_classification(
     assert {"scenarioId": "sc-ex-pre", "reason": "dispatch_error"} in body["skipped"]
     # 正常成员照常
     assert by_id["sc-ex-ok"] in body["started"]
+
+
+async def test_aggregate_trial_checks_and_runs_only_selected_member(client: AsyncClient):
+    await register_and_login(client, "trial_admin", "trial_admin_pass123")
+    h = await register_and_login(client, "trial_bob", "trial_bob_pass123")
+    sids = ["sc-trial-a", "sc-trial-b"]
+    for scenario in sids:
+        await _mk_scenario(client, h, scenario)
+    sid = await _mk_suite_with_members(client, h, "选中段", sids)
+    url = f"/api/suites/{sid}"
+    for action in ("validate", "run"):
+        r = await client.post(f"{url}/{action}", headers=h, json={"only": ["missing"]})
+        assert r.status_code == 422, r.text
+    selected = {"only": [sids[1]]}
+    r = await client.post(f"{url}/validate", headers=h, json=selected)
+    assert r.json()["unitCount"] == 1, r.text
+    sources = r.json()["memberSources"]
+    assert [m["scenarioId"] for m in sources] == [sids[1]]
+    assert sources[0]["credentialSource"] == "personal"
+    r = await client.post(f"{url}/run", headers=h, json=selected)
+    assert len(r.json()["started"]) == 1, r.text
+    r = await client.get("/api/executions", headers=h, params={"batch_id": r.json()["batchId"]})
+    assert [item["scenario_id"] for item in r.json()["items"]] == [sids[1]]

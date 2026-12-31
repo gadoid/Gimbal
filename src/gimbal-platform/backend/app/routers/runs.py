@@ -49,6 +49,7 @@ from ..services import (
     scheme_store,
 )
 from ..services.access_token import Principal
+from ..services.entry_flags import ENTRY_CONTRACT_V2, require_entry
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -1262,6 +1263,11 @@ async def post_run(
             # M2b Q2 区锁:项目令牌只能跑本项目场景(404 不泄露存在性)
             raise run_dispatcher.NotFound(
                 "scenario_not_found", f"scenario not found: {body.scenario_id}")
+        # 改造计划 S15:新版交互契约的入口闸 —— 本项目没开放(或已关闭)403,
+        # 先于证据核对(入口都关了先说入口;证据那两道 422 留给开着的入口)。
+        # 解析器里还有同一道(四个请求面共用),这里只是把它提到前面
+        if body.exec_config_contract is not None:
+            require_entry(ENTRY_CONTRACT_V2, scen.project_id)
         if principal.project_id is not None:
             # 项目令牌恒用项目凭证(M3;请求体 credentialSource 已被 M1
             # 配方禁令拒绝 → 这里是服务端唯一写点)

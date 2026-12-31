@@ -493,6 +493,20 @@ def _disable_auth_rate_limit(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _test_new_entries_open(monkeypatch):
+    """测试环境:新工作选择(v2)与批量发起两个入口对**全部项目**开放 —— 与部署
+    缺省(都关)相反。S05 / S12 / S14 的既有用例写的都是「入口开着时」的行为,
+    不必逐条打开;关闭与按项目开放的行为在 tests/test_s15_entry_flags.py 里
+    显式改清单(同一个 monkeypatch,用例里后设的值覆盖这里)。新方案编辑的
+    缺省本就是全开,不动。"""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "EXEC_CONTRACT_V2_PROJECTS", "*")
+    monkeypatch.setattr(settings, "EXEC_CONTRACT_BATCH_PROJECTS", "*")
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _isolate_plate_contract_caches():
     """Reset the process-wide ``/full`` contract caches between tests.
 

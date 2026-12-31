@@ -9,13 +9,15 @@
  * 旧的「通过」作废,按当前入参重跑预检(与 run_resources_changed 同一套处置)。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { computed, defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import RunConfigPanel from '@/components/composer/RunConfigPanel.vue'
+import { provideExecEntries } from '@/composables/useExecEntries'
 import type { PrecheckItem, PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 import type { ExecConfigRow } from '@/api/execConfigs'
 import type { ServiceAliasRow } from '@/api/service-aliases'
-import { execContract } from '@/utils/exec-contract'
+import { execContract, type ProjectEntries } from '@/utils/exec-contract'
 
 const listAllAliasesMock = vi.hoisted(() => vi.fn())
 const precheckRunMock = vi.hoisted(() => vi.fn())
@@ -101,6 +103,34 @@ function mountPanel(o: MountOpts = {}) {
   return { w, push }
 }
 
+/** 带宿主 provide 的挂载(改造计划 S15:entries 由宿主从 stores/project 读了 provide 进来;
+ *  面板 inject)。返回面板那一层:emitted / 子组件查询都与直接挂载同形 */
+function mountProvided(entries: ProjectEntries | null, o: MountOpts = {}) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div/>' } }],
+  })
+  vi.spyOn(router, 'push').mockResolvedValue(undefined)
+  const Host = defineComponent({
+    setup() {
+      provideExecEntries(computed(() => entries))
+      return () => h(RunConfigPanel, {
+        footer: true, projectId: 7,
+        scenario: { meta: { scenarioId: 'sc-1', name: '场景' }, stepCount: 2 } as never,
+        schemes: o.schemes ?? [DEFAULT_SCHEME, PINNED],
+        serviceRows: [{ service: 'fin', declaredUrl: null }],
+        dataSets: [{ datasetId: 'ds-1', scenarioId: 'sc-1', name: 'DS-1', rowCount: 2, preview: [] }],
+        initialSchemeId: o.initialSchemeId ?? null,
+        precheck: true, execPicker: true,
+      })
+    },
+  })
+  const host = mount(Host, {
+    global: { plugins: [router], stubs: { EffectivePreviewDialog: true, QTip: true } },
+  })
+  return host.findComponent(RunConfigPanel)
+}
+
 const stateText = (w: ReturnType<typeof mount>) => w.get('[data-testid="run-precheck-state"]').text()
 const confirmBtn = (w: ReturnType<typeof mount>) => w.get('[data-testid="run-confirm"]')
 const lastItem = (): PrecheckItem => precheckRunMock.mock.calls.at(-1)![0][0]
@@ -166,6 +196,39 @@ describe('RunConfigPanel · 新版交互契约(改造计划 S08)', () => {
       expect(opts).toHaveProperty('execConfigContract', 'v2')
       expect(opts).not.toHaveProperty('expectedScenarioRevision')
       expect(opts).not.toHaveProperty('inputCredential')
+    } finally {
+      execContract.enabled = false
+    }
+  })
+
+  it('按项目(改造计划 S15):宿主 provide 的 entries 说本项目 v2 开着 —— 兜底开关关着也带标记与证据', async () => {
+    expect(execContract.enabled).toBe(false)
+    precheckRunMock.mockResolvedValue([pass({
+      resourceVersion: 'rv-2', scenarioRevision: 5, inputCredential: 'cred-2',
+    } as Partial<PrecheckResult>)])
+    const w = mountProvided({ contractV2: true, schemeBatch: true, schemeEdit: true }, { initialSchemeId: 'rs-1' })
+    await flushPromises()
+    expect(lastItem()).toEqual(expect.objectContaining({ execConfigContract: 'v2' }))
+    expect(preview(w).props('execConfigContract')).toBe('v2')
+    await confirmBtn(w).trigger('click')
+    expect(confirmOpts(w)).toMatchObject({
+      execConfigContract: 'v2', expectedResourceVersion: 'rv-2',
+      expectedScenarioRevision: 5, inputCredential: 'cred-2',
+    })
+  })
+
+  it('按项目(改造计划 S15):本项目 v2 关着 —— 兜底开关开着也不带(按项目,不是按部署);没 provide 才落兜底', async () => {
+    execContract.enabled = true
+    try {
+      precheckRunMock.mockResolvedValue([pass({ resourceVersion: 'rv-3', scenarioRevision: 6, inputCredential: 'cred-3' } as Partial<PrecheckResult>)])
+      const w = mountProvided({ contractV2: false, schemeBatch: false, schemeEdit: true }, { initialSchemeId: 'rs-1' })
+      await flushPromises()
+      expect(lastItem()).not.toHaveProperty('execConfigContract')
+      expect(preview(w).props('execConfigContract')).toBeUndefined()
+      await confirmBtn(w).trigger('click')
+      expect(confirmOpts(w)).not.toHaveProperty('execConfigContract')
+      expect(confirmOpts(w)).not.toHaveProperty('inputCredential')
+      expect(confirmOpts(w)).toMatchObject({ expectedResourceVersion: 'rv-3' })
     } finally {
       execContract.enabled = false
     }

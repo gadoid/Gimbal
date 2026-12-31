@@ -850,6 +850,9 @@ class ScenarioOptionsItem(BaseModel):
     name: str
     visibility: str = Field(default="private")
     owner: str = Field(default="")
+    # 所属项目(改造计划 S15):执行器入队时按它取该项目的新入口开放状态
+    # (跟随项目默认的换用按项目开放);私有空间 / 公共库也是项目 id
+    project_id: int | None = Field(default=None, alias="projectId")
 
 
 class ScenarioListOut(BaseModel):

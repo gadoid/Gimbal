@@ -198,6 +198,23 @@ describe('SuiteManage — 离开保护(DP-07 useLeaveGuard)', () => {
     host.unmount()
   })
 
+  it('未保存的编排先落盘，保存失败时不允许按旧版本预检', async () => {
+    const { host } = await mountGuarded()
+    await edit(host)
+    vi.mocked(suitesApi.putSuiteComposition).mockRejectedValueOnce(new Error('保存失败'))
+    const run = host.get('[data-testid="suite-manage-run"]')
+    await run.trigger('click')
+    await flushPromises()
+    expect(suitesApi.putSuiteComposition).toHaveBeenCalledTimes(1)
+    expect(host.findComponent(SuiteRunPreflight).props('open')).toBe(false)
+    expect(suitesApi.validateSuite).not.toHaveBeenCalled()
+    vi.mocked(suitesApi.putSuiteComposition).mockResolvedValueOnce(detailOf({ rev: 4 }))
+    await run.trigger('click')
+    await flushPromises()
+    expect(suitesApi.validateSuite).toHaveBeenCalledWith(9)
+    host.unmount()
+  })
+
   it('预检交回逐单元的临时调整:随发起带上同一个键(第五步 5-4)', async () => {
     const { host, router } = await mountGuarded()
     vi.mocked(suitesApi.runSuite).mockResolvedValue(

@@ -16,11 +16,22 @@
  * - 预览入参 = 按这个方案发起时选「跟随」的那一份:不带执行配置的两个键,
  *   后端按「方案固定 > 项目默认」自己定 —— 与方案卡 ▶、运行弹窗的「跟随」
  *   同一条链(运行弹窗的 previewBody 同形)。
+ *
+ * 改造计划 S11(台账 §3.202;收敛稿 §3 第 3 条):方案按读面的 `compatKind` 分
+ * 新方案与旧兼容方案。保存 / 重命名切到新编辑命令(PATCH,台账 §3.194)—— 体只给
+ * 可编辑字段、永不含绑定三字段;绑定动了(只在兼容区)或读面缺实体 / 修订才走整稿
+ * PUT。新建与「转新」的另存不带旧人员绑定;旧方案另存明确选保留兼容或转新。旧方案
+ * 的来源一句话、原条件与当前工作条件的差异行也在这里。
  */
-import type { PreviewRequest, EffectiveConfigPreview } from '@/api/runs'
-import type { SchemeV2 } from '@/api/scenario-composer'
+import type { PreviewParticipant, PreviewRequest, EffectiveConfigPreview } from '@/api/runs'
+import {
+  EMPTY_RUN_OPTIONS, type SchemeCreateBody, type SchemeEditBody, type SchemeV2,
+} from '@/api/scenario-composer'
 import { explicitBindingOf } from '@/utils/run-bindings'
-import { execChoiceToRequest, selectedVersion } from '@/utils/run-precheck'
+import {
+  EXEC_CHOICE_PROJECT_DEFAULT, execChoiceToRequest, selectedVersion, type ExecChoice,
+} from '@/utils/run-precheck'
+import type { ProjectEntries } from '@/utils/exec-contract'
 
 export type CredentialSource = 'personal' | 'project'
 
@@ -54,12 +65,98 @@ export function schemeSaveBody(
   }
 }
 
-/** 另存(复制派生)的体:写入体 + 新名字,不带修订校验(POST 建新行)。
- *  固定的执行配置与账户组合照带 —— 副本保留固定(v0.27),绑定同一做法。 */
+/** 另存(复制派生)的体,不带修订校验(POST 建新行)。两种(改造计划 S11):
+ *  - `fresh`(转新 / 新方案):只有名称、数据行、断言注入、运行选项 —— **不带旧人员
+ *    绑定**(固定执行配置 / 账户组合 / 服务绑定),副本按工作选择 / 项目默认解析;
+ *  - `keep`(保留兼容,只对旧兼容方案):写入体 + 新名字,固定与组合绑定照带
+ *    (v0.27),副本仍是旧兼容方案。调用方必须明说哪一种。 */
+export type SchemeDuplicateMode = 'keep' | 'fresh'
+
 export function schemeDuplicateBody(
-  s: SchemeV2, name: string,
-): SchemeWriteBody {
-  return { ...schemeWriteBody(s), name }
+  s: SchemeV2, name: string, mode: SchemeDuplicateMode,
+): SchemeCreateBody {
+  if (mode === 'keep') return { ...schemeWriteBody(s), name }
+  return { name, dataSetSelection: s.dataSetSelection, injectionEntryIds: s.injectionEntryIds, options: s.options }
+}
+
+/** 新建方案的体:只有名称、数据行、断言注入与全默认的运行选项 —— 不带旧人员绑定
+ *  (改造计划 S11 完成判据「新建、新方案另存均不带旧人员绑定」)。 */
+export function schemeCreateBody(args: { name: string }): SchemeCreateBody {
+  return {
+    name: args.name, dataSetSelection: [], injectionEntryIds: [],
+    options: { ...EMPTY_RUN_OPTIONS },
+  }
+}
+
+// ── 兼容分类(改造计划 S10 后端一片;S11 界面分开显示)──────────────────
+
+/** 旧兼容方案?(读面 `compatKind === 'compat'`:带固定配置 / 直绑组合 / 服务绑定,
+ *  或待修复;旧后端的读面没有这个键 = 按新方案看。)与 utils/run-precheck 的
+ *  schemeKeepsOwnConfig 同一个判定,这里给工作台与组合页签一个不带请求语义的名字。 */
+export function schemeIsCompat(s: Pick<SchemeV2, 'compatKind'> | null | undefined): boolean {
+  return s?.compatKind === 'compat'
+}
+
+/** 这一行能不能走新编辑命令:实体 + 修订两样都在(命令必带版本对;旧后端的读面
+ *  缺任一样 → 只能整稿 PUT)。 */
+export function schemeCanEdit(s: SchemeV2 | null | undefined): boolean {
+  return typeof s?.revision === 'number' && !!s.schemeUid
+}
+
+/** 编辑区保存 / 重命名的 PATCH 体:版本对取**已保存的那一行**(读取时的修订,并发保存
+ *  不是最后写入覆盖);默认方案只给运行选项(数据行与断言注入后端 422
+ *  `scheme_edit_default_restricted`),其余给数据行 / 断言注入 / 运行选项。绑定三字段
+ *  永不出现(后端 422 `scheme_edit_binding_forbidden`)。名称只在重命名时给。 */
+export function schemeEditBody(
+  saved: SchemeV2, draft: SchemeV2, fields: { name?: string } = {},
+): SchemeEditBody {
+  const version = selectedVersion(saved)
+  if (!version.expectedSchemeUid || version.expectedRevision == null) {
+    throw new Error('这个方案的读面没有版本对(实体 + 修订),不能走新编辑命令')
+  }
+  return {
+    expectedSchemeUid: version.expectedSchemeUid,
+    expectedRevision: version.expectedRevision,
+    ...(fields.name != null ? { name: fields.name } : {}),
+    ...(saved.isDefault ? {} : {
+      dataSetSelection: draft.dataSetSelection,
+      injectionEntryIds: draft.injectionEntryIds,
+    }),
+    options: draft.options,
+  }
+}
+
+/** 草稿里绑定三字段相对已保存的那一行动没动(显式列按 null 归一,服务绑定按内容比)。
+ *  动了只能走整稿 PUT —— 新编辑命令不收绑定;没动走 PATCH,旧绑定原值保留。 */
+export function schemeBindingsChanged(draft: SchemeV2, saved: SchemeV2): boolean {
+  return (draft.execConfigId ?? null) !== (saved.execConfigId ?? null)
+    || (draft.accountComboId ?? null) !== (saved.accountComboId ?? null)
+    || JSON.stringify(draft.serviceBindings ?? {}) !== JSON.stringify(saved.serviceBindings ?? {})
+}
+
+export type SchemeSaveRoute = 'patch' | 'put'
+
+/** 保存走哪条路(改造计划 S11):能走新编辑命令且绑定没动 → `patch`;绑定动了(只在
+ *  兼容区改固定 / 组合 / 服务绑定)→ `put`;读面缺实体 / 修订(旧后端)→ `put`。
+ *  `schemeEdit` = false(S15:新方案编辑这个入口对本项目关着)→ 恒 `put` —— 回退到
+ *  整稿保存,后端的新编辑命令对关着的项目另有 403 闸。 */
+export function schemeSaveRoute(
+  draft: SchemeV2, saved: SchemeV2, schemeEdit = true,
+): SchemeSaveRoute {
+  if (!schemeEdit || !schemeCanEdit(saved) || schemeBindingsChanged(draft, saved)) return 'put'
+  return 'patch'
+}
+
+/** 重命名的 PATCH 体:只有名称 + 版本对(没给的字段后端不动 —— 数据行 / 断言注入 /
+ *  运行选项 / 绑定都保持原值)。旧后端的读面缺版本对、或新方案编辑对本项目关着
+ *  (S15 的 `schemeEdit` = false)时返回 null,调用方退回整稿 PUT。 */
+export function schemeRenameBody(
+  s: SchemeV2, name: string, schemeEdit = true,
+): SchemeEditBody | null {
+  if (!schemeEdit) return null
+  const version = selectedVersion(s)
+  if (!version.expectedSchemeUid || version.expectedRevision == null) return null
+  return { expectedSchemeUid: version.expectedSchemeUid, expectedRevision: version.expectedRevision, name }
 }
 
 // ── 方案名 ─────────────────────────────────────────────────────────
@@ -96,6 +193,8 @@ export function buildSchemePreviewBody(args: {
   credentialSource?: CredentialSource
   execChoice?: string
   participantOverrides?: PreviewRequest['participantOverrides']
+  /** 场景所属项目的新入口开放状态(S15):contractV2 开着才带契约标记;不给 = 兜底 */
+  entries?: ProjectEntries | null
 }): PreviewRequest | null {
   const { scenarioId, scheme } = args
   if (!scenarioId) return null
@@ -110,7 +209,7 @@ export function buildSchemePreviewBody(args: {
     schemeId: scheme.schemeId,
     serviceBindings,
     ...(args.credentialSource ? { credentialSource: args.credentialSource } : {}),
-    ...execChoiceToRequest(args.execChoice ?? ''),
+    ...execChoiceToRequest(args.execChoice ?? '', args.entries),
     ...(args.participantOverrides?.length ? { participantOverrides: args.participantOverrides } : {}),
     ...selectedVersion(scheme),
   }
@@ -215,25 +314,34 @@ export interface CarryOverItem {
 /** 另存为方案时随副本带过去的内容(页面稿 P10:明确列出将保存的字段)。
  *  方案只保存这些 —— 不含凭证与令牌,也不含运行弹窗 / 画布里「仅本次使用」
  *  的临时调整(那是请求级的,方案没有这个字段;解析稿 §1「临时调整不进入
- *  自动保存」)。名字由调用方给(执行配置两份清单、当前项目的组合)。 */
+ *  自动保存」)。名字由调用方给(执行配置两份清单、当前项目的组合)。
+ *  `mode`(与 schemeDuplicateBody 同一个):`keep` 列全六样(旧方案保留兼容:
+ *  固定 / 组合 / 服务绑定照带);缺省 `fresh` 只列三样 —— 转新的副本不带它们。 */
 export function schemeCarryOver(args: {
   scheme: SchemeV2
   execConfigNameOf: (id: number) => string
   comboNameOf: (id: number) => string
+  mode?: SchemeDuplicateMode
 }): CarryOverItem[] {
   const { scheme: s, execConfigNameOf, comboNameOf } = args
   const o = s.options
   const stepTo = o?.step_to
   const runs = o?.n_runs ?? 1
   const parallel = o?.parallel ?? 1
-  return [
+  const content: CarryOverItem[] = [
     { label: '数据集', value: s.dataSetSelection.length ? `${s.dataSetSelection.length} 个` : '全量基线' },
     { label: '断言注入', value: s.injectionEntryIds.length ? `${s.injectionEntryIds.length} 条` : '无' },
-    {
-      label: '存量方案绑定',
-      value: Object.values(s.serviceBindings).filter((b) => explicitBindingOf(b)).length
-        ? `${Object.values(s.serviceBindings).filter((b) => explicitBindingOf(b)).length} 条` : '无',
-    },
+  ]
+  if (args.mode !== 'keep') {
+    return [
+      ...content,
+      { label: '运行参数', value: `${stepTo != null ? `截断到第 ${stepTo} 步后` : '运行全部步骤'} · 每行 ${runs} 次 · 并发 ${parallel}` },
+    ]
+  }
+  const explicit = Object.values(s.serviceBindings).filter((b) => explicitBindingOf(b)).length
+  return [
+    ...content,
+    { label: '存量方案绑定', value: explicit ? `${explicit} 条` : '无' },
     {
       label: '运行参数',
       value: `${stepTo != null ? `截断到第 ${stepTo} 步后` : '运行全部步骤'} · 每行 ${runs} 次 · 并发 ${parallel}`,
@@ -247,4 +355,86 @@ export function schemeCarryOver(args: {
       value: s.accountComboId != null ? `「${comboNameOf(s.accountComboId)}」` : '无',
     },
   ]
+}
+
+// ── 旧兼容方案:来源、当前工作条件、差异(改造计划 S11;收敛稿 §3 第 3 条)──────
+
+/** 旧兼容方案「自带什么」的一句话(兼容区横幅、改选前的确认文案用)。读面给了
+ *  `compatReasons` 就按它逐类点名(顺序固定);旧后端没给原因,按三类绑定的现值认;
+ *  现值也认不出(三类都空却标了兼容)→ 不编,只说它是旧兼容方案。 */
+export function compatSourceText(args: {
+  scheme: SchemeV2
+  execConfigNameOf: (id: number) => string
+  comboNameOf: (id: number) => string
+}): string {
+  const { scheme: s, execConfigNameOf, comboNameOf } = args
+  const reasons = s.compatReasons?.length ? s.compatReasons : (['pin', 'combo', 'bindings'] as const).filter((r) =>
+    (r === 'pin' && s.execConfigId != null)
+    || (r === 'combo' && s.accountComboId != null)
+    || (r === 'bindings' && Object.values(s.serviceBindings ?? {}).some((b) => explicitBindingOf(b))))
+  const parts: string[] = []
+  for (const r of reasons) {
+    if (r === 'pin' && s.execConfigId != null) parts.push(`固定了执行配置「${execConfigNameOf(s.execConfigId)}」`)
+    else if (r === 'combo' && s.accountComboId != null) parts.push(`直绑账户组合「${comboNameOf(s.accountComboId)}」`)
+    else if (r === 'bindings') {
+      const n = Object.values(s.serviceBindings ?? {}).filter((b) => explicitBindingOf(b)).length
+      if (n) parts.push(`自带 ${n} 条服务绑定`)
+    } else if (r === 'blocked') parts.push('待修复(组合依赖失效)')
+  }
+  return parts.length ? parts.join('、') : '旧兼容方案'
+}
+
+/** 「当前工作条件」的一句话(兼容区横幅「原条件 vs 当前工作条件」的后半):
+ *  跟随 = 项目默认;压过固定;显式选了哪一套(查不到按 id 点名)。 */
+export function workingChoiceText(choice: ExecChoice, nameOf: (id: number) => string | undefined): string {
+  if (choice === EXEC_CHOICE_PROJECT_DEFAULT) return '跟随项目默认(压过方案固定)'
+  const id = Number(choice)
+  if (choice === '' || !Number.isInteger(id) || id <= 0) return '跟随项目默认'
+  const name = nameOf(id)
+  return `显式选了「${name || `配置 #${choice}`}」`
+}
+
+export interface CompatDiffRow {
+  key: string
+  service: string
+  display: string
+  /** changed = 两边都有、身份或账户不同;only-own / only-working = 只在一边有 */
+  kind: 'changed' | 'only-own' | 'only-working'
+  /** 方案自己的条件下解析到的 */
+  own: { identity: string | null; account: string | null }
+  /** 当前工作条件下解析到的 */
+  working: { identity: string | null; account: string | null }
+}
+
+/** 旧方案的原条件与当前工作条件的差异(按「服务键 + 参与者键」对位):身份或账户
+ *  变了的格、只在一边有的格逐条列出;没变的不列。任一边还没解析到(null)→ 不下
+ *  结论,空 —— 空数组的含义只在两边都解析到之后才是「没有差异」。 */
+export function compatDiffRows(
+  own: ReadonlyArray<PreviewParticipant> | null | undefined,
+  working: ReadonlyArray<PreviewParticipant> | null | undefined,
+): CompatDiffRow[] {
+  if (!own || !working) return []
+  const cell = (p: PreviewParticipant) => ({ identity: p.identity ?? null, account: p.account?.username ?? null })
+  const same = (a: CompatDiffRow['own'], b: CompatDiffRow['own']) => a.identity === b.identity && a.account === b.account
+  const keyOf = (p: PreviewParticipant): string => `${p.service}\u0000${p.key}`
+  const workingBy = new Map(working.map((p) => [keyOf(p), p]))
+  const ownKeys = new Set(own.map(keyOf))
+  const out: CompatDiffRow[] = []
+  for (const p of own) {
+    const w = workingBy.get(keyOf(p))
+    const kind = w ? 'changed' : 'only-own'
+    const row: CompatDiffRow = {
+      key: p.key, service: p.service, display: p.display, kind,
+      own: cell(p), working: w ? cell(w) : { identity: null, account: null },
+    }
+    if (kind === 'only-own' || !same(row.own, row.working)) out.push(row)
+  }
+  for (const p of working) {
+    if (ownKeys.has(keyOf(p))) continue
+    out.push({
+      key: p.key, service: p.service, display: p.display, kind: 'only-working',
+      own: { identity: null, account: null }, working: cell(p),
+    })
+  }
+  return out
 }

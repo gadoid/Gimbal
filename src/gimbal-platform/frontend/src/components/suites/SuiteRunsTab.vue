@@ -82,7 +82,7 @@
                   :data-testid="`suite-rerun-failed-${r.executionId}`"
                   :disabled="rerunning"
                   title="以失败单元为 only 重新运行(上游随之重跑)"
-                  @click="rerunFailed(r)"
+                  @click="replayId = r.executionId ?? undefined"
                 >▸ 只重跑失败单元</button>
               </td>
             </tr>
@@ -135,11 +135,20 @@
         </tbody>
       </table>
     </template>
+    <SuiteRunPreflight
+      v-if="replayId"
+      :open="true" :suite-id="suiteId" :project-id="projectId"
+      :running="rerunning" :scope="{ rerunExecutionId: replayId }"
+      @update:open="replayId = undefined"
+      @run="rerunFailed"
+      @locate="locate"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import SuiteRunPreflight from './SuiteRunPreflight.vue'
 import {
   listSuiteRuns, rerunFailedUnits, type SuiteRunItem,
 } from '@/api/suites'
@@ -156,7 +165,7 @@ interface UnitRow {
   memberId?: string
 }
 
-const props = defineProps<{ suiteId: number; members: { scenarioId: string; name: string }[] }>()
+const props = defineProps<{ suiteId: number; projectId?: number | null; members: { scenarioId: string; name: string }[] }>()
 
 const emit = defineEmits<{
   (e: 'locate', scenarioId: string): void
@@ -175,11 +184,14 @@ const shown = computed(() => onlyFailed.value
   ? items.value.filter((r) => isFailed(r))
   : items.value)
 
+let refreshSeq = 0
 async function refresh(): Promise<void> {
+  const seq = ++refreshSeq
   try {
-    items.value = await listSuiteRuns(props.suiteId)
+    const rows = await listSuiteRuns(props.suiteId)
+    if (seq === refreshSeq) items.value = rows
   } catch {
-    items.value = []
+    if (seq === refreshSeq) items.value = []
   }
 }
 
@@ -272,11 +284,28 @@ async function toggleExpand(r: SuiteRunItem): Promise<void> {
   }
 }
 
-async function rerunFailed(r: SuiteRunItem): Promise<void> {
-  if (!r.executionId || rerunning.value) return
+const replayId = ref<number>()
+watch(() => props.suiteId, () => {
+  replayId.value = undefined
+  expandedId.value = null
+  items.value = []
+  void refresh()
+})
+
+function locate(scenarioId: string): void {
+  replayId.value = undefined
+  emit('locate', scenarioId)
+}
+
+async function rerunFailed(): Promise<void> {
+  const id = replayId.value
+  const suiteId = props.suiteId
+  if (!id || rerunning.value) return
   rerunning.value = true
   try {
-    const out = await rerunFailedUnits(props.suiteId, r.executionId)
+    const out = await rerunFailedUnits(suiteId, id)
+    if (suiteId !== props.suiteId) return
+    replayId.value = undefined
     toast.success(`已发起重跑失败单元(执行 #${out.executionId})`)
     emit('reran', { executionId: out.executionId })
     void refresh()

@@ -104,8 +104,12 @@ const projectStore = useProjectStore()
 const working = computed<ExecChoice>(() => (props.projectId != null
   ? projectStore.workingChoiceOf(props.projectId) : EXEC_CHOICE_FOLLOW))
 watch(() => props.projectId, (pid) => { if (pid != null) projectStore.ensureReady(pid) }, { immediate: true })
+/** 场景所属项目的新入口开放状态(改造计划 S15):本项目 v2 开着,快捷运行才带契约标记
+ *  与证据;授权请求成功前 / 没有项目 = null → 兜底(关) */
+const entries = computed(() => (props.projectId != null
+  ? projectStore.entriesOf(props.projectId) : null))
 /** 这个方案按哪套配置发起(请求键):新方案 = 工作选择;旧兼容方案 = 它自己的 */
-const execOf = (scheme: SchemeV2) => (schemeKeepsOwnConfig(scheme) ? {} : execChoiceToRequest(working.value))
+const execOf = (scheme: SchemeV2) => (schemeKeepsOwnConfig(scheme) ? {} : execChoiceToRequest(working.value, entries.value))
 const defaultSource = computed(() => {
   // 显式的工作选择:来源如实写「我选的配置」(新方案才套,见 execOf)
   const id = Number(working.value)
@@ -208,7 +212,7 @@ async function doRun(scheme: SchemeV2, credentialSource: CredentialSource = 'per
   let stage: 'precheck' | 'dispatch' = 'precheck'
   try {
     // 新版交互契约的标记(改造计划 S05 / S08):快捷运行不选配置 = 跟随(方案固定 > 项目
-    // 默认),开关开着时同样带标记 —— 预检入参经 buildPrecheckItem 自带,直发请求在这里并
+    // 默认),本项目 v2 开着时同样带标记 —— 预检入参经 buildPrecheckItem 自带,直发请求在这里并
     const exec = execOf(scheme)
     const request: RunRequest = {
       ...schemeToRunRequest(scheme, props.scenarioId),
@@ -216,7 +220,7 @@ async function doRun(scheme: SchemeV2, credentialSource: CredentialSource = 'per
       ...(credentialSource === 'project' ? { credentialSource: 'project' as const } : {}),
       ...(exec.execConfigId != null ? { execConfigId: exec.execConfigId } : {}),
       ...(exec.execConfigMode ? { execConfigMode: exec.execConfigMode } : {}),
-      ...contractFields(),
+      ...contractFields(entries.value),
     }
     const [p] = await precheckRun([buildPrecheckItem({
       scenarioId: props.scenarioId, schemeId: scheme.schemeId, scheme,
@@ -226,6 +230,7 @@ async function doRun(scheme: SchemeV2, credentialSource: CredentialSource = 'per
         ...(exec.execConfigId != null ? { execConfigId: exec.execConfigId } : {}),
         ...(exec.execConfigMode ? { execConfigMode: exec.execConfigMode } : {}),
       },
+      entries: entries.value,
     })])
     const verdict = verdictOf(p, credentialSource)
     checks.value[checked] = pool + ' · ' + (verdict.runnable ? '预检通过' : handOffReason[verdict.why])
@@ -235,8 +240,8 @@ async function doRun(scheme: SchemeV2, credentialSource: CredentialSource = 'per
     }
     if (p?.resourceVersion) request.expectedResourceVersion = p.resourceVersion
     // 新版交互契约的证据两样(改造计划 S05 / S08):与资源版本同出预检回包、同一条链;
-    // 开关关着 / 回包没有凭据 = 不带(后端 422 点名)
-    Object.assign(request, evidenceFields(p))
+    // 本项目没开 / 回包没有凭据 = 不带(后端 422 点名)
+    Object.assign(request, evidenceFields(p, entries.value))
     stage = 'dispatch'
     const res = await runScenario(request)
     toast.success(`已发起执行 ${res.runId}`)

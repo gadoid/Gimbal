@@ -23,7 +23,8 @@ import { effectiveConfigLabel, isRunnableResult } from '@/utils/run-precheck'
 export interface PrecheckLineItem {
   scenarioId: string
   schemeId: string
-  schemes: Array<Pick<SchemeV2, 'schemeId' | 'isDefault'>>
+  /** compatKind(改造计划 S11)可选:队列条与运行弹窗给的是整行;旧后端没有 = 按新方案看 */
+  schemes: Array<Pick<SchemeV2, 'schemeId' | 'isDefault'> & Partial<Pick<SchemeV2, 'compatKind'>>>
   precheck: PrecheckResult | null
   precheckCfgId: string
   credentialSource: 'personal' | 'project'
@@ -76,6 +77,13 @@ export function execConfigErrorText(item: PrecheckLineItem): string {
   // 或取消固定在方案工作台;弹窗里也可以直接选「跟随项目默认」绕过
   if (/方案固定/.test(item.precheck?.execConfigError?.message ?? '')) {
     return '方案固定的执行配置不可用(已不存在,或你无权使用)— 发起会被同样拒绝;去方案工作台重新固定或取消固定,或在执行配置里选「跟随项目默认」'
+  }
+  // 旧兼容方案(带固定 / 组合 / 服务绑定的;读面 compatKind = compat)在执行器里不套
+  // 启动条的执行配置、预检不带配置键(改造计划 S11):配置不可用说的是它自己解析到的
+  // 那一行(没固定 = 项目默认行)—— 既不是「选定的那套」,也不能靠在这里改选解决
+  const scheme = item.schemes.find((s) => s.schemeId === item.schemeId)
+  if (scheme?.compatKind === 'compat' && !item.precheckCfgId) {
+    return '这条旧兼容方案按自己的条件运行,解析到的执行配置不可用(不存在或你无权使用)— 发起会被同样拒绝;去方案工作台在「兼容区」给它固定一套你有权使用的配置,或另存转为新方案(新方案才按这里选的配置解析)'
   }
   return item.precheckCfgId
     ? '选定的执行配置不可用(不存在或你无权使用)— 发起会被同样拒绝;换一套配置或改回「(默认链)」即可'

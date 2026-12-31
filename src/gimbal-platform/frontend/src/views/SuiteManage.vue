@@ -39,7 +39,7 @@
           type="button"
           class="sm-run"
           data-testid="suite-manage-run"
-          :disabled="!detail.members.length"
+          :disabled="!detail.members.length || saveState === 'saving' || running"
           :title="!detail.members.length ? SUITE_EMPTY_HINT : '先检查依赖、凭证与在途冲突,确认后再发起执行'"
           @click="openPreflight"
         >
@@ -128,6 +128,7 @@
         <SuiteRunsTab
           v-show="tab === 'runs'"
           ref="runsTab"
+          :project-id="projectCredentialScope"
           :suite-id="detail.suiteId"
           :members="detail.members"
           @locate="locateMember"
@@ -141,6 +142,7 @@
       v-model:open="preflightOpen"
       :suite-id="detail.suiteId"
       :running="running"
+      :scope="runScope"
       :project-id="projectCredentialScope"
       @run="onRun"
       @locate="locateFromPreflight"
@@ -489,11 +491,18 @@ const {
   onPreflightRun, onMenuSelect: runMenuAction,
 } = useSuiteActions({ onMutated: () => void load() })
 
-function openPreflight(): void {
-  const d = detail.value
-  if (!d) return
-  if (saveState.value === 'dirty') void save()
-  preflightId.value = d.suiteId
+const runScope = computed(() =>
+  mode.value === 'chain' && stepTo.value ? { toNode: stepTo.value } : undefined)
+
+async function openPreflight(): Promise<void> {
+  const id = detail.value?.suiteId
+  if (!id || running.value || saveState.value === 'saving') return
+  if (saveState.value === 'dirty') {
+    await save()
+    if (conflictFlag.value) return
+  }
+  if (detail.value?.suiteId !== id || saveState.value !== 'clean') return
+  preflightId.value = id
   preflightOpen.value = true
 }
 
@@ -502,9 +511,9 @@ function onRun(
   credentialSource: 'personal' | 'project',
   participantOverrides: Record<string, ParticipantOverride[]> = {},
 ): void {
+  if (!preflightOpen.value || detail.value?.suiteId !== preflightId.value || saveState.value !== 'clean') return
   void onPreflightRun(credentialSource, {
-    beforeRun: async () => { if (saveState.value === 'dirty') await save() },
-    control: mode.value === 'chain' && stepTo.value ? { toNode: stepTo.value } : {},
+    control: runScope.value,
     participantOverrides,
   })
 }

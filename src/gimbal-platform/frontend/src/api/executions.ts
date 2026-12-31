@@ -171,7 +171,7 @@ export interface Execution {
   cancel_note?: string | null
   /** 令牌只读投影(webhook v4 §7.1):经哪张令牌(id/名称快照)、以谁
    *  身份(authz C1 后恒 personal=属主)/ 调用方对账键。
-   *  JWT 发起的执行三者皆 null。 */
+   *  JWT 也可提供 client_ref，详情回显，列表只接受它作筛选。 */
   token_id?: number | null
   identity_mode?: 'personal' | null
   token_name?: string | null
@@ -357,6 +357,7 @@ export function listExecutions(params?: {
   status?: ExecutionStatus
   /** 批次筛(队列归并视图) */
   batchId?: string
+  clientRef?: string
   /** 发起时间范围 ISO(锚 created_at;queued 单 started_at 可空不作锚) */
   createdFrom?: string
   createdTo?: string
@@ -382,6 +383,7 @@ export function listExecutions(params?: {
         page_size: params?.pageSize,
         status: params?.status,
         batch_id: params?.batchId,
+        ...(params?.clientRef ? { clientRef: params.clientRef } : {}),
         created_from: params?.createdFrom,
         created_to: params?.createdTo,
         token_id: params?.tokenId,

@@ -3,6 +3,7 @@ import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { toast } from '@/utils/toast'
 import { createPinia, setActivePinia } from 'pinia'
 import * as api from '@/api/scenario-composer'
+import type { SchemeV2 } from '@/api/scenario-composer'
 import SchemeWorkbench from '@/views/SchemeWorkbench.vue'
 import SchemeListPanel from '@/components/schemes/SchemeListPanel.vue'
 import { composerUrl } from '@/utils/links'
@@ -38,21 +39,24 @@ vi.mock('@/api/service-aliases', () => ({
   ]),
 }))
 
-const SCHEME_DEFAULT = {
+const SCHEME_DEFAULT: SchemeV2 = {
   schemeId: 'rs-001', name: '默认方案', isDefault: true,
   // 分层⑤:存量绑定在场(alias 空 = 用服务键本身)→ 绑定区按方案
   // 遗留口径渲染;空方案则指到执行配置(pointer 卡)
   dataSetSelection: [], injectionEntryIds: [],
   serviceBindings: { 'svc-decl': { alias: '' } },
   options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+  // 改造计划 S11:存量绑定区只在旧兼容方案的兼容区出 —— 这份夹具按后端的分类
+  // 标成 compat(带服务绑定),下面几条钉的是兼容区里的行为
+  compatKind: 'compat', compatReasons: ['bindings'],
 }
-const SCHEME_A = {
+const SCHEME_A: SchemeV2 = {
   schemeId: 'rs-002', name: '冒烟', isDefault: false,
   dataSetSelection: [{ datasetId: 'ds-001', rowIndexes: [0] }],
   injectionEntryIds: [], serviceBindings: {},
   options: { step_from: null, step_to: null, n_runs: 2, parallel: 1, subscribe: null },
 }
-const SCHEME_COPY = { ...SCHEME_A, schemeId: 'rs-009', name: '冒烟 副本' }
+const SCHEME_COPY: SchemeV2 = { ...SCHEME_A, schemeId: 'rs-009', name: '冒烟 副本' }
 const DS_0 = { datasetId: 'ds-000', scenarioId: 'sc-wb', name: '基线', rowCount: 2, preview: [] }
 
 describe('SchemeWorkbench 左栏操作 + 运行配置区', () => {

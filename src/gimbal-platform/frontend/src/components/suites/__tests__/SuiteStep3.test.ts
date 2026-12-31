@@ -9,6 +9,7 @@ import * as executionsApi from '@/api/executions'
 
 vi.mock('@/api/suites', () => ({
   listSuiteRuns: vi.fn(),
+  validateSuite: vi.fn(),
   rerunFailedUnits: vi.fn(),
 }))
 vi.mock('@/api/executions', () => ({
@@ -21,6 +22,32 @@ vi.mock('@/utils/toast', () => ({
 describe('SuiteRunsTab — 判定门实测值(21 页)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('点击失败单元重跑先核对原池与本次池，明确确认才提交', async () => {
+    vi.mocked(suitesApi.listSuiteRuns).mockResolvedValue([{
+      executionId: 77, kind: 'suite', batchId: 'b-1', mode: 'compose',
+      status: 'failed', totalRuns: 5, passed: 3, failed: 2, skipped: 0,
+      createdAt: '2026-10-09T12:00:00Z', finishedAt: '2026-10-09T12:01:00Z',
+    }])
+    vi.mocked(suitesApi.validateSuite).mockResolvedValue({
+      ok: true, mode: 'compose', unitCount: 2, estimatedRuns: 2, runCap: 1000,
+      gates: 0, degraded: false, inFlight: null, items: [],
+      rerun: { executionId: 77, only: ['order'], originalCredentialSource: 'project', currentCredentialSource: 'project' },
+    })
+    vi.mocked(suitesApi.rerunFailedUnits).mockResolvedValue({ executionId: 78 } as never)
+    const w = mount(SuiteRunsTab, { props: { suiteId: 2, members: [] } })
+    await flushPromises()
+    await w.get('[data-testid="suite-rerun-failed-77"]').trigger('click')
+    await flushPromises()
+    expect(suitesApi.validateSuite).toHaveBeenCalledWith(2, undefined, undefined, { rerunExecutionId: 77 })
+    expect(suitesApi.rerunFailedUnits).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('原凭证池为项目凭证，本次凭证池为项目凭证')
+    document.querySelector<HTMLButtonElement>('[data-testid="suite-preflight-run"]')!.click()
+    await flushPromises()
+    expect(suitesApi.rerunFailedUnits).toHaveBeenCalledWith(2, 77)
+    expect(w.emitted('reran')).toEqual([[{ executionId: 78 }]])
+    w.unmount()
   })
 
   it('展开失败的编排执行:判定门行显示 实测 op 阈值 ✓/✗ 与总结', async () => {

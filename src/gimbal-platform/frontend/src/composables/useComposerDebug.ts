@@ -56,7 +56,7 @@ import {
   overrideOf as findOverride, saveAsBaseOf, saveAsPlanOf,
   withoutOverride as dropOverride, type SaveAsPlan,
 } from '@/utils/participant-adjust'
-import { contractFields } from '@/utils/exec-contract'
+import { contractFields, type ProjectEntries } from '@/utils/exec-contract'
 import { configCandidates, currentConfigOf, mappingFor } from '@/utils/config-candidates'
 import type { ConfigCandidate } from '@/utils/config-candidates'
 
@@ -85,6 +85,10 @@ export interface ComposerDebugDeps {
   /** 配置清单与参与者组合按哪个项目取(改造计划 S07):场景所属项目,任何种类
    *  (项目配置与组合的归属就是它);不给 = projectId */
   configProjectId?: () => number | null
+  /** 场景所属项目的新入口开放状态(改造计划 S15;stores/project 的 entriesOf):
+   *  v2 开着,取数 / 生效预览 / 预检才带契约标记。宿主从 store 读(授权请求成功前
+   *  读不到 = null → 兜底:关);不给 = 兜底。 */
+  entries?: () => ProjectEntries | null | undefined
 }
 
 /** 本地结论的形状(localMappingOf):mapped = 配置里指向条目 identity;unmapped = 配置在
@@ -127,6 +131,8 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
   // 而这里没改过 → 跟着走(改过的留到恢复)。条件一变,手里的结论照既有纪律立刻
   // 作废、按新条件重取。
   const workingChoice = computed<ExecChoice>(() => deps.workingChoice?.() ?? EXEC_CHOICE_FOLLOW)
+  /** 新入口开放状态(S15):三个请求面的标记由它定;换了项目跟着变 */
+  const contractEntries = computed(() => deps.entries?.() ?? null)
   /** 本次编辑期间的临时改选;null = 跟着工作选择 */
   const sessionChoice = ref<ExecChoice | null>(null)
   /** 改选过 = 临时改选与工作选择不同(选成一样的、或工作选择后来追平了,都不算) */
@@ -259,13 +265,13 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
   const conditionsKey = computed(() => debugConditionsKey(conditions))
   /** 取数请求带的那一组(与预览、预检同一份) */
   const queryParams = computed<QueryDebugConditions>(() => {
-    const exec = execChoiceToRequest(conditions.execChoice)
+    const exec = execChoiceToRequest(conditions.execChoice, contractEntries.value)
     return {
       ...(scheme.value ? { schemeId: scheme.value.schemeId } : {}),
       ...(poolAvailable.value ? { credentialSource: conditions.credentialSource } : {}),
       ...(exec.execConfigId != null ? { execConfigId: exec.execConfigId } : {}),
       ...(exec.execConfigMode ? { execConfigMode: exec.execConfigMode } : {}),
-      ...contractFields(),
+      ...contractFields(contractEntries.value),
       ...(conditions.overrides.length
         ? { participantOverrides: conditions.overrides.map((o) => ({ ...o })) } : {}),
     }
@@ -275,14 +281,14 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
   const previewBody = computed<PreviewRequest | null>(() => {
     const sid = deps.scenarioId()
     if (!sid) return null
-    const exec = execChoiceToRequest(conditions.execChoice)
+    const exec = execChoiceToRequest(conditions.execChoice, contractEntries.value)
     return {
       scenarioId: sid,
       ...(scheme.value ? { schemeId: scheme.value.schemeId } : {}),
       ...(poolAvailable.value ? { credentialSource: conditions.credentialSource } : {}),
       ...(exec.execConfigId != null ? { execConfigId: exec.execConfigId } : {}),
       ...(exec.execConfigMode ? { execConfigMode: exec.execConfigMode } : {}),
-      ...contractFields(),
+      ...contractFields(contractEntries.value),
       ...(conditions.overrides.length
         ? { participantOverrides: conditions.overrides.map((o) => ({ ...o })) } : {}),
     }
@@ -290,13 +296,13 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
   function precheckItem(sid: string): PrecheckItem | null {
     const sch = scheme.value
     if (!sch) return null              // 没有方案 = 没法预检(预检以方案为单位)
-    const exec = execChoiceToRequest(conditions.execChoice)
+    const exec = execChoiceToRequest(conditions.execChoice, contractEntries.value)
     return {
       scenarioId: sid, schemeId: sch.schemeId,
       credentialSource: conditions.credentialSource,
       ...(exec.execConfigId != null ? { execConfigId: exec.execConfigId } : {}),
       ...(exec.execConfigMode ? { execConfigMode: exec.execConfigMode } : {}),
-      ...contractFields(),
+      ...contractFields(contractEntries.value),
       ...(conditions.overrides.length
         ? { participantOverrides: conditions.overrides.map((o) => ({ ...o })) } : {}),
     }
@@ -515,7 +521,7 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
   return {
     ready, poolAvailable, conditions, conditionsKey, queryParams, previewBody,
     personalConfigs, projectConfigs, envNames, scheme, pinned,
-    workingChoice, execOverridden, setExecChoice, restoreExecChoice,
+    workingChoice, execOverridden, setExecChoice, restoreExecChoice, contractEntries,
     combos, combosError, currentConfig, candidatesFor, localMappingOf,
     stale, projectId: computed(() => deps.projectId()),
     preview, previewError, loading, check, checkError, checkLines, contextErrorLine,

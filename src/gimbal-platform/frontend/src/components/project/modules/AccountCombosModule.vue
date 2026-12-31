@@ -256,9 +256,12 @@
             <select v-model="bindSchemeId" class="acb-alias" data-testid="prj-acb-bind-scheme"
                     :disabled="!bindScenarioId || schemeLoading">
               <option value="" disabled>{{ schemeLoading ? '加载方案中…' : '— 选择运行方案 —' }}</option>
+              <!-- 改造计划 S11(退役清单「原有 service_alias 组合及方案绑定:S11 转兼容区,组合页
+                   「绑定到方案」只对旧兼容方案保留」):新方案不带账户组合(参与者与映射来自执行
+                   配置),禁选并说明;blocked 的照旧禁选 -->
               <option v-for="s in schemeOptions" :key="s.schemeId" :value="s.schemeId"
-                      :disabled="s.repairStatus === 'blocked'">
-                {{ s.name }}{{ s.isDefault ? '(默认)' : '' }}{{ s.repairStatus === 'blocked' ? '(待修复,不可改绑)' : '' }}
+                      :disabled="s.repairStatus === 'blocked' || !schemeIsCompat(s)">
+                {{ s.name }}{{ s.isDefault ? '(默认)' : '' }}{{ s.repairStatus === 'blocked' ? '(待修复,不可改绑)' : (!schemeIsCompat(s) ? '(新方案,不绑组合)' : '') }}
               </option>
             </select>
             <p v-if="bindScenarioId && !schemeLoading && !schemeLoadError && !schemeOptions.length"
@@ -278,7 +281,8 @@
             </p>
           </div>
           <p class="hint">组合与方案父场景须同项目(硬同区);blocked 方案须经
-            方案工作台修复命令改绑。</p>
+            方案工作台修复命令改绑。方案层的组合绑定只对旧兼容方案保留(改造计划 S11):
+            新方案的参与者与映射来自执行配置,不绑组合。</p>
         </div>
 
         <!-- ══ 两笔事务的状态横幅(验收钉:分别显示,草稿不显示为已保存)-->
@@ -365,6 +369,7 @@ import { Pagination } from '@/components/ui/pagination'
 import { confirmAction } from '@/utils/confirmAction'
 import { accountComboRowActions } from '@/utils/rowCaps'
 import { landingGeneration } from '@/utils/participant-combos'
+import { schemeIsCompat, schemeSaveBody } from '@/utils/scheme-workbench'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import type { ProjectContext } from '@/api/projects'
@@ -731,7 +736,10 @@ async function saveBindOnly(): Promise<void> {
 
 /** 绑定写面(组合 v4 §5.2:复用 /run-schemes,零新端点):整包回传方案
  *  现值 + accountComboId + expectedRevision CAS;每次尝试重取方案列表
- *  (fresh revision,并发保存不静默覆盖)。 */
+ *  (fresh revision,并发保存不静默覆盖)。写入体走 utils/scheme-workbench 的
+ *  schemeSaveBody 单源(不回传读面事实,含兼容判定)。改造计划 S11:只对旧兼容
+ *  方案开放 —— 下拉里新方案已禁选,这里按重取到的现值再拦一道(下拉选好之后方案
+ *  在别处被清成新方案的,不把它重新写成兼容方案)。 */
 async function doBind(comboId: number, scenarioId: string, schemeId: string): Promise<void> {
   const schemes = await listRunSchemes(scenarioId)
   const scheme = schemes.find((s) => s.schemeId === schemeId)
@@ -739,10 +747,11 @@ async function doBind(comboId: number, scenarioId: string, schemeId: string): Pr
   if (scheme.repairStatus === 'blocked') {
     throw new Error('方案组合依赖待修复(blocked),须经方案工作台修复命令改绑')
   }
-  const { schemeId: _s, isDefault: _d, repairStatus: _r, revision: _rev,
-          ...body } = scheme
+  if (!schemeIsCompat(scheme)) {
+    throw new Error('新方案不绑账户组合:参与者与映射来自执行配置。方案的组合绑定只对旧兼容方案保留,请换一个方案')
+  }
   await updateRunScheme(scenarioId, schemeId, {
-    ...body,
+    ...schemeSaveBody(scheme),
     accountComboId: comboId,
     expectedRevision: scheme.revision,
   })

@@ -10,8 +10,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { precheckRun, runScenario } from '@/api/scenario-composer'
+import {
+  listRunSchemes, listScenarioOptions, precheckRun, runScenario,
+} from '@/api/scenario-composer'
 import type { PrecheckResult } from '@/api/scenario-composer'
+import { toast } from '@/utils/toast'
 import { mountAndQueueStubbedPanel, mountRunner, pc } from '@/test-utils/runner'
 
 vi.mock('@/api/scenario-composer', async (importOriginal) => {
@@ -349,5 +352,239 @@ describe('Runner 预检行 · 参与者(映射来源第二步第二片)', () => 
     const w2 = await queueWith([pc({ participantGaps: undefined })])
     expect(w2.find('[data-testid="runner-participant-gaps"]').exists()).toBe(false)
     w2.unmount()
+  })
+})
+
+// ── 改造计划 S11(台账 §3.202;收敛稿 §3 第 3 条「旧方案仍按既有规则解析……与新方案混批时
+//    先拆出旧方案单独确认,首版不混跑」;S08 留下的「执行器队列的混批仍会盖过旧兼容方案」)──
+describe('Runner 混批 · 旧兼容方案不套启动条的执行配置,与新方案分开发起', () => {
+  /** 旧兼容方案:自带服务绑定(读面 compatKind = compat) */
+  const LEGACY = {
+    schemeId: 'default', name: '默认', isDefault: true, dataSetSelection: [],
+    injectionEntryIds: [], serviceBindings: { 'svc-a': { alias: 'a-uat' } }, options: {},
+    compatKind: 'compat', compatReasons: ['bindings'],
+  }
+  const FRESH = {
+    ...LEGACY, serviceBindings: {}, compatKind: 'new', compatReasons: [],
+  }
+  const queued = async (w: ReturnType<typeof mountRunner>, sids: string[]) => {
+    for (const sid of sids) {
+      await w.get(`[data-testid="runner-add-btn-${sid}"]`).trigger('click')
+      await flushPromises()
+    }
+  }
+  /** 两条场景:sc-new 的默认方案是新方案、sc-old 的是旧兼容方案;预检按条回「通过」 */
+  async function mountPicker(items: Array<{ scenarioId: string; legacy: boolean }>) {
+    vi.mocked(listScenarioOptions).mockResolvedValue({
+      items: items.map((it) => ({ scenarioId: it.scenarioId, name: it.scenarioId, visibility: 'private' })),
+      total: items.length,
+    } as never)
+    vi.mocked(listRunSchemes).mockImplementation(async (sid) =>
+      [items.find((it) => it.scenarioId === sid)?.legacy ? LEGACY : FRESH] as never)
+    vi.mocked(precheckRun).mockImplementation(async ([it]) =>
+      [pc(it?.schemeId ?? 'default', { scenarioId: it?.scenarioId ?? 'sc-1' })])
+    const w = mountRunner({ stubPanel: true })
+    await flushPromises()
+    await w.get('[data-testid="runner-open-picker"]').trigger('click')
+    return w
+  }
+  const lastBodies = () => vi.mocked(precheckRun).mock.calls.map((c) => c[0][0])
+  const launched = () => vi.mocked(runScenario).mock.calls.map((c) => c[0])
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    vi.spyOn(toast, 'warning').mockReturnValue(undefined as never)
+    vi.spyOn(toast, 'success').mockReturnValue(undefined as never)
+  })
+
+  it('启动条显式选了配置:旧兼容方案那一条的预检与发起都不带执行配置键(保持它自己的条件);新方案照带', async () => {
+    const w = await mountPicker([{ scenarioId: 'sc-new', legacy: false }, { scenarioId: 'sc-old', legacy: true }])
+    await queued(w, ['sc-new', 'sc-old'])
+    await w.get('[data-testid="runner-exec-config"]').setValue('8')
+    await flushPromises()
+    const bodies = lastBodies().slice(-2)
+    expect(bodies.find((b) => b.scenarioId === 'sc-new')).toMatchObject({ execConfigId: 8 })
+    const old = bodies.find((b) => b.scenarioId === 'sc-old')!
+    expect(old).not.toHaveProperty('execConfigId')
+    expect(old).not.toHaveProperty('execConfigMode')
+    expect(old.serviceBindings).toEqual({ 'svc-a': { alias: 'a-uat' } })   // 方案自带的绑定照带
+    // 发起:混批时主键只发新方案那一条;旧方案那条留在队列,之后(不再混批)由主键发,同样不带配置键
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await flushPromises()
+    expect(launched()).toHaveLength(1)
+    expect(launched()[0]).toMatchObject({ scenarioId: 'sc-new', execConfigId: 8 })
+    expect(w.find('[data-testid="runner-launch-compat"]').exists()).toBe(false)   // 只剩旧方案 = 不再混批
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await flushPromises()
+    expect(launched()).toHaveLength(2)
+    expect(launched()[1]).toMatchObject({ scenarioId: 'sc-old' })
+    expect(launched()[1]).not.toHaveProperty('execConfigId')
+    w.unmount()
+  })
+
+  it('混批时点「单独发起旧兼容方案」:单独一个批次、不带配置键;新方案仍在队列,主键文案随之变', async () => {
+    const w = await mountPicker([{ scenarioId: 'sc-new', legacy: false }, { scenarioId: 'sc-old', legacy: true }])
+    await queued(w, ['sc-new', 'sc-old'])
+    await w.get('[data-testid="runner-exec-config"]').setValue('8')
+    await flushPromises()
+    await w.get('[data-testid="runner-launch-compat"]').trigger('click')
+    await flushPromises()
+    expect(launched()).toHaveLength(1)
+    expect(launched()[0]).toMatchObject({ scenarioId: 'sc-old' })
+    expect(launched()[0]).not.toHaveProperty('execConfigId')
+    expect(toast.warning).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('这批是旧兼容方案'),
+    }))
+    expect(w.findAll('[data-testid^="queue-item-"]')).toHaveLength(1)
+    expect(w.get('[data-testid="runner-launch"]').text()).toContain('启动可跑的 1 条')
+    w.unmount()
+  })
+
+  it('混批:启动条说明「与新方案分开发起」、主键只发新方案(旧方案的留在队列)、另出「单独发起旧方案」键', async () => {
+    const w = await mountPicker([{ scenarioId: 'sc-new', legacy: false }, { scenarioId: 'sc-old', legacy: true }])
+    await queued(w, ['sc-new', 'sc-old'])
+    expect(w.get('[data-testid="runner-launch"]').text()).toContain('启动新方案 1 条')
+    expect(w.find('[data-testid="runner-launch-compat"]').exists()).toBe(true)
+    expect(w.get('[data-testid="runner-launch-compat"]').text()).toContain('单独发起旧兼容方案 1 条')
+    expect(w.text()).toContain('与新方案分开发起')
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await flushPromises()
+    // 新方案那条发走,旧方案那条留在队列(队列为内存态,不跳批次页)
+    expect(w.findAll('[data-testid^="queue-item-"]')).toHaveLength(1)
+    expect(toast.warning).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('1 条是旧兼容方案'),
+    }))
+    expect(launched()).toHaveLength(1)
+    // 只剩旧方案 = 不再混批:第二个键收起,主键照常发它
+    expect(w.find('[data-testid="runner-launch-compat"]').exists()).toBe(false)
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await flushPromises()
+    expect(launched()).toHaveLength(2)
+    expect(launched()[1]).toMatchObject({ scenarioId: 'sc-old' })
+    expect(w.findAll('[data-testid^="queue-item-"]')).toHaveLength(0)
+    w.unmount()
+  })
+  it('不混批:全是旧兼容方案 → 没有第二个键,主键一次发完且不带配置键;全是新方案 → 照旧带', async () => {
+    let w = await mountPicker([{ scenarioId: 'sc-old', legacy: true }, { scenarioId: 'sc-old2', legacy: true }])
+    await queued(w, ['sc-old', 'sc-old2'])
+    await w.get('[data-testid="runner-exec-config"]').setValue('8')
+    await flushPromises()
+    expect(w.find('[data-testid="runner-launch-compat"]').exists()).toBe(false)
+    expect(w.get('[data-testid="runner-launch"]').text()).toContain('启动可跑的 2 条')
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await flushPromises()
+    expect(launched()).toHaveLength(2)
+    for (const req of launched()) expect(req).not.toHaveProperty('execConfigId')
+    w.unmount()
+
+    vi.mocked(runScenario).mockClear()
+    w = await mountPicker([{ scenarioId: 'sc-new', legacy: false }, { scenarioId: 'sc-new2', legacy: false }])
+    await queued(w, ['sc-new', 'sc-new2'])
+    await w.get('[data-testid="runner-exec-config"]').setValue('8')
+    await flushPromises()
+    expect(w.find('[data-testid="runner-launch-compat"]').exists()).toBe(false)
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await flushPromises()
+    expect(launched()).toHaveLength(2)
+    for (const req of launched()) expect(req).toMatchObject({ execConfigId: 8 })
+    w.unmount()
+  })
+
+  it('队列条:旧兼容方案出「旧兼容」标识并说明按自己的条件运行;新方案不出', async () => {
+    const w = await mountPicker([{ scenarioId: 'sc-old', legacy: true }, { scenarioId: 'sc-new', legacy: false }])
+    await queued(w, ['sc-old', 'sc-new'])
+    expect(w.get('[data-testid="queue-compat-0"]').text()).toBe('旧兼容')
+    expect(w.get('[data-testid="queue-compat-0"]').attributes('title')).toContain('按方案自己的条件运行')
+    expect(w.find('[data-testid="queue-compat-1"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('换了方案就按新选的那个算:条上从新方案切到旧兼容方案 → 标识出现、预检不再带配置键', async () => {
+    const w = await mountPicker([{ scenarioId: 'sc-1', legacy: false }])
+    // 这个场景有两份方案:默认的是新方案,另一份「老的」是旧兼容方案
+    vi.mocked(listRunSchemes).mockResolvedValue([FRESH, { ...LEGACY, schemeId: 'legacy', isDefault: false, name: '老的' }] as never)
+    await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="queue-compat-0"]').exists()).toBe(false)
+    await w.get('[data-testid="runner-exec-config"]').setValue('8')
+    await flushPromises()
+    expect(lastBodies().at(-1)).toMatchObject({ execConfigId: 8 })
+    await w.get('[data-testid="queue-scheme"]').setValue('legacy')
+    await flushPromises()
+    expect(w.find('[data-testid="queue-compat-0"]').exists()).toBe(true)
+    expect(lastBodies().at(-1)).not.toHaveProperty('execConfigId')
+    w.unmount()
+  })
+
+  const lastWarning = () =>
+    (vi.mocked(toast.warning).mock.calls.at(-1)?.[0] as { message?: string } | undefined)?.message ?? ''
+
+  it('主键发走新方案之后:留给单独键的旧兼容方案那条另有说法,不被说成「预检未过」或「可修复后重发」', async () => {
+    const w = await mountPicker([{ scenarioId: 'sc-new', legacy: false }, { scenarioId: 'sc-old', legacy: true }])
+    await queued(w, ['sc-new', 'sc-old'])
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await flushPromises()
+    expect(launched()).toHaveLength(1)
+    const msg = lastWarning()
+    expect(msg).toContain('另有 1 条是旧兼容方案')
+    expect(msg).not.toContain('预检未过')
+    expect(msg).not.toContain('可修复后重发')
+    expect(msg).not.toContain('还没预检')
+    expect(msg).not.toContain('还在预检中')
+    w.unmount()
+  })
+
+  it('预检未过的旧兼容方案不进单独键:按键只数可跑的旧方案;混批照旧拆开,它按「预检未过」留在队列', async () => {
+    const w = await mountPicker([
+      { scenarioId: 'sc-new', legacy: false }, { scenarioId: 'sc-old', legacy: true }, { scenarioId: 'sc-old2', legacy: true },
+    ])
+    vi.mocked(precheckRun).mockImplementation(async ([it]) => [it?.scenarioId === 'sc-old2'
+      ? pc(it?.schemeId ?? 'default', { scenarioId: 'sc-old2', schemeValid: false, unboundServices: ['svc-z'] })
+      : pc(it?.schemeId ?? 'default', { scenarioId: it?.scenarioId ?? 'sc-1' })])
+    await queued(w, ['sc-new', 'sc-old', 'sc-old2'])
+    // 可跑的两条:新方案 + 一条旧兼容方案 → 混批;没过的那条不计进「单独发起旧兼容方案 N 条」
+    expect(w.get('[data-testid="runner-launch-compat"]').text()).toContain('单独发起旧兼容方案 1 条')
+    expect(w.get('[data-testid="runner-launch"]').text()).toContain('启动新方案 1 条')
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await flushPromises()
+    expect(launched()).toHaveLength(1)
+    expect(launched()[0]).toMatchObject({ scenarioId: 'sc-new' })
+    expect(w.findAll('[data-testid^="queue-item-"]')).toHaveLength(2)
+    const msg = lastWarning()
+    expect(msg).toContain('另有 1 条是旧兼容方案')
+    expect(msg).toContain('1 条预检未过')
+    // 剩下:可跑的旧兼容方案 + 没过的那条 → 不再混批,单独键收起;主键只发可跑的那条
+    expect(w.find('[data-testid="runner-launch-compat"]').exists()).toBe(false)
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await flushPromises()
+    expect(launched()).toHaveLength(2)
+    expect(launched()[1]).toMatchObject({ scenarioId: 'sc-old' })
+    expect(w.findAll('[data-testid^="queue-item-"]')).toHaveLength(1)
+    w.unmount()
+  })
+
+  it('旧兼容方案那条配置不可用(execConfigError):不说成「选定的那套」也不让靠启动条改选解决 —— 它的预检本来就不带配置键', async () => {
+    const w = await mountPicker([{ scenarioId: 'sc-1', legacy: false }])
+    // 这个场景有两份方案:默认的是新方案,另一份「老的」是旧兼容方案(同上一条用例)
+    vi.mocked(listRunSchemes).mockResolvedValue([FRESH, { ...LEGACY, schemeId: 'legacy', isDefault: false, name: '老的' }] as never)
+    await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')
+    await flushPromises()
+    await w.get('[data-testid="runner-exec-config"]').setValue('8')
+    await flushPromises()
+    // 启动条选着 8 的时候把这条换成旧兼容方案:入参变了 → 重新预检,而入参照样不带配置键
+    vi.mocked(precheckRun).mockImplementation(async ([it]) => [pc(it?.schemeId ?? 'default', {
+      scenarioId: it?.scenarioId ?? 'sc-1', schemeValid: false, execConfigError: CFG_NOT_FOUND,
+    })])
+    await w.get('[data-testid="queue-scheme"]').setValue('legacy')
+    await flushPromises()
+    expect(lastBodies().at(-1)).not.toHaveProperty('execConfigId')
+    const err = w.get('[data-testid="runner-exec-config-error"]')
+    expect(err.text()).toContain('这条旧兼容方案按自己的条件运行')
+    expect(err.text()).toContain('去方案工作台在「兼容区」给它固定一套')
+    expect(err.text()).not.toContain('选定的执行配置不可用')
+    expect(err.text()).not.toContain('改回「(默认链)」')
+    expect(err.text()).not.toContain('显式选一套你有权使用的配置即可')
+    w.unmount()
   })
 })

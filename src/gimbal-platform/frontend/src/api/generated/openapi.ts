@@ -1460,6 +1460,7 @@ export interface PrecheckItem {
   expectedSchemeUid?: unknown | null
   participantOverrides?: Array<ParticipantOverride> | null
   scenarioId: unknown
+  schemeBatch?: boolean
   schemeId: unknown
   serviceBindings?: Record<string, ServiceBinding> | null
 }
@@ -1467,6 +1468,7 @@ export interface PrecheckItem {
 // 单条预检结论。字段全部是「这条方案配置」的事实,不是用例状态。
 export interface PrecheckResult {
   ambiguousAuths?: Array<unknown>
+  batchFacts?: SchemeBatchFacts | null
   builtinAuthShadowed?: Array<unknown>
   checkError?: Record<string, unknown> | null
   contextError?: Record<string, unknown> | null
@@ -1632,6 +1634,7 @@ export interface ProjectContextOut {
   capabilities: Record<string, boolean>
   configuration: ProjectConfigurationSummary
   effectivePermissions: Record<string, boolean>
+  entries: ProjectEntriesOut
   id: number
   isDefault: boolean
   kind: unknown
@@ -1681,6 +1684,18 @@ export interface ProjectCredentialOut {
   token_type?: unknown
   updated_at: unknown
   username: unknown
+}
+
+// 新入口按本项目的开放状态(改造计划 S15;``services/entry_flags``):不是
+// 授权,只决定界面走哪套规则、后端认不认新请求面。
+// 
+// contractV2 = 新工作选择(新版交互契约 v2:跟随项目默认时完整换用 + 预检
+// 证据链);schemeBatch = 同场景多方案的批量发起(要求 v2 也开,否则恒假);
+// schemeEdit = 新方案编辑(新界面 + 新编辑命令 PATCH;关 = 兼容区整稿保存)。
+export interface ProjectEntriesOut {
+  contractV2: boolean
+  schemeBatch: boolean
+  schemeEdit: boolean
 }
 
 export interface ProjectJoinRequestOut {
@@ -2230,6 +2245,7 @@ export interface ScenarioMeta {
 export interface ScenarioOptionsItem {
   name: unknown
   owner?: unknown
+  projectId?: number | null
   scenarioId: unknown
   visibility?: unknown
 }
@@ -2256,6 +2272,14 @@ export interface ScenarioRefItem {
 export interface ScenarioRefsOut {
   hidden_count?: number
   visible?: Array<ScenarioRefItem>
+}
+
+// 与派发记录同口径，空选择含一条隐式基线，n_runs 在单行内执行。
+export interface SchemeBatchFacts {
+  credentialSource: "personal" | "project"
+  injectionCount: number
+  rowCount: number
+  totalRuns: number
 }
 
 // 新编辑命令的请求体(改造计划 S10):必带实体 + 修订;开放字段四选若干
@@ -2810,9 +2834,6 @@ export interface _CarryEntryValue {
   value: unknown
 }
 
-// 运行控制(重构方案):only = 试跑选中段(所选单元 + 其上游,
-// 编排模式按 ref、聚合按 scenarioId);toNode = 串联只跑到某一步
-// (ref)。from_node 刻意不开放(被跳过的上游输出平台无从提供)。
 export interface _SuiteRunIn {
   credentialSource?: "personal" | "project" | null
   only?: Array<unknown>
@@ -2825,7 +2846,10 @@ export interface _SuiteRunIn {
 // 同一个字段、同一份键的约定 —— 校验认了它,结论才是带着这份调整发起会
 // 得到的那个;回包的 ``units`` 列出逐单元的生效明细。
 export interface _SuiteValidateIn {
+  only?: Array<unknown>
   participantOverrides?: Record<string, Array<ParticipantOverride>> | null
+  rerunExecutionId?: number | null
+  toNode?: unknown | null
 }
 
 export interface app__routers__project_join_requests__ApproveIn {

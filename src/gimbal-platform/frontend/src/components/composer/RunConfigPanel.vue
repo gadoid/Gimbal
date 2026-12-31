@@ -555,6 +555,7 @@ import {
   isRunnableResult, schemeSig, type ExecChoice, type ExecConfigSource,
 } from '@/utils/run-precheck'
 import { evidenceFields } from '@/utils/exec-contract'
+import { useExecEntries } from '@/composables/useExecEntries'
 import { participantUsedBy } from '@/utils/participants'
 import {
   buildBlockingLines, contextErrorFixHref, contextErrorFixLabel, contextErrorText,
@@ -655,6 +656,11 @@ const props = withDefaults(defineProps<{
   deadEntryIds: () => [] as string[],
 })
 
+/** 场景所属项目的新入口开放状态(改造计划 S15):宿主 provide(composables/
+ *  useExecEntries,值来自 stores/project 的 entriesOf)—— 本项目 v2 开着,预检 /
+ *  生效预览 / 发起才带契约标记与证据;没 provide(用例直接挂)= null → 兜底 */
+const entries = useExecEntries()
+
 /** authz M2a S6:别名注册表(候选/降级判定面)。本组件自取 — 绑定语义
  *  收敛为「服务键 → 别名」后,选项 = 与服务键同基的别名(地址由部署表
  *  给出,不再需要宿主供 credential 选项);不可达 → 候选空、降级不误报。 */
@@ -704,8 +710,8 @@ const pinned = computed<{ id: number; name: string } | null>(() => {
  *  给的整批共用配置(只给预览) */
 const execReq = computed<Pick<RunConfirmOpts, 'execConfigId' | 'execConfigMode' | 'execConfigContract'>>(
   () => props.execPicker
-    // 开关开着时 execChoiceToRequest 一并给出契约标记:预检入参、生效预览、发起同一份
-    ? execChoiceToRequest(execChoice.value)
+    // 本项目 v2 开着时 execChoiceToRequest 一并给出契约标记:预检入参、生效预览、发起同一份
+    ? execChoiceToRequest(execChoice.value, entries.value)
     : (props.execConfigId != null ? { execConfigId: props.execConfigId } : {}))
 /** 切换执行配置前先看哪些临时调整会失效(改造计划 S09 评审项;收敛稿 §2.3):有调整
  *  就按新的选择试算一次(发起的那一份载荷只换配置的两个键),圈外的先点名、确认才切
@@ -718,8 +724,8 @@ const execGuard = useExecSwitchGuard({
     if (!p) return null
     return withExecChoice(buildPrecheckItem({
       scenarioId: props.scenario.meta.scenarioId, schemeId: selected.value.schemeId,
-      opts: p.opts, scheme: selected.value,
-    }), next)
+      opts: p.opts, scheme: selected.value, entries: entries.value,
+    }), next, entries.value)
   },
   nameOf: (next) => execChoiceName(next, allConfigs.value),
   apply: (next, drop) => {
@@ -1020,7 +1026,7 @@ const precheckItem = computed<PrecheckItem | null>(() => {
   if (!p) return null
   return buildPrecheckItem({
     scenarioId: props.scenario.meta.scenarioId, schemeId: selected.value.schemeId,
-    opts: p.opts, scheme: selected.value,
+    opts: p.opts, scheme: selected.value, entries: entries.value,
   })
 })
 const precheckSig = computed(() => JSON.stringify([
@@ -1263,7 +1269,7 @@ function currentPayload(): { selection: DataSetSelection[]; opts: RunConfirmOpts
   const credential = props.projectId != null && credentialSource.value === 'project'
     ? { credentialSource: 'project' as const } : {}
   // 执行配置的两个键只在开了选择器时进载荷(右栏内嵌由宿主在发起时加)
-  const execPick = props.execPicker ? execChoiceToRequest(execChoice.value) : {}
+  const execPick = props.execPicker ? execChoiceToRequest(execChoice.value, entries.value) : {}
   // 方案版本对只在开了预检时进载荷:预检按它判「方案在别处改过」,发起带同一
   // 对才会被同一个核对拒绝(右栏内嵌由执行器自己带)
   const version = props.precheck ? selectedVersion(s) : {}
@@ -1338,8 +1344,8 @@ function onConfirm() {
     p.opts.expectedResourceVersion = precheckResult.value.resourceVersion
   }
   // 新版交互契约的证据两样(场景版本 + 输入凭据):与资源版本同出预检回包、同一条链;
-  // 开关关着 / 回包没有凭据 = 不带
-  if (p) Object.assign(p.opts, evidenceFields(precheckResult.value))
+  // 本项目没开 / 回包没有凭据 = 不带
+  if (p) Object.assign(p.opts, evidenceFields(precheckResult.value, entries.value))
   if (p) emit('confirm', p.selection, p.opts)
 }
 

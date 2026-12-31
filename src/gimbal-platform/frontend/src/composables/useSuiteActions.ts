@@ -35,6 +35,7 @@ export function useSuiteActions(opts: {
   const running = ref(false)
 
   function openPreflight(s: SuiteActionTarget): void {
+    if (running.value) return
     preflightId.value = s.suiteId
     preflightOpen.value = true
   }
@@ -42,8 +43,6 @@ export function useSuiteActions(opts: {
   async function onPreflightRun(
     credentialSource?: 'personal' | 'project',
     hooks: {
-      /** 发起前置(管理页:冲刷未保存改动) */
-      beforeRun?: () => Promise<void>
       /** 试跑控制(only = 选中段;toNode = 串联只跑到某一步) */
       control?: { only?: string[]; toNode?: string }
       /** 运行预检里做的逐单元临时调整(第五步 5-4):键 = 单元 ref(聚合按
@@ -54,7 +53,6 @@ export function useSuiteActions(opts: {
     if (!preflightId.value || running.value) return
     running.value = true
     try {
-      if (hooks.beforeRun) await hooks.beforeRun()
       const overrides = hooks.participantOverrides
       const r = await runSuite(preflightId.value, {
         ...hooks.control,

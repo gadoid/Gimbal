@@ -86,6 +86,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import participants
 from .account_combo import combo_base, pad_bindings
 from .env_chain import EnvChoice, EnvMixed, resolve_execution_tag
+from .entry_flags import ENTRY_CONTRACT_V2, require_entry
 from .exec_config import (
     ExecConfigChoice,
     ExecConfigComboUnusable,
@@ -99,6 +100,7 @@ from .service_aliases import (
     fold_slot_names,
     slot_lookup_overrides,
     validate_binding_aliases,
+    validate_slot_overrides,
 )
 from .zone import can_use_project_credentials
 
@@ -586,6 +588,12 @@ async def resolve_effective_context(
     (令牌槽位 / 预览与预检 / 派发)都给;临时调用在 ``adhoc_run`` 与派发段
     各自收紧(同一规则)。
     """
+    # ⓪ 新版交互契约的入口闸(改造计划 S15):四个请求面都经这里,带 v2 标记
+    # 而本项目没开放(或已关闭)→ 403 exec_contract_not_open,不悄悄退回旧规则
+    # (预检看到的是 B、发起跑成 A 是最坏的结果)。令牌面 / 集成面 / 场景集
+    # 不带标记,不经过这道闸;关闭对它们没有影响(S14 对照过的旧入口)。
+    if exec_config_contract == CONTRACT_V2:
+        require_entry(ENTRY_CONTRACT_V2, project_id)
     # ① 执行配置:请求显式 > 方案固定 > 项目默认(项目默认行由
     # load_choice 在未显式时取)
     chosen_id = exec_config_id
@@ -645,7 +653,7 @@ async def resolve_effective_context(
 
     # ④ 换用表(仅显式选定配置的绑定参与;默认行不自动换用 —— 新版交互 v2
     # 与集成订阅跟随时解析到的默认行在 ① 已按显式算)与圈定。
-    # 换用表只从 slot_lookup_overrides 出 —— 出表前复核换用目标的归属
+    # 服务别名换用由 slot_lookup_overrides 生成，v2 的模板直引在取到注入清单后补齐。
     # (2026-12-17 第八份评审:写面只在保存时校验,之后目标被重指 / 删掉
     # 的不再装载;BindingAliasInvalid 由调用面按原位置映射)
     definition = definition_from_payload(scenario_payload)
@@ -666,6 +674,14 @@ async def resolve_effective_context(
     # config.users[<标签>])一律不动。请求级的临时调整(Q05)也在这一步并
     # 进去 —— 先于映射,之后没有分叉。
     declared = participants.resolve_labels(definition)
+    # S12 新方案不绑服务，模板直引的身份可能根本不在服务别名表里。
+    # 仅 v2 按声明身份匹配配置中的换用，排除参与者标签，不串联二次换用。
+    if exec_config_contract == CONTRACT_V2 and exec_cfg is not None and exec_cfg.bindings:
+        direct = {name: exec_cfg.bindings[name] for name in auth_aliases
+                  if name not in declared and name not in slot_map
+                  and name in exec_cfg.bindings and exec_cfg.bindings[name] != name}
+        await validate_slot_overrides(db, direct)
+        slot_map.update(direct)
     participant_map: dict[str, str] = {}
     participant_gaps: list[dict] = []
     participant_rows: list[dict] = []

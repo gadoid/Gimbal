@@ -13,6 +13,35 @@ def _generate_fernet_key() -> str:
     return Fernet.generate_key().decode()
 
 
+def parse_project_list(raw: str, *, setting: str = "project list") -> set[int] | None:
+    """「已开放的项目」清单(新入口三张清单同一个写法):逗号分隔的项目 ID;
+    ``*`` = 全部(返回 None);空 = 都不开(返回空集)。只认正整数与 ``*`` ——
+    别的写法 ValueError(起服时 settings 就拒,不让「以为开了、其实没开」
+    悄悄过去;消费面 services/entry_flags 每次读配置时重新解析)。"""
+    if raw is None:
+        return set()
+    ids: set[int] = set()
+    for token in raw.split(","):
+        token = token.strip()
+        if not token:
+            continue
+        if token == "*":
+            return None
+        if not token.isdigit() or int(token) <= 0:
+            raise ValueError(
+                f"{setting}: 项目清单只认逗号分隔的项目 ID 或 *,收到 {token!r}")
+        ids.add(int(token))
+    return ids
+
+
+#: 新入口的三张「已开放的项目」清单(改造计划 S15;消费面 services/entry_flags)
+ENTRY_LIST_SETTINGS = (
+    "EXEC_CONTRACT_V2_PROJECTS",
+    "EXEC_CONTRACT_BATCH_PROJECTS",
+    "EXEC_CONTRACT_EDIT_PROJECTS",
+)
+
+
 # 后端根(app/ 的上一级 = backend/):所有相对资源锚定于此,而非进程 CWD。
 # 从仓库根误启动会在根部 mkdir 空 data/ + 新建空库,服务"静默失忆"
 # (登录全 401 的排障陷阱)。
@@ -205,6 +234,24 @@ class Settings(BaseSettings):
     # 引擎侧 GIMBAL_PLUGINS_* env 是引擎自己的进程环境契约,由部署层
     # 直传(见 src/gimbal/config/loader.py),不经平台 Settings。
 
+    # ── 新入口按项目开放(改造计划 S15;台账 §3.206)────────────
+    # 三个新入口各一张「已开放的项目」清单:逗号分隔的项目 ID,``*`` = 全部,
+    # 空 = 都不开;运行期只读,改了重启生效(消费面 services/entry_flags)。
+    # 不是授权 —— 只决定界面走哪套规则、后端认不认新请求面;权限照旧由
+    # 授权体系判。发布计划「按项目开放 / 按入口关闭」靠这三张清单:
+    #   EXEC_CONTRACT_V2_PROJECTS      新工作选择:新版交互契约 v2(跟随项目
+    #                                  默认时完整换用 + 预检证据链)。缺省关
+    #                                  —— S14 对照之后按项目开;
+    #   EXEC_CONTRACT_BATCH_PROJECTS   同场景多方案的批量发起(前提:v2 也
+    #                                  开)。缺省关;
+    #   EXEC_CONTRACT_EDIT_PROJECTS    新方案编辑(新界面 + 新编辑命令
+    #                                  PATCH)。缺省全开 —— S10 的后端一片
+    #                                  已在库里(§3.194),关它是回退到整稿
+    #                                  PUT 的旧编辑。
+    EXEC_CONTRACT_V2_PROJECTS: str = ""
+    EXEC_CONTRACT_BATCH_PROJECTS: str = ""
+    EXEC_CONTRACT_EDIT_PROJECTS: str = "*"
+
     # ── CORS ──────────────────────────────────────────────
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
@@ -294,6 +341,10 @@ class Settings(BaseSettings):
         # demand.)
         self.DATA_DIR = self.DATA_DIR.resolve()
         self.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        # 新入口的三张项目清单启动期就校验(与 REGISTRY_ONLY_* 用 Literal 是
+        # 同一个道理):写错的清单要让起服失败,而不是「以为开了、其实没开」。
+        for name in ENTRY_LIST_SETTINGS:
+            parse_project_list(getattr(self, name), setting=name)
 
 
 settings = Settings()

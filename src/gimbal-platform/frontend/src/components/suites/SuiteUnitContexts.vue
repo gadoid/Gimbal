@@ -14,7 +14,7 @@
       <span class="uc-spacer"></span>
       <span v-if="adjustedCount" class="uc-adjust" data-testid="suite-unit-adjust-count">
         临时调整 {{ adjustedCount }} 项 · 仅这次运行
-        <button type="button" class="uc-btn" data-testid="suite-unit-restore-all"
+        <button v-if="!readonly" type="button" class="uc-btn" data-testid="suite-unit-restore-all"
           @click="emit('restoreAll')">全部恢复</button>
       </span>
     </div>
@@ -42,7 +42,7 @@
 
         <table v-if="rowsOf(u).length" class="uc-table">
           <thead>
-            <tr><th>参与者</th><th>服务</th><th>用于</th><th>身份条目</th><th>账户</th><th>来源</th><th>操作</th></tr>
+            <tr><th>参与者</th><th>服务</th><th>用于</th><th>身份条目</th><th>账户</th><th>来源</th><th v-if="!readonly">操作</th></tr>
           </thead>
           <tbody>
             <tr v-for="p in rowsOf(u)" :key="p.label"
@@ -66,7 +66,7 @@
                 <span v-else-if="p.source === 'exec_config'" class="uc-src">执行配置</span>
                 <span v-else class="uc-dim">—</span>
               </td>
-              <td class="uc-ops">
+              <td v-if="!readonly" class="uc-ops">
                 <button v-if="!p.identity" type="button" class="uc-btn"
                   :data-testid="`suite-unit-fill-${u.ref}-${p.label}`" @click="openAdjust(u, p)">补齐</button>
                 <template v-else>
@@ -120,6 +120,7 @@ import { isOrphanGap, orphanGapNote, participantGapName, participantUsedBy } fro
 import ParticipantAdjustDrawer, { type ParticipantTarget } from '@/components/runs/ParticipantAdjustDrawer.vue'
 
 const props = withDefaults(defineProps<{
+  readonly?: boolean
   units: SuiteUnitContext[]
   /** 生效配置的行名单(个人 + 所属项目):只用来把 id 换成名字,读不到就按 id 点名 */
   execRows?: ExecConfigRow[]

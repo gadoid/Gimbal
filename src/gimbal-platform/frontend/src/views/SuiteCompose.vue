@@ -42,7 +42,7 @@
           type="button"
           class="scp-ghost"
           data-testid="suite-compose-tryrun"
-          :disabled="!canTryRun || readonly"
+          :disabled="!canTryRun || readonly || running || saveState === 'saving'"
           :title="canTryRun ? '运行所选单元及其全部上游' : '先在画布选中一个单元'"
           @click="tryRunSelected"
         >试跑选中段</button>
@@ -217,6 +217,7 @@
     <!-- 试跑/完成后的预检(原型 30,复用) -->
     <SuiteRunPreflight
       :open="preflightOpen" :suite-id="suiteId ?? 0" :project-id="runProjectId"
+      :scope="runScope" :running="running"
       @update:open="preflightOpen = $event"
       @close="preflightOpen = false"
       @run="onPreflightRun"
@@ -334,6 +335,8 @@ const selection = ref<{ kind: 'unit' | 'edge'; id: string } | null>(null)
 const cycleMsg = ref('')
 const guideOpen = ref(false)
 const preflightOpen = ref(false)
+const running = ref(false)
+const runScope = ref<{ only: string[] }>()
 /** 「← Suite」/「返回场景集」的落点:默认私有空间的 suites 模块页(运行时解析,
  *  解析不到回落项目列表) */
 const suitesListTo = ref('/projects')
@@ -635,7 +638,7 @@ async function save(): Promise<boolean> {
       toast.error('Suite 已被修改,已拉取最新编排(你的未保存改动被放弃)')
       applyDetail((det.latest ?? {}) as Parameters<typeof applyDetail>[0])
       saveState.value = 'clean'
-      return true
+      return false
     }
     saveState.value = 'dirty'
     toast.error(`保存失败:${(det?.message as string) || (e as Error).message}`)
@@ -1006,20 +1009,12 @@ function rememberGuideOff(): void {
 async function tryRunSelected(): Promise<void> {
   const sel = selection.value
   const id = suiteId.value
-  if (!id || locked() || sel?.kind !== 'unit') return
-  const ref = refOf(sel.id)
-  try {
-    const r = await runSuite(id, { only: [ref] })
-    if ('batchId' in r && !('executionId' in r)) {
-      void router.push(executionsBatchUrl(r.batchId))
-    } else if ('executionId' in r) {
-      toast.success(`试跑已发起(#${r.executionId},选中段含上游)`)
-      void router.push(`/executions/${r.executionId}`)
-    }
-  } catch (e) {
-    const det = suiteErrDetail(e)
-    toast.error(`试跑失败:${(det?.message as string) || (e as Error).message}`)
-  }
+  if (!id || locked() || !canTryRun.value || sel?.kind !== 'unit' || running.value) return
+  if (saveState.value === 'dirty' && !await save()) return
+  if (saveState.value !== 'clean' || id !== suiteId.value || locked()) return
+  const key = inference.value.mode === 'aggregate' ? sel.id : refOf(sel.id)
+  runScope.value = { only: [key] }
+  preflightOpen.value = true
 }
 
 // ── 完成编排(命名转正 → 管理页 / 预检)─────────────────────────
@@ -1053,7 +1048,7 @@ async function openFinish(): Promise<void> {
     const errs = out.items.filter((i) => i.level === 'error')
     const warns = out.items.filter((i) => i.level === 'warn')
     finishCheckErr.value = errs.length
-    finishCheck.value = errs.length
+    finishCheck.value = out.degraded ? '变量尚未校验，保存后请重新预检' : errs.length
       ? `${errs.length} 项错误 · ${warns.length} 项提示 —— 仍可保存;运行前须解决错误`
       : warns.length ? `✓ 可运行;${warns.length} 项提示(运行前会再检)` : '✓ 预检通过'
   } catch {
@@ -1064,7 +1059,7 @@ async function openFinish(): Promise<void> {
 
 async function saveFinish(): Promise<void> {
   const id = suiteId.value
-  if (!id) return
+  if (!id || finishing.value || running.value || saveState.value === 'saving') return
   const trimmed = finishName.value.trim()
   if (!trimmed) {
     finishNameErr.value = '名称必填(1–128 字符)'
@@ -1080,6 +1075,7 @@ async function saveFinish(): Promise<void> {
     await patchSuite(id, { name: trimmed, description: finishDesc.value.trim(), clearDraft: true })
     finishOpen.value = false
     if (finishAfter.value === 'run') {
+      runScope.value = undefined
       preflightOpen.value = true
     } else {
       toast.success(`已保存「${trimmed}」`)
@@ -1099,10 +1095,12 @@ async function onPreflightRun(
   participantOverrides: Record<string, ParticipantOverride[]> = {},
 ): Promise<void> {
   const id = suiteId.value
-  if (!id) return
+  if (!id || running.value || !preflightOpen.value || saveState.value !== 'clean') return
+  running.value = true
   try {
     // 预检里的逐单元临时调整随发起(第五步 5-4);空表不带键
     const r = await runSuite(id, {
+      ...runScope.value,
       credentialSource,
       ...(Object.keys(participantOverrides).length ? { participantOverrides } : {}),
     })
@@ -1116,6 +1114,8 @@ async function onPreflightRun(
   } catch (e) {
     const det = suiteErrDetail(e)
     toast.error(`运行失败:${(det?.message as string) || (e as Error).message}`)
+  } finally {
+    running.value = false
   }
 }
 

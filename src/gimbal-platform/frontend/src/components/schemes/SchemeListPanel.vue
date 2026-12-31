@@ -5,6 +5,7 @@
  *  第三步第四片(P10):待修复的方案出「待修复」标识,引用了账户组合的
  *  出「组合 · 某某」。 */
 import type { SchemeV2 } from '@/api/scenario-composer'
+import { schemeIsCompat } from '@/utils/scheme-workbench'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
@@ -71,6 +72,14 @@ defineEmits<{
             title="方案待修复(组合依赖失效):发起会被拒绝,选中后在编辑区修复"
             data-testid="scheme-item-blocked"
           >待修复</span>
+          <!-- 旧兼容方案(改造计划 S11):带固定配置 / 直绑组合 / 服务绑定,按方案自己的
+               条件运行 —— 与新方案分开显示;选中后编辑区有兼容区 -->
+          <span
+            v-if="schemeIsCompat(s)"
+            class="badge badge-compat"
+            title="旧兼容方案:自带固定执行配置 / 账户组合 / 服务绑定,按方案自己的条件运行;工作选择不自动套到它上面"
+            data-testid="scheme-item-compat"
+          >兼容</span>
           <span
             v-if="s.execConfigId != null && execConfigNameOf"
             class="badge badge-pin"
@@ -155,6 +164,7 @@ defineEmits<{
 }
 /* 待修复标识:平台 warn tag(amber)—— 与编辑头的「待修复」同色 */
 .badge-blocked { color: var(--sl-warn); background: var(--proof-warning-bg); }
+.badge-compat { color: var(--color-text-secondary); background: var(--soft-neutral-bg); border: 1px dashed var(--color-border-secondary); }
 
 /* 空态(三处统一形状:dashed 框 + muted 文案 + 引导按钮) */
 .empty-state {

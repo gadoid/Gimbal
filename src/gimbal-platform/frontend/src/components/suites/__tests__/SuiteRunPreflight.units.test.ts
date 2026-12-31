@@ -405,13 +405,15 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     w.unmount()
   })
 
-  it('校验失败(服务不可用):照旧说「可直接发起」,发起事件带空表', async () => {
+  it('首次预检失败时按钮禁用且不得发起', async () => {
     vi.mocked(suitesApi.validateSuite).mockRejectedValue(new Error('down'))
     const w = await mountDlg()
     expect(has('[data-testid="suite-preflight-failed"]')).toBe(true)
     expect(has('[data-testid="suite-unit-contexts"]')).toBe(false)
     await q('[data-testid="suite-preflight-run"]').trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', {}])
+    expect(w.emitted('run')).toBeUndefined()
+    expect(q('[data-testid="suite-preflight-run"]').attributes('disabled')).toBeDefined()
+    w.unmount()
   })
 
   it('重新校验失败:不拿上一份结论顶替 —— 明细留着并标明是改动前的那一份,发起键不可点;再检查通过才恢复', async () => {
@@ -428,8 +430,6 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     expect(has('[data-testid="suite-unit-contexts"]')).toBe(true)
     expect(has('[data-testid="suite-preflight-summary"]')).toBe(true)
     expect(run()).toBe(true)
-    // 「可直接发起」那句失败口径不适用于这种情形(手里有一份过时结论)
-    expect(has('[data-testid="suite-preflight-failed"]')).toBe(false)
     // 再改一格 → 按新的一份重新检查通过 → 横幅退、发起键恢复
     await adjust('adjust-a-p-maker-b0-svc', 't24-b')
     expect(has('[data-testid="suite-preflight-stale"]')).toBe(false)
@@ -460,15 +460,57 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     w.unmount()
   })
 
-  it('首次加载就失败:写明原因并给重试键(「可直接发起」的口径不变)', async () => {
+  it('首次 503 后重试在途和换场景集后的过期成功回包均不放行', async () => {
     vi.mocked(suitesApi.validateSuite).mockRejectedValueOnce(
       new ApiError(503, 'service_unavailable', '预检服务暂不可用'))
     const w = await mountDlg()
     expect(text('[data-testid="suite-preflight-failed"]')).toContain('预检服务暂不可用')
-    expect(text('[data-testid="suite-preflight-failed"]')).toContain('可直接发起')
+    const blocked = () => (q('[data-testid="suite-preflight-run"]').element as HTMLButtonElement).disabled
+    expect(blocked()).toBe(true)
+    let finish!: (out: ValidateOut) => void
+    vi.mocked(suitesApi.validateSuite).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
     await click('suite-preflight-retry')
-    expect(has('[data-testid="suite-preflight-failed"]')).toBe(false)
-    expect(has('[data-testid="suite-preflight-summary"]')).toBe(true)
+    expect(blocked()).toBe(true)
+    vi.mocked(suitesApi.validateSuite).mockRejectedValueOnce(new Error('场景集 8 校验失败'))
+    await w.setProps({ suiteId: 8 })
+    await flushPromises()
+    finish(outWith(OVER_CHECKER))
+    await flushPromises()
+    expect(blocked()).toBe(true)
+    expect(text('[data-testid="suite-preflight-failed"]')).toContain('场景集 8 校验失败')
+    vi.mocked(suitesApi.validateSuite).mockResolvedValueOnce({ ...outWith(OVER_CHECKER), degraded: true })
+    await click('suite-preflight-retry')
+    expect(blocked()).toBe(true)
+    vi.mocked(suitesApi.validateSuite).mockResolvedValueOnce(outWith(OVER_CHECKER))
+    await click('suite-preflight-retry')
+    expect(blocked()).toBe(false)
+    await click('suite-preflight-run')
+    expect(w.emitted('run')).toEqual([['personal', {}]])
+    w.unmount()
+  })
+
+  it('聚合按成员显示配置来源和实际凭证池', async () => {
+    vi.mocked(suitesApi.validateSuite).mockResolvedValueOnce({
+      ...outWith(OVER_CHECKER), mode: 'aggregate', units: [],
+      memberSources: [{
+        scenarioId: 'sc-a', name: '下单', schemeId: 'default', credentialSource: 'personal',
+        execConfigSource: 'scheme', execConfigId: 8, configError: false,
+      }],
+    })
+    const w = await mountDlg({ projectId: 5 })
+    expect(text('[data-testid="suite-member-sources"]')).toContain('下单 · 方案 default · 个人凭证 · 方案固定 · 审计视角')
+    w.unmount()
+  })
+
+  it('重跑必须核实同一凭证池，临时调整仅供查看', async () => {
+    const rerun = { executionId: 44, only: ['a'], originalCredentialSource: 'project' as const,
+      currentCredentialSource: 'personal' as const }
+    vi.mocked(suitesApi.validateSuite).mockResolvedValueOnce({ ...outWith(OVER_CHECKER), rerun })
+    const w = await mountDlg({ scope: { rerunExecutionId: 44 }, projectId: 5 })
+    expect(has('[data-testid="pf-cred-source"]')).toBe(false)
+    expect(has('[data-testid="suite-unit-restore-all"]')).toBe(false)
+    expect(q('[data-testid="suite-preflight-run"]').attributes('disabled')).toBeDefined()
+    expect(text('[data-testid="suite-replay-pools"]')).toContain('原凭证池为项目凭证，本次凭证池为个人凭证')
     w.unmount()
   })
 

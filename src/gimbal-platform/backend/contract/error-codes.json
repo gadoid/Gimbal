@@ -343,7 +343,7 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:440",
+        "app/routers/runs.py:441",
         "app/services/adhoc_run.py:97",
         "app/services/adhoc_run.py:150"
       ],
@@ -367,7 +367,7 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:432",
+        "app/routers/runs.py:433",
         "app/services/check_call.py:246"
       ],
       "statuses": [
@@ -382,7 +382,7 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:427"
+        "app/routers/runs.py:428"
       ],
       "statuses": [
         403
@@ -558,7 +558,7 @@
       ],
       "sites": [
         "app/routers/suites.py:1131",
-        "app/services/run_dispatcher.py:1865"
+        "app/services/run_dispatcher.py:1860"
       ],
       "statuses": [
         409
@@ -575,7 +575,7 @@
       ],
       "sites": [
         "app/routers/suites.py:1138",
-        "app/services/run_dispatcher.py:1872"
+        "app/services/run_dispatcher.py:1867"
       ],
       "statuses": [
         409
@@ -745,8 +745,8 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:568",
-        "app/routers/runs.py:576"
+        "app/routers/runs.py:569",
+        "app/routers/runs.py:577"
       ],
       "statuses": [
         422
@@ -772,7 +772,7 @@
       "sites": [
         "app/routers/integration.py:491",
         "app/routers/integration.py:851",
-        "app/routers/runs.py:1065"
+        "app/routers/runs.py:1066"
       ],
       "statuses": [
         422
@@ -795,7 +795,7 @@
         "app/core/deps.py:141",
         "app/core/deps.py:173",
         "app/routers/access_tokens.py:236",
-        "app/routers/projects.py:339",
+        "app/routers/projects.py:356",
         "app/services/scenario_import.py:662"
       ],
       "statuses": [
@@ -907,15 +907,16 @@
       "sites": [
         "app/routers/integration.py:1874",
         "app/routers/query_views.py:212",
-        "app/routers/runs.py:675",
-        "app/routers/runs.py:817",
-        "app/routers/runs.py:961",
+        "app/routers/runs.py:676",
+        "app/routers/runs.py:818",
+        "app/routers/runs.py:962",
         "app/routers/suites.py:1102",
+        "app/routers/suites.py:2271",
         "app/services/adhoc_run.py:473",
         "app/services/query_context.py:276",
-        "app/services/run_dispatcher.py:1762",
-        "app/services/run_dispatcher.py:1780",
-        "app/services/run_dispatcher.py:1788"
+        "app/services/run_dispatcher.py:1757",
+        "app/services/run_dispatcher.py:1775",
+        "app/services/run_dispatcher.py:1783"
       ],
       "statuses": [
         409,
@@ -955,25 +956,25 @@
     },
     "dataset_binding_unsupported": {
       "sites": [
-        "app/services/run_dispatcher.py:1995"
+        "app/services/run_dispatcher.py:2018"
       ],
       "statuses": []
     },
     "debug_not_supported": {
       "sites": [
-        "app/services/run_dispatcher.py:1406"
+        "app/services/run_dispatcher.py:1401"
       ],
       "statuses": []
     },
     "debug_single_case": {
       "sites": [
-        "app/services/run_dispatcher.py:1408"
+        "app/services/run_dispatcher.py:1403"
       ],
       "statuses": []
     },
     "debug_single_run": {
       "sites": [
-        "app/services/run_dispatcher.py:1412"
+        "app/services/run_dispatcher.py:1407"
       ],
       "statuses": []
     },
@@ -1016,7 +1017,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:854"
+        "app/routers/projects.py:872"
       ],
       "statuses": [
         409
@@ -1030,7 +1031,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:942"
+        "app/routers/projects.py:960"
       ],
       "statuses": [
         409
@@ -1044,7 +1045,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:1104",
+        "app/routers/projects.py:1122",
         "app/services/project_space.py:589"
       ],
       "statuses": [
@@ -1059,7 +1060,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:962"
+        "app/routers/projects.py:980"
       ],
       "statuses": [
         409
@@ -1117,7 +1118,7 @@
     },
     "duplicate_client_ref": {
       "sites": [
-        "app/services/run_dispatcher.py:2092"
+        "app/services/run_dispatcher.py:2115"
       ],
       "statuses": []
     },
@@ -1189,12 +1190,12 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:811",
+        "app/routers/runs.py:812",
         "app/routers/scenarios.py:220",
         "app/services/adhoc_run.py:265",
         "app/services/graph_context.py:214",
-        "app/services/run_dispatcher.py:1657",
-        "app/services/run_dispatcher.py:1670",
+        "app/services/run_dispatcher.py:1652",
+        "app/services/run_dispatcher.py:1665",
         "app/services/run_gate.py:288"
       ],
       "statuses": [
@@ -1228,7 +1229,7 @@
         "app/routers/deployments.py:140",
         "app/routers/project_credentials.py:288",
         "app/routers/project_credentials.py:376",
-        "app/routers/projects.py:804",
+        "app/routers/projects.py:822",
         "app/routers/services.py:735"
       ],
       "statuses": [
@@ -1238,7 +1239,7 @@
     },
     "exec_config_changed": {
       "sites": [
-        "app/services/run_dispatcher.py:1420"
+        "app/services/run_dispatcher.py:1415"
       ],
       "statuses": []
     },
@@ -1281,11 +1282,11 @@
       ],
       "sites": [
         "app/routers/integration.py:1468",
-        "app/routers/runs.py:742",
-        "app/routers/runs.py:1000",
+        "app/routers/runs.py:743",
+        "app/routers/runs.py:1001",
         "app/services/graph_context.py:123",
         "app/services/query_context.py:241",
-        "app/services/run_dispatcher.py:1494"
+        "app/services/run_dispatcher.py:1489"
       ],
       "statuses": [
         409
@@ -1351,16 +1352,16 @@
         "app/routers/query_views.py:160",
         "app/routers/query_views.py:164",
         "app/routers/query_views.py:202",
-        "app/routers/run_precheck.py:337",
-        "app/routers/runs.py:659",
-        "app/routers/runs.py:664",
-        "app/routers/runs.py:668",
-        "app/routers/runs.py:695",
-        "app/routers/runs.py:968",
-        "app/routers/runs.py:973",
-        "app/routers/runs.py:977",
-        "app/routers/runs.py:1074",
-        "app/routers/runs.py:1091"
+        "app/routers/run_precheck.py:357",
+        "app/routers/runs.py:660",
+        "app/routers/runs.py:665",
+        "app/routers/runs.py:669",
+        "app/routers/runs.py:696",
+        "app/routers/runs.py:969",
+        "app/routers/runs.py:974",
+        "app/routers/runs.py:978",
+        "app/routers/runs.py:1075",
+        "app/routers/runs.py:1092"
       ],
       "statuses": [
         422
@@ -1389,15 +1390,15 @@
       ],
       "sites": [
         "app/routers/integration.py:1468",
-        "app/routers/runs.py:742",
-        "app/routers/runs.py:1000",
+        "app/routers/runs.py:743",
+        "app/routers/runs.py:1001",
         "app/services/adhoc_run.py:344",
         "app/services/graph_context.py:123",
         "app/services/query_context.py:241",
-        "app/services/run_dispatcher.py:1493",
+        "app/services/run_dispatcher.py:1488",
+        "app/services/run_dispatcher.py:1555",
         "app/services/run_dispatcher.py:1560",
-        "app/services/run_dispatcher.py:1565",
-        "app/services/run_dispatcher.py:1577"
+        "app/services/run_dispatcher.py:1572"
       ],
       "statuses": [
         404
@@ -1446,9 +1447,24 @@
     },
     "exec_config_unsupported": {
       "sites": [
-        "app/services/run_dispatcher.py:1538"
+        "app/services/run_dispatcher.py:1533"
       ],
       "statuses": []
+    },
+    "exec_contract_not_open": {
+      "shapes": [
+        [
+          "code",
+          "entry",
+          "message"
+        ]
+      ],
+      "sites": [
+        "app/services/entry_flags.py:79"
+      ],
+      "statuses": [
+        403
+      ]
     },
     "execution_context_changed": {
       "sites": [
@@ -1479,8 +1495,8 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:624",
-        "app/routers/runs.py:628"
+        "app/routers/runs.py:625",
+        "app/routers/runs.py:629"
       ],
       "statuses": [
         422
@@ -1528,7 +1544,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:350"
+        "app/routers/projects.py:367"
       ],
       "statuses": [
         422
@@ -1542,7 +1558,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:344"
+        "app/routers/projects.py:361"
       ],
       "statuses": [
         422
@@ -1581,7 +1597,7 @@
       ],
       "sites": [
         "app/routers/suites.py:1118",
-        "app/services/run_dispatcher.py:1860"
+        "app/services/run_dispatcher.py:1855"
       ],
       "statuses": [
         409
@@ -1658,12 +1674,12 @@
       ],
       "sites": [
         "app/routers/integration.py:1468",
-        "app/routers/runs.py:742",
-        "app/routers/runs.py:1000",
+        "app/routers/runs.py:743",
+        "app/routers/runs.py:1001",
         "app/services/graph_context.py:123",
         "app/services/query_context.py:241",
         "app/services/run_dispatcher.py:1149",
-        "app/services/run_dispatcher.py:1494"
+        "app/services/run_dispatcher.py:1489"
       ],
       "statuses": [
         409
@@ -1680,7 +1696,7 @@
       "sites": [
         "app/services/graph_context.py:133",
         "app/services/query_context.py:284",
-        "app/services/run_dispatcher.py:2044",
+        "app/services/run_dispatcher.py:2067",
         "app/services/run_gate.py:209"
       ],
       "statuses": [
@@ -1712,9 +1728,9 @@
         ]
       ],
       "sites": [
-        "app/routers/run_precheck.py:325",
-        "app/routers/runs.py:129",
-        "app/routers/runs.py:689"
+        "app/routers/run_precheck.py:345",
+        "app/routers/runs.py:130",
+        "app/routers/runs.py:690"
       ],
       "statuses": [
         422
@@ -1834,7 +1850,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:1344"
+        "app/routers/projects.py:1362"
       ],
       "statuses": [
         409
@@ -1876,7 +1892,7 @@
       ],
       "sites": [
         "app/routers/project_join_requests.py:143",
-        "app/routers/projects.py:1416",
+        "app/routers/projects.py:1434",
         "app/services/project_join.py:146",
         "app/services/project_join.py:180"
       ],
@@ -1892,7 +1908,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:1408",
+        "app/routers/projects.py:1426",
         "app/services/project_join.py:173"
       ],
       "statuses": [
@@ -2043,7 +2059,7 @@
         ]
       ],
       "sites": [
-        "app/routers/suites.py:2194"
+        "app/routers/suites.py:2255"
       ],
       "statuses": [
         409
@@ -2116,9 +2132,9 @@
         "app/routers/project_scoped.py:640",
         "app/routers/project_tokens.py:84",
         "app/routers/project_tokens.py:99",
-        "app/routers/projects.py:1457",
-        "app/routers/projects.py:1529",
-        "app/routers/projects.py:1584",
+        "app/routers/projects.py:1475",
+        "app/routers/projects.py:1547",
+        "app/routers/projects.py:1602",
         "app/routers/report_definitions.py:90",
         "app/routers/report_definitions.py:94",
         "app/routers/report_definitions.py:128",
@@ -2148,7 +2164,7 @@
         ]
       ],
       "sites": [
-        "app/routers/suites.py:2181"
+        "app/routers/suites.py:2242"
       ],
       "statuses": [
         403
@@ -2162,8 +2178,8 @@
         ]
       ],
       "sites": [
-        "app/routers/scenarios.py:1462",
-        "app/routers/suites.py:2475"
+        "app/routers/scenarios.py:1464",
+        "app/routers/suites.py:2580"
       ],
       "statuses": [
         403
@@ -2179,11 +2195,11 @@
       "sites": [
         "app/routers/executions.py:1172",
         "app/routers/executions.py:1272",
-        "app/routers/runs.py:399",
+        "app/routers/runs.py:400",
         "app/routers/suites.py:103",
-        "app/routers/suites.py:2415",
-        "app/routers/suites.py:2419",
-        "app/routers/suites.py:2428",
+        "app/routers/suites.py:2520",
+        "app/routers/suites.py:2524",
+        "app/routers/suites.py:2533",
         "app/services/project_promotion.py:92",
         "app/services/project_promotion.py:105"
       ],
@@ -2216,7 +2232,7 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:1153"
+        "app/routers/runs.py:1154"
       ],
       "statuses": [
         422
@@ -2292,12 +2308,12 @@
       ],
       "sites": [
         "app/routers/integration.py:1468",
-        "app/routers/runs.py:357",
-        "app/routers/runs.py:742",
-        "app/routers/runs.py:1000",
+        "app/routers/runs.py:358",
+        "app/routers/runs.py:743",
+        "app/routers/runs.py:1001",
         "app/services/graph_context.py:123",
         "app/services/query_context.py:241",
-        "app/services/run_dispatcher.py:1494"
+        "app/services/run_dispatcher.py:1489"
       ],
       "statuses": [
         409
@@ -2329,16 +2345,16 @@
       ],
       "sites": [
         "app/routers/integration.py:1468",
-        "app/routers/runs.py:357",
-        "app/routers/runs.py:742",
-        "app/routers/runs.py:1000",
+        "app/routers/runs.py:358",
+        "app/routers/runs.py:743",
+        "app/routers/runs.py:1001",
         "app/routers/service_aliases.py:211",
         "app/routers/services.py:808",
         "app/services/graph_context.py:123",
         "app/services/participants.py:141",
         "app/services/participants.py:704",
         "app/services/query_context.py:241",
-        "app/services/run_dispatcher.py:1494",
+        "app/services/run_dispatcher.py:1489",
         "app/services/scenario_import.py:886"
       ],
       "statuses": [
@@ -2353,7 +2369,7 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:1013"
+        "app/routers/runs.py:1014"
       ],
       "statuses": [
         404
@@ -2361,7 +2377,7 @@
     },
     "participant_override_conflict": {
       "sites": [
-        "app/services/run_dispatcher.py:2004"
+        "app/services/run_dispatcher.py:2027"
       ],
       "statuses": []
     },
@@ -2401,16 +2417,16 @@
         "app/routers/query_views.py:89",
         "app/routers/query_views.py:93",
         "app/routers/query_views.py:105",
-        "app/routers/runs.py:357",
-        "app/routers/runs.py:742",
-        "app/routers/runs.py:759",
-        "app/routers/runs.py:769",
-        "app/routers/runs.py:1000",
-        "app/routers/suites.py:1291",
-        "app/routers/suites.py:1332",
+        "app/routers/runs.py:358",
+        "app/routers/runs.py:743",
+        "app/routers/runs.py:760",
+        "app/routers/runs.py:770",
+        "app/routers/runs.py:1001",
+        "app/routers/suites.py:1297",
+        "app/routers/suites.py:1336",
         "app/services/graph_context.py:123",
         "app/services/query_context.py:241",
-        "app/services/run_dispatcher.py:1494"
+        "app/services/run_dispatcher.py:1489"
       ],
       "statuses": [
         409,
@@ -2430,8 +2446,8 @@
       ],
       "sites": [
         "app/routers/query_views.py:207",
-        "app/routers/runs.py:1117",
-        "app/routers/runs.py:1125"
+        "app/routers/runs.py:1118",
+        "app/routers/runs.py:1126"
       ],
       "statuses": [
         409
@@ -2531,7 +2547,7 @@
       ],
       "sites": [
         "app/routers/scenarios.py:281",
-        "app/routers/scenarios.py:1555"
+        "app/routers/scenarios.py:1557"
       ],
       "statuses": [
         502
@@ -2553,7 +2569,7 @@
         "app/routers/endpoint_catalog.py:154",
         "app/routers/endpoint_catalog.py:313",
         "app/routers/scenarios.py:294",
-        "app/routers/scenarios.py:1567"
+        "app/routers/scenarios.py:1569"
       ],
       "statuses": [
         422,
@@ -2576,9 +2592,9 @@
         "app/routers/generator_catalog.py:57",
         "app/routers/integration.py:1591",
         "app/routers/integration.py:1842",
-        "app/routers/runs.py:464",
+        "app/routers/runs.py:465",
         "app/routers/scenarios.py:286",
-        "app/routers/scenarios.py:1560",
+        "app/routers/scenarios.py:1562",
         "app/routers/strategy_catalog.py:60",
         "app/services/query_view_runner.py:117",
         "app/services/query_view_runner.py:126",
@@ -2626,7 +2642,7 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:1101"
+        "app/routers/runs.py:1102"
       ],
       "statuses": [
         422
@@ -2646,7 +2662,7 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:1344"
+        "app/routers/runs.py:1350"
       ],
       "statuses": [
         422
@@ -2682,7 +2698,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:309"
+        "app/routers/projects.py:326"
       ],
       "statuses": [
         422
@@ -2696,8 +2712,8 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:908",
-        "app/routers/projects.py:919"
+        "app/routers/projects.py:926",
+        "app/routers/projects.py:937"
       ],
       "statuses": [
         409
@@ -2728,7 +2744,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:1236"
+        "app/routers/projects.py:1254"
       ],
       "statuses": [
         409
@@ -2742,7 +2758,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:246"
+        "app/routers/projects.py:263"
       ],
       "statuses": [
         409
@@ -2756,7 +2772,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:981"
+        "app/routers/projects.py:999"
       ],
       "statuses": [
         409
@@ -2770,10 +2786,10 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:323",
-        "app/routers/projects.py:361",
-        "app/routers/projects.py:697",
-        "app/routers/projects.py:1050",
+        "app/routers/projects.py:340",
+        "app/routers/projects.py:378",
+        "app/routers/projects.py:715",
+        "app/routers/projects.py:1068",
         "app/services/project_space.py:403"
       ],
       "statuses": [
@@ -2795,7 +2811,7 @@
         "app/routers/executions.py:1261",
         "app/routers/integration.py:75",
         "app/routers/project_promotions.py:144",
-        "app/routers/runs.py:395",
+        "app/routers/runs.py:396",
         "app/services/project_join.py:141",
         "app/services/scheme_repair.py:289"
       ],
@@ -2811,7 +2827,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:255"
+        "app/routers/projects.py:272"
       ],
       "statuses": [
         409
@@ -2825,7 +2841,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:1147"
+        "app/routers/projects.py:1165"
       ],
       "statuses": [
         409
@@ -2886,8 +2902,8 @@
         ]
       ],
       "sites": [
-        "app/routers/scenarios.py:1207",
-        "app/routers/suites.py:2433"
+        "app/routers/scenarios.py:1209",
+        "app/routers/suites.py:2538"
       ],
       "statuses": [
         409
@@ -2915,7 +2931,7 @@
         ]
       ],
       "sites": [
-        "app/routers/suites.py:2284"
+        "app/routers/suites.py:2389"
       ],
       "statuses": [
         409
@@ -2966,7 +2982,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:238"
+        "app/routers/projects.py:255"
       ],
       "statuses": [
         409
@@ -3069,6 +3085,22 @@
         409
       ]
     },
+    "rerun_input_invalid": {
+      "shapes": [
+        [
+          "code",
+          "message"
+        ]
+      ],
+      "sites": [
+        "app/routers/suites.py:1725",
+        "app/routers/suites.py:2306"
+      ],
+      "statuses": [
+        409,
+        422
+      ]
+    },
     "rerun_unsupported": {
       "shapes": [
         [
@@ -3094,8 +3126,8 @@
       ],
       "sites": [
         "app/routers/integration.py:803",
-        "app/routers/runs.py:288",
-        "app/services/run_dispatcher.py:2057"
+        "app/routers/runs.py:289",
+        "app/services/run_dispatcher.py:2080"
       ],
       "statuses": [
         403,
@@ -3128,13 +3160,13 @@
     },
     "run_options_step_from_unsupported": {
       "sites": [
-        "app/services/run_dispatcher.py:1362"
+        "app/services/run_dispatcher.py:1357"
       ],
       "statuses": []
     },
     "run_options_subscribe_unsupported": {
       "sites": [
-        "app/services/run_dispatcher.py:1368"
+        "app/services/run_dispatcher.py:1363"
       ],
       "statuses": []
     },
@@ -3152,7 +3184,7 @@
         ]
       ],
       "sites": [
-        "app/routers/run_schemes.py:364"
+        "app/routers/run_schemes.py:368"
       ],
       "statuses": [
         405
@@ -3167,7 +3199,7 @@
         ]
       ],
       "sites": [
-        "app/routers/run_schemes.py:122",
+        "app/routers/run_schemes.py:123",
         "app/services/exec_config.py:644"
       ],
       "statuses": [
@@ -3183,7 +3215,7 @@
         ]
       ],
       "sites": [
-        "app/routers/run_schemes.py:126",
+        "app/routers/run_schemes.py:127",
         "app/services/exec_config.py:650",
         "app/services/exec_config.py:655"
       ],
@@ -3199,9 +3231,9 @@
         ]
       ],
       "sites": [
-        "app/routers/run_schemes.py:214",
-        "app/routers/run_schemes.py:251",
-        "app/routers/run_schemes.py:341"
+        "app/routers/run_schemes.py:215",
+        "app/routers/run_schemes.py:252",
+        "app/routers/run_schemes.py:345"
       ],
       "statuses": [
         409
@@ -3215,11 +3247,11 @@
         ]
       ],
       "sites": [
-        "app/routers/run_schemes.py:246",
-        "app/routers/run_schemes.py:359",
-        "app/routers/run_schemes.py:405",
-        "app/routers/runs.py:643",
-        "app/routers/runs.py:985",
+        "app/routers/run_schemes.py:247",
+        "app/routers/run_schemes.py:363",
+        "app/routers/run_schemes.py:409",
+        "app/routers/runs.py:644",
+        "app/routers/runs.py:986",
         "app/services/query_context.py:184",
         "app/services/run_dispatcher.py:996"
       ],
@@ -3235,8 +3267,8 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:1276",
-        "app/routers/runs.py:1286"
+        "app/routers/runs.py:1282",
+        "app/routers/runs.py:1292"
       ],
       "statuses": [
         409
@@ -3250,8 +3282,8 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:1135",
-        "app/routers/runs.py:1146"
+        "app/routers/runs.py:1136",
+        "app/routers/runs.py:1147"
       ],
       "statuses": [
         422
@@ -3275,7 +3307,7 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:543"
+        "app/routers/runs.py:544"
       ],
       "statuses": [
         422
@@ -3298,12 +3330,12 @@
         "app/routers/integration.py:1387",
         "app/routers/integration.py:1561",
         "app/routers/integration.py:1776",
-        "app/routers/runs.py:547",
-        "app/routers/runs.py:553",
-        "app/routers/runs.py:954",
-        "app/routers/runs.py:1179",
-        "app/routers/runs.py:1257",
-        "app/routers/runs.py:1263",
+        "app/routers/runs.py:548",
+        "app/routers/runs.py:554",
+        "app/routers/runs.py:955",
+        "app/routers/runs.py:1180",
+        "app/routers/runs.py:1258",
+        "app/routers/runs.py:1264",
         "app/services/query_context.py:157",
         "app/services/run_dispatcher.py:904"
       ],
@@ -3406,7 +3438,7 @@
         "app/routers/integration.py:751",
         "app/routers/integration.py:958",
         "app/routers/integration.py:1404",
-        "app/routers/runs.py:143",
+        "app/routers/runs.py:144",
         "app/services/integration_runner.py:1119",
         "app/services/integration_runner.py:1126"
       ],
@@ -3425,9 +3457,9 @@
         "app/routers/integration.py:731",
         "app/routers/integration.py:1814",
         "app/routers/integration.py:2237",
-        "app/routers/run_schemes.py:262",
-        "app/routers/runs.py:200",
-        "app/routers/runs.py:613",
+        "app/routers/run_schemes.py:263",
+        "app/routers/runs.py:201",
+        "app/routers/runs.py:614",
         "app/services/query_context.py:191",
         "app/services/run_dispatcher.py:1004",
         "app/services/scheme_repair.py:286"
@@ -3450,9 +3482,9 @@
         ]
       ],
       "sites": [
-        "app/routers/run_schemes.py:256",
-        "app/routers/run_schemes.py:334",
-        "app/routers/runs.py:634",
+        "app/routers/run_schemes.py:257",
+        "app/routers/run_schemes.py:338",
+        "app/routers/runs.py:635",
         "app/services/run_dispatcher.py:1021",
         "app/services/scheme_repair.py:271"
       ],
@@ -3656,7 +3688,7 @@
         ]
       ],
       "sites": [
-        "app/routers/scenarios.py:981"
+        "app/routers/scenarios.py:983"
       ],
       "statuses": [
         409
@@ -3749,8 +3781,8 @@
         ]
       ],
       "sites": [
-        "app/routers/suites.py:1549",
-        "app/routers/suites.py:2199",
+        "app/routers/suites.py:1561",
+        "app/routers/suites.py:2217",
         "app/services/suite_copy.py:147",
         "app/services/suite_copy.py:240"
       ],
@@ -3783,7 +3815,7 @@
       ],
       "sites": [
         "app/routers/shares.py:136",
-        "app/routers/suites.py:2264"
+        "app/routers/suites.py:2369"
       ],
       "statuses": [
         409
@@ -3820,6 +3852,21 @@
         422
       ]
     },
+    "suite_member_invalid": {
+      "shapes": [
+        [
+          "code",
+          "message",
+          "units"
+        ]
+      ],
+      "sites": [
+        "app/routers/suites.py:1388"
+      ],
+      "statuses": [
+        422
+      ]
+    },
     "suite_member_not_public": {
       "shapes": [
         [
@@ -3829,10 +3876,24 @@
         ]
       ],
       "sites": [
-        "app/routers/suites.py:2277"
+        "app/routers/suites.py:2382"
       ],
       "statuses": [
         422
+      ]
+    },
+    "suite_mode_changed": {
+      "shapes": [
+        [
+          "code",
+          "message"
+        ]
+      ],
+      "sites": [
+        "app/routers/suites.py:2259"
+      ],
+      "statuses": [
+        409
       ]
     },
     "suite_name_conflict": {
@@ -4085,8 +4146,8 @@
       ],
       "sites": [
         "app/routers/suites.py:1153",
-        "app/routers/suites.py:1452",
-        "app/services/run_dispatcher.py:1237"
+        "app/routers/suites.py:1464",
+        "app/services/run_dispatcher.py:1963"
       ],
       "statuses": [
         409
@@ -4100,7 +4161,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:990"
+        "app/routers/projects.py:1008"
       ],
       "statuses": [
         409
@@ -4130,8 +4191,8 @@
       "sites": [
         "app/routers/integration.py:1137",
         "app/routers/report_definitions.py:136",
-        "app/routers/scenarios.py:1469",
-        "app/routers/suites.py:2481"
+        "app/routers/scenarios.py:1471",
+        "app/routers/suites.py:2586"
       ],
       "statuses": [
         422
@@ -4276,19 +4337,19 @@
     "app/routers/project_tokens.py:426": "e.code",
     "app/routers/query_views.py:186": "e.code",
     "app/routers/query_views.py:244": "e.code",
-    "app/routers/run_schemes.py:102": "e.code",
-    "app/routers/run_schemes.py:108": "e.code",
-    "app/routers/run_schemes.py:330": "e.code",
-    "app/routers/run_schemes.py:395": "e.code",
-    "app/routers/runs.py:1001": "shape.code",
-    "app/routers/runs.py:1325": "e.code",
-    "app/routers/runs.py:1360": "e.code",
-    "app/routers/runs.py:1362": "e.code",
-    "app/routers/runs.py:462": "e.code",
-    "app/routers/runs.py:510": "e.code",
-    "app/routers/runs.py:512": "e.code",
-    "app/routers/runs.py:518": "e.code",
-    "app/routers/runs.py:743": "shape.code",
+    "app/routers/run_schemes.py:103": "e.code",
+    "app/routers/run_schemes.py:109": "e.code",
+    "app/routers/run_schemes.py:334": "e.code",
+    "app/routers/run_schemes.py:399": "e.code",
+    "app/routers/runs.py:1002": "shape.code",
+    "app/routers/runs.py:1331": "e.code",
+    "app/routers/runs.py:1366": "e.code",
+    "app/routers/runs.py:1368": "e.code",
+    "app/routers/runs.py:463": "e.code",
+    "app/routers/runs.py:511": "e.code",
+    "app/routers/runs.py:513": "e.code",
+    "app/routers/runs.py:519": "e.code",
+    "app/routers/runs.py:744": "shape.code",
     "app/routers/scenario_import.py:27": "detail",
     "app/routers/scenarios.py:199": "e.code",
     "app/routers/scenarios.py:497": "e.code",
@@ -4308,14 +4369,14 @@
     "app/services/plate_client.py:697": "resp.json().get('error', {}).get('code', 'plate_error')",
     "app/services/query_context.py:242": "shape.code",
     "app/services/report_definitions.py:53": "code",
-    "app/services/run_dispatcher.py:1397": "code",
-    "app/services/run_dispatcher.py:1398": "code",
-    "app/services/run_dispatcher.py:1494": "shape.code",
-    "app/services/run_dispatcher.py:1594": "e.code",
-    "app/services/run_dispatcher.py:1861": "e.code",
-    "app/services/run_dispatcher.py:1910": "e.code",
-    "app/services/run_dispatcher.py:1963": "e.code",
-    "app/services/run_dispatcher.py:2033": "code",
+    "app/services/run_dispatcher.py:1392": "code",
+    "app/services/run_dispatcher.py:1393": "code",
+    "app/services/run_dispatcher.py:1489": "shape.code",
+    "app/services/run_dispatcher.py:1589": "e.code",
+    "app/services/run_dispatcher.py:1856": "e.code",
+    "app/services/run_dispatcher.py:1905": "e.code",
+    "app/services/run_dispatcher.py:1958": "e.code",
+    "app/services/run_dispatcher.py:2056": "code",
     "app/services/scenario_asset_package.py:846": "e.code",
     "app/services/scenario_faces.py:60": "e.code",
     "app/services/scenario_faces.py:94": "e.code",
@@ -4342,8 +4403,8 @@
       "app/services/query_context.py:52 QueryContextError",
       "app/services/query_view_runner.py:46 QueryViewError",
       "app/services/report_definitions.py:39 ReportFaceError",
-      "app/services/run_dispatcher.py:4871 NotFound",
-      "app/services/run_dispatcher.py:4878 Conflict",
+      "app/services/run_dispatcher.py:4894 NotFound",
+      "app/services/run_dispatcher.py:4901 Conflict",
       "app/services/run_gate.py:32 PrecheckGateError",
       "app/services/run_params.py:43 ParamsError",
       "app/services/scenario_asset_package.py:64 AssetBundleError",
@@ -4368,7 +4429,7 @@
     ],
     "int_codes_module": "app/routers/_codes.py",
     "note": "动态(非字面量)code 位点在 dynamic 面:取值由对应异常/helper 调用位点枚举,位点增删即契约变化;无码纯 message detail 不入面",
-    "scanned_files": 236,
+    "scanned_files": 237,
     "shape_func": "app/services/execution_context.py:context_error_of"
   }
 }
