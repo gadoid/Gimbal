@@ -380,3 +380,27 @@ describe('CheckCallDialog — 生效条件摘要(动线评审高#1)', () => {
     w.unmount()
   })
 })
+
+/** 动线评审中#6(2026-12-31):最近调用的回执入口 —— 有执行号直链详情;
+ *  临时调用(执行归负责人、不归属项目)按 clientRef 深链执行列表。 */
+describe('CheckCallDialog — 最近调用的回执入口(动线评审中#6)', () => {
+  it('有 executionId → 执行详情直链;只有 clientRef → ?client_ref= 深链;都没有 → 占位', async () => {
+    vi.spyOn(tokensApi, 'getAccessToken').mockResolvedValue({
+      recentCalls: [
+        { id: 1, action: 'inbound.run', at: null, denied: false, executionId: 12, clientRef: 'cr-1' },
+        { id: 2, action: 'inbound.run', at: null, denied: false, executionId: null, clientRef: 'adhoc-77' },
+        { id: 3, action: 'inbound.denied', at: null, denied: true, executionId: null, clientRef: null, reason: 'x' },
+      ],
+    } as never)
+    const w = await mountDialog(PERSONAL)
+    const exec = q('[data-testid="check-call-recent-exec"]')   // Portal → body
+    expect(exec.attributes('href')).toBe('/executions/12')
+    const ref = q('[data-testid="check-call-recent-clientref"]')
+    expect(ref.attributes('href')).toBe('/executions?client_ref=adhoc-77')
+    expect(ref.text()).toContain('adhoc-77')
+    const rows = document.body.querySelectorAll('[data-testid="check-call-recent"] > div')
+    expect(rows.length).toBe(3)
+    expect(rows[2]!.querySelector('a')).toBeNull()   // 第三行无回执可链
+    w.unmount()
+  })
+})

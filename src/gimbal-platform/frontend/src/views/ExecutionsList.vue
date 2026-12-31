@@ -95,6 +95,12 @@
         批次 {{ filterBatch }}
         <button class="batch-clear" title="清除批次筛" @click="clearBatch">×</button>
       </span>
+      <!-- 条目号筛(动线评审中#6):令牌「最近调用」按条目号查回执的深链
+           落点;与批次 chip 同款交互,清除即重查 -->
+      <span v-if="filterClientRef" class="batch-chip" data-testid="exec-clientref-chip">
+        条目 {{ filterClientRef }}
+        <button class="batch-clear" title="清除条目号筛" @click="clearClientRef">×</button>
+      </span>
       <Button size="sm" class="h-7" data-testid="exec-apply" @click="applyFilters">查询</Button>
       <span class="filter-spacer"></span>
       <span class="filter-count">
@@ -437,6 +443,11 @@ const filterSource = ref(
 const filterWindow = ref('')
 /** 批次归并视图:执行器队列发起后 ?batch_id= 深链到达;chip 可清除。 */
 const filterBatch = ref(typeof route.query.batch_id === 'string' ? route.query.batch_id : '')
+/** 条目号(clientRef)过滤:令牌「最近调用」按条目号查回执的深链落点
+ *  (动线评审中#6)—— 与 ?batch_id 同语义:到达即预置、随首查下推、
+ *  清空即不带。列表 API 接受 clientRef 精确筛选(详情回显口径)。 */
+const filterClientRef = ref(
+  typeof route.query.client_ref === 'string' ? route.query.client_ref : '')
 /** 项目过滤:项目详情头卡深链 ?projectId= 到达;
  *  chip 可清除 —— 列表与 KPI 带同口径(后端按 project_id 快照列收敛)。 */
 const filterProjectId = ref<number | null>(
@@ -449,6 +460,7 @@ const appliedStatus = ref(filterStatus.value)
 const appliedSource = ref(filterSource.value)
 const appliedWindow = ref(filterWindow.value)
 const appliedBatch = ref(filterBatch.value)
+const appliedClientRef = ref(filterClientRef.value)
 
 // ── 分页(固定 limit 200 截断 → 服务端真分页;
 //    每页行数存用户偏好)───────────────────────────────────────────
@@ -473,6 +485,7 @@ function applyFilters(): void {
   appliedSource.value = filterSource.value
   appliedWindow.value = filterWindow.value
   appliedBatch.value = filterBatch.value
+  appliedClientRef.value = filterClientRef.value
   if (page.value !== 1) page.value = 1 // watch 拉取
   else void fetchFiltered()
   refreshSummary()
@@ -489,6 +502,7 @@ async function fetchFiltered(): Promise<void> {
   if (appliedStatus.value) params.status = appliedStatus.value as ExecutionStatus
   if (appliedSource.value) params.sourceType = appliedSource.value
   if (appliedBatch.value) params.batchId = appliedBatch.value
+  if (appliedClientRef.value) params.clientRef = appliedClientRef.value
   if (filterProjectId.value != null) params.projectId = filterProjectId.value
   if (appliedWindow.value) {
     params.createdFrom = new Date(
@@ -546,6 +560,11 @@ function filterByBatch(batchId: string) {
 }
 function clearBatch() {
   filterBatch.value = ''
+  applyFilters()
+}
+
+function clearClientRef() {
+  filterClientRef.value = ''
   applyFilters()
 }
 

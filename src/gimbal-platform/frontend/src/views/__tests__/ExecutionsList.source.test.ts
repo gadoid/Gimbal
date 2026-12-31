@@ -148,3 +148,28 @@ describe('ExecutionsList — 项目范围 × 临时调用', () => {
     r2.unmount()
   })
 })
+
+/** 动线评审中#6(2026-12-31):clientRef 深链预置 —— 令牌「最近调用」按
+ *  条目号查回执的落点;到达即过滤并下推服务端(与 ?batch_id 同语义)。 */
+describe('ExecutionsList — ?client_ref= 深链(动线评审中#6)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+  it('带 client_ref 到达:首查即带 clientRef 下推;清空筛选后不再带', async () => {
+    const w = await mountList([], '/executions?client_ref=cr-77')
+    expect(lastParams().clientRef).toBe('cr-77')
+    // chip 清除条目号 → 重查后参数不再带(与批次 chip 同款交互)
+    expect(w.find('[data-testid="exec-clientref-chip"]').exists()).toBe(true)
+    await w.get('[data-testid="exec-clientref-chip"] button').trigger('click')
+    await flushPromises()
+    expect(lastParams().clientRef).toBeUndefined()
+    w.unmount()
+  })
+
+  it('不带 client_ref:首查参数无 clientRef(原行为)', async () => {
+    const w = await mountList([])
+    expect(lastParams().clientRef).toBeUndefined()
+    w.unmount()
+  })
+})

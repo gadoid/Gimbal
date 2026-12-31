@@ -141,7 +141,16 @@
             v-for="c in recent" :key="c.id"
             class="flex items-center gap-2.5 rounded-md border border-signal-line bg-signal-card px-2.5 py-2 text-caption"
           >
-            <span class="mono text-signal-ink/60">{{ c.executionId ? `#${c.executionId}` : '—' }}</span>
+            <!-- 回执入口(动线评审中#6):有执行号直链详情;没有但有
+                 clientRef(临时调用不归属项目、执行归负责人)→ 按条目号
+                 深链执行列表 ?client_ref=。 -->
+            <a v-if="c.executionId" class="mono underline" :href="executionUrl(c.executionId)"
+              data-testid="check-call-recent-exec">#{{ c.executionId }}</a>
+            <a v-else-if="c.clientRef" class="mono underline"
+              :href="`/executions?client_ref=${encodeURIComponent(c.clientRef)}`"
+              :title="`按条目号 ${c.clientRef} 查回执(临时调用的执行记录归属令牌负责人)`"
+              data-testid="check-call-recent-clientref">条 {{ c.clientRef }}</a>
+            <span v-else class="mono text-signal-ink/60">—</span>
             <span class="min-w-0 flex-1 truncate">{{ c.scenarioName || (c.fn === 'adhoc' ? '临时调用' : '调用') }}</span>
             <span class="status-pill" :class="c.denied ? 'st-invalidated' : 'st-active'">{{ c.denied ? '被拒' : '通过' }}</span>
             <span class="whitespace-nowrap text-signal-ink/60">{{ relTime(c.at) }}</span>
@@ -172,6 +181,7 @@ import {
 import { checkCallProjectToken, getProjectToken } from '@/api/project_tokens'
 import { listRunSchemes, listProjectScenarios, listScenarioOptions } from '@/api/scenario-composer'
 import { listExecConfigs, listProjectExecConfigs, type ExecConfigRow } from '@/api/execConfigs'
+import { executionUrl } from '@/utils/links'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
