@@ -9,7 +9,7 @@
     "src/gimbal-platform/backend/alembic",
     "scripts"
   ],
-  "total": 2794,
+  "total": 2788,
   "files": {
     "scripts/audit_authored_services.py": 6,
     "scripts/audit_snapshot_users.py": 3,
@@ -81,7 +81,6 @@
     "src/gimbal-platform/backend/app/core/migrations.py": 2,
     "src/gimbal-platform/backend/app/core/security.py": 1,
     "src/gimbal-platform/backend/app/core/timeutil.py": 3,
-    "src/gimbal-platform/backend/app/main.py": 6,
     "src/gimbal-platform/backend/app/models/__init__.py": 6,
     "src/gimbal-platform/backend/app/models/_json_path.py": 4,
     "src/gimbal-platform/backend/app/models/_types.py": 1,

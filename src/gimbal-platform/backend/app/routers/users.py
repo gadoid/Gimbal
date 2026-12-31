@@ -1294,13 +1294,6 @@ async def delete_user(
     await db.execute(
         sa_delete(UserStar).where(UserStar.user_id == user_id))
 
-    # case 目录立即清扫:按 owner 的执行定位 runId 当场清(case.json
-    # 含注入后明文凭证,不等 14 天保留周期 —— 权限方案 §4.3)。
-    for ex in user_execs:
-        run_id = (ex.config_json or {}).get("runId")
-        if run_id:
-            purge_case_dir(str(run_id))
-
     # ── P1a 最小显式级联(NO ACTION 两表;个人别名随 S6 退役)──
     await db.execute(
         sa_delete(AuthAccount).where(AuthAccount.owner_id == user_id))
@@ -1333,6 +1326,19 @@ async def delete_user(
 
     await db.delete(target)
     await db.commit()
+
+    # case 目录立即清扫:按 owner 的执行定位 runId 当场清(case.json
+    # 含注入后明文凭证,不等 14 天保留周期 —— 权限方案 §4.3)。
+    # P1-1(评审 2026-12-31):purge 是不可回滚的文件系统副作用,必须
+    # 在处置事务 **commit 之后**执行 —— 放在 commit 前时,事务中途失败
+    # (FK 拒绝/处置管线抛错)整笔回滚、用户与执行行仍在,而含明文凭证
+    # 的 case 目录已被物理删除;与单条删除 execution_store.delete_execution
+    # 的「先 commit 再 purge」同一顺序。runId 在事务内物化(user_execs
+    # 在 SET NULL 前装载),commit 后只读 config_json 快照。
+    for ex in user_execs:
+        run_id = (ex.config_json or {}).get("runId")
+        if run_id:
+            purge_case_dir(str(run_id))
     if _blocked_scheme_uids:
         # UPC 3B 取消位接线:处置置 blocked 的方案,引用它们的存量订阅
         # 暂停 scheme_blocked 并对名下非终态执行置取消位(撤销来源)

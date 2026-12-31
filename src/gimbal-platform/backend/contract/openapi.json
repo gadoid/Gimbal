@@ -20944,6 +20944,7 @@
     },
     "/api/health": {
       "get": {
+        "description": "存活探针(P1-2,评审 2026-12-31)。\n\n修前恒 ``{\"status\": \"ok\"}``——worker 池/取消循环起不来时\n(lifespan 里 ``except → logger.error`` 后照常起服)服务看起来\n完全健康,入队的执行无人消费。修后带四项轻量探针:\n\n* database — 短会话 ``SELECT 1``(1s 超时,best-effort);\n* execWorkers / integrationWorkers — execution_queue 两池\n  存活任务数(同事件循环;池未启用 = 0 不是故障,只有\n  「起过但全死了」才 degraded —— 用 stop 起停判断不可靠,\n  这里只如实报数,判 degraded 交给 database 与 cancelWorker);\n* cancelWorker — 取消投递循环存活(未启用同样只报 False\n  不降级,与 worker 池同口径)。\n\n响应恒 200(runbook 各轮冒烟口径不变);任一**硬探针**\n(database)失败 → ``status: \"degraded\"`` 并在 checks 点名。",
         "operationId": "health_api_health_get",
         "responses": {
           "200": {

@@ -181,3 +181,99 @@ async def test_deactivation_fails_closed_when_holder_pause_fails(
     async with db_module.SessionLocal() as s:
         assert (await s.get(User, holder_uid)).is_active is True
     assert await _subscription_state(sub_id) == ("idle", "")
+
+
+# ── P1-1 处置事务未提交前不得删 case 案卷 ──────────────────────────────
+async def test_delete_user_purges_case_dirs_only_after_commit(
+        client, monkeypatch, tmp_path):
+    """评审 P1-1 回归:purge_case_dir 是不可回滚的文件系统副作用,必须
+    发生在处置事务 ``commit`` **之后**——修前它位于 db.delete/commit 之前,
+    事务中途失败(FK 拒绝/处置管线抛错)整笔回滚、用户与执行行仍在,而含
+    明文凭证的 case 目录已被物理删除(与单条删除 execution_store.
+    delete_execution 先 commit 再 purge 的正确顺序相反)。
+
+    注入点:dispose_private_containers 在 db.delete(target) 之前抛错,
+    模拟「事务中途失败」。断言:端点 5xx、用户行仍在(回滚生效)、
+    case 目录仍在(文件副作用未发生)。对照组:不注入故障时 204 且
+    目录被清(commit 后的 purge 照常工作)。"""
+    from app.core.config import settings
+
+    from .execution_seed import seed_execution
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+
+    h_root = await register_and_login_as(
+        client, "u_p11_root", "pw123456", role="super_admin")
+    await _uid_of("u_p11_root")
+    await register_and_login(client, "u_p11_victim", "pw123456")
+    victim_uid = await _uid_of("u_p11_victim")
+
+    # 受害者名下一条带 case 案卷的执行:目录手工布景(purge 只认
+    # config_json.runId → data/runs/cases/<runId>/,与 dispatch 同构)
+    run_id = "u-p11-run-1"
+    case_dir = tmp_path / "runs" / "cases" / run_id
+    case_dir.mkdir(parents=True)
+    (case_dir / "case.json").write_text("{}", encoding="utf-8")
+    async with db_module.SessionLocal() as s:
+        pid = await default_space_id(s, victim_uid)
+        ex = await seed_execution(
+            s, project_id=pid, owner_id=victim_uid, scenario_id="sc-u-p11",
+            owner_name="u_p11_victim", status="done", total_runs=1, passed=1)
+        ex.config_json = {"runId": run_id, "scenarioId": "sc-u-p11"}
+        s.add(ex)
+        await s.commit()
+
+    # 故障注入:处置管线在 commit 之前炸(私有容器处置在 db.delete 之前)
+    from app.services import project_space as _ps
+
+    async def _boom(db, user_id: int) -> int:
+        raise RuntimeError("disposal pipeline down")
+
+    monkeypatch.setattr(_ps, "dispose_private_containers", _boom)
+
+    import httpx
+    with pytest.raises((httpx.HTTPError, RuntimeError)):
+        await client.delete(f"/api/users/{victim_uid}", headers=h_root)
+
+    # 事务回滚:用户行仍在;文件副作用不得先于 commit 发生
+    async with db_module.SessionLocal() as s:
+        assert await s.get(User, victim_uid) is not None
+    assert (case_dir / "case.json").exists(), (
+        "处置事务失败回滚后,case 案卷(含明文凭证)不得已被删除(P1-1)")
+
+
+async def test_delete_user_purges_case_dirs_after_commit_happy_path(
+        client, monkeypatch, tmp_path):
+    """P1-1 对照:正常处置(204)→ commit 之后 purge 照常清扫 case 案卷。
+    (与上一条拆开:故障注入和对照各自起独立会话,互不沾 monkeypatch。)"""
+    from app.core.config import settings
+
+    from .execution_seed import seed_execution
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+
+    h_root = await register_and_login_as(
+        client, "u_p11c_root", "pw123456", role="super_admin")
+    await register_and_login(client, "u_p11c_victim", "pw123456")
+    victim_uid = await _uid_of("u_p11c_victim")
+
+    run_id = "u-p11c-run-1"
+    case_dir = tmp_path / "runs" / "cases" / run_id
+    case_dir.mkdir(parents=True)
+    (case_dir / "case.json").write_text("{}", encoding="utf-8")
+    async with db_module.SessionLocal() as s:
+        pid = await default_space_id(s, victim_uid)
+        ex = await seed_execution(
+            s, project_id=pid, owner_id=victim_uid, scenario_id="sc-u-p11c",
+            owner_name="u_p11c_victim", status="done", total_runs=1, passed=1)
+        ex.config_json = {"runId": run_id, "scenarioId": "sc-u-p11c"}
+        s.add(ex)
+        await s.commit()
+
+    r = await client.request("DELETE", f"/api/users/{victim_uid}",
+                             headers=h_root,
+                             json={"disposal": "publicize"})
+    assert r.status_code == 204, r.text
+    assert not case_dir.exists(), "正常处置(204)后 case 案卷应被清(P1-1 对照)"
+    async with db_module.SessionLocal() as s:
+        assert await s.get(User, victim_uid) is None

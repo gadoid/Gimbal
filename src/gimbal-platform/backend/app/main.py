@@ -12,45 +12,45 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
+from sqlalchemy import text as sa_text
 
 from .core.config import settings
-from .core.db import init_db
 from .routers import (
     account_combos,
-    asset_packages,
-    adaptations,
     activity,
+    adaptations,
     admin,
+    asset_packages,
     auth,
     auth_sessions,
     authz_board,
-    catalog,
     carry,
+    catalog,
     constants,
     data_sets,
+    deployments,
+    endpoint_catalog,
+    environments,
+    exec_configs,
+    executions,
+    generator_catalog,
     integration,
     notifications,
     project_credentials,
     project_join_requests,
-    project_tokens,
     project_promotions,
     project_scoped,
+    project_tokens,
     projects,
-    endpoint_catalog,
-    executions,
-    generator_catalog,
     query_views,
     run_precheck,
-    runs,
     run_schemes,
+    runs,
     scenario_filter_groups,
     scenarios,
-    environments,
-    deployments,
-    exec_configs,
     service_aliases,
-    services,
     service_profile,
+    services,
     shares,
     strategy_catalog,
     suites,
@@ -58,7 +58,7 @@ from .routers import (
     users,
     webhook_deliveries,
 )
-from .routers.report_definitions import router as report_definitions_router  # noqa: E402
+from .routers.report_definitions import router as report_definitions_router
 
 
 def check_crypto_secrets() -> None:
@@ -93,8 +93,8 @@ async def lifespan(app: FastAPI):
     Gimbal httpx clients."""
     # 密钥前置:放在建库/迁移之前,缺密钥的进程不触碰库。
     check_crypto_secrets()
-    from .core.migrations import ensure_schema
     from .core import db as db_module
+    from .core.migrations import ensure_schema
     await ensure_schema(db_module.engine.url.render_as_string(hide_password=False))
     # user_stars 吸收 data/stars.json(一次性,幂等:吸收后改名)
     try:
@@ -200,7 +200,8 @@ def register_background_tasks() -> None:
     from .services import background_tasks
     from .services.integration_runner import scheduler_tick
     from .services.run_dispatcher import (
-        periodic_reconcile_once, run_retention_maintenance,
+        periodic_reconcile_once,
+        run_retention_maintenance,
     )
 
     async def _draft_sweep_once() -> None:
@@ -363,9 +364,68 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     async def health() -> dict:
-        return {"status": "ok"}
+        """存活探针(P1-2,评审 2026-12-31)。
+
+        修前恒 ``{"status": "ok"}``——worker 池/取消循环起不来时
+        (lifespan 里 ``except → logger.error`` 后照常起服)服务看起来
+        完全健康,入队的执行无人消费。修后带四项轻量探针:
+
+        * database — 短会话 ``SELECT 1``(1s 超时,best-effort);
+        * execWorkers / integrationWorkers — execution_queue 两池
+          存活任务数(同事件循环;池未启用 = 0 不是故障,只有
+          「起过但全死了」才 degraded —— 用 stop 起停判断不可靠,
+          这里只如实报数,判 degraded 交给 database 与 cancelWorker);
+        * cancelWorker — 取消投递循环存活(未启用同样只报 False
+          不降级,与 worker 池同口径)。
+
+        响应恒 200(runbook 各轮冒烟口径不变);任一**硬探针**
+        (database)失败 → ``status: "degraded"`` 并在 checks 点名。
+        """
+        return await _health_body()
 
     return app
+
+
+async def _db_probe() -> None:
+    """DB 探针:开短会话跑 SELECT 1。独立函数便于测试注入故障。"""
+    from .core import db as db_module
+
+    async with asyncio.timeout(1.0):
+        async with db_module.SessionLocal() as session:
+            await session.execute(sa_text("SELECT 1"))
+
+
+async def _health_body() -> dict:
+    from .services import execution_queue as eq
+    from .services import integration_dispatch as idisp
+
+    db_ok = True
+    try:
+        await _db_probe()
+    except Exception:  # noqa: BLE001 — 探针best-effort,点名不放大
+        db_ok = False
+
+    try:
+        loop = asyncio.get_running_loop()
+        live = eq._live_workers_on_loop(loop)
+    except Exception:  # noqa: BLE001
+        live = set()
+    exec_workers = sum(
+        1 for t in live if (t.get_name() or "").startswith("exec-worker"))
+    integration_workers = sum(
+        1 for t in live if (t.get_name() or "").startswith("integration-worker"))
+    cancel_task = getattr(idisp, "_cancellation_worker", None)
+    cancel_alive = bool(cancel_task is not None and not cancel_task.done())
+
+    return {
+        "status": "ok" if db_ok else "degraded",
+        "checks": {
+            "database": db_ok,
+            "execWorkers": exec_workers,
+            "integrationWorkers": integration_workers,
+            "cancelWorker": cancel_alive,
+        },
+    }
 
 
 # Module-level instance for ``uvicorn app.main:app`` style runners.
