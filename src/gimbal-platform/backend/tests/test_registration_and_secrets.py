@@ -57,14 +57,18 @@ async def test_registration_open_gives_user_role(client, monkeypatch):
     assert bob.role == "user"
 
 
-def test_registration_open_default_is_true(monkeypatch):
-    # 2026-10-15 拍板:默认开放自助注册。空 env + 不读 .env 构造
-    # Settings 必须得到 True —— 防止日后误翻回 False 而无测试报警;
-    # _env_file=None:开发机 .env 若写 REGISTRATION_OPEN=false 不得
+def test_registration_open_default_is_false(monkeypatch):
+    # 2026-12-31 评审 P2 翻正:缺省即拒绝自助注册(空库首人引导不受
+    # 影响,auth.py:119 的 ``first`` 分支先于开关)。缺省开放与
+    # ALLOW_EPHEMERAL_SECRETS=False 的保守取向不一致 —— .env 漏配的
+    # 新部署对外即开注册。测试/开发要开放在 conftest 显式置 true
+    # (已有),生产要开放显式置 true。空 env + 不读 .env 构造
+    # Settings 必须得到 False —— 防止日后误翻回 True 而无测试报警;
+    # _env_file=None:开发机 .env 若写 REGISTRATION_OPEN=true 不得
     # 污染本用例(默认值是代码层的契约,不是本机环境的事实)。
     monkeypatch.delenv("REGISTRATION_OPEN", raising=False)
     from app.core.config import Settings
-    assert Settings(_env_file=None).REGISTRATION_OPEN is True
+    assert Settings(_env_file=None).REGISTRATION_OPEN is False
 
 
 @pytest.mark.parametrize("jwt_eph,fernet_eph,allow,raises", [

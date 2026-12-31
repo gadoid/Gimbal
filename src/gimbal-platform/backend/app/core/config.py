@@ -69,10 +69,13 @@ class Settings(BaseSettings):
     ALLOW_EPHEMERAL_SECRETS: bool = False
 
     # ── 注册 ──────────────────────────────────────────────
-    # True(默认):开放自助注册(新号 role=user)。False:仅「库内尚无
-    # 真人用户」时放行注册(引导首个 admin),其后由 admin 在用户管理
-    # 开号 —— 对外/生产部署应显式置 false。
-    REGISTRATION_OPEN: bool = True
+    # False(默认,2026-12-31 评审 P2 翻正):拒绝自助注册,仅「库内尚无
+    # 真人用户」时放行注册(引导首个 admin,该分支先于开关),其后由
+    # admin 在用户管理开号 —— 缺省拒绝与 ALLOW_EPHEMERAL_SECRETS=False
+    # 同一保守取向,.env 漏配的新部署不再对外敞开注册;测试/开发要开放
+    # 在 conftest 显式置 true。True:开放自助注册(新号 role=user),
+    # 要开放的部署显式置 true。
+    REGISTRATION_OPEN: bool = False
 
     # ── Auth 限流(login/refresh/register 三端点进程内滑动窗,──────
     # 双键 = IP + 账号,任一面耗尽即 429 数值码 4291);nginx 为唯一
