@@ -293,6 +293,8 @@ function ctxOf(
     effectivePermissions: permsFor(kind, role, status, opts),
     capabilities: { ...MATRIX[kind] },
     configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
+    // 新入口在本项目的开放状态(改造计划 S15;缺省关 = 后端三张清单的部署缺省)
+    entries: { contractV2: false, schemeBatch: false, schemeEdit: true },
   }
   assertContract('ProjectContextOut', ctx)
   return ctx

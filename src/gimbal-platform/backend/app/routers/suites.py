@@ -13,14 +13,14 @@ P1 可见性:suite 恒 private(P2 才有发布入口)。读 = 属主 ∨ public 
 from __future__ import annotations
 
 import hmac
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, NoReturn
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import settings
@@ -28,7 +28,6 @@ from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.execution import Execution
 from ..models.suite import Suite, SuiteMember
-from ..services.precheck_input import suite_replay_proof
 from ..schemas.scenario_composer import (
     ParticipantOverride,
     RunRequest,
@@ -47,14 +46,9 @@ from ..schemas.suite import (
     SuiteSummaryOut,
 )
 from ..services import row_caps, run_dispatcher, scenario_store, scheme_store, suite_copy
+from ..services.precheck_input import suite_replay_proof
 from ..services.run_semantics import (
-    INTEGRATION,
-    INVALID,
     PIN,
-    UNDECLARED,
-    WORKING,
-    invalid_reason,
-    record_category,
     ref_category,
 )
 from ._error_mapping import not_found_404
@@ -994,7 +988,7 @@ async def _in_flight_batch(
     db: AsyncSession, runner_id: int, suite_id: int,
 ) -> str | None:
     """防重(§6.6):按 (suite, 发起人),时效窗口内的未终态批次。"""
-    cutoff = datetime.now(timezone.utc) - timedelta(
+    cutoff = datetime.now(UTC) - timedelta(
         hours=settings.SUITE_RUN_STALE_HOURS)
     rows = (await db.execute(
         select(Execution.id, Execution.batch_id).where(
@@ -1144,15 +1138,15 @@ async def _run_orchestration(
             "aliases": _missing,
             "credentialSource": ("project" if cred_project_id is not None
                                  else "personal")})
-    if replay_id is not None:
-        # 与实际入队的同一份快照比较，比较后不再解析账户或重新装配。
-        if not replay_proof or not _snapshot or not hmac.compare_digest(
+    if replay_id is not None and (
+            not replay_proof or not _snapshot or not hmac.compare_digest(
                 replay_proof.encode(), suite_replay_proof(
                     user_id=user.id, suite_id=suite.id, revision=suite.rev,
-                    execution_id=replay_id, graph=graph_spec, snapshot=_snapshot).encode()):
-            raise HTTPException(status_code=409, detail={
-                "code": "precheck_input_changed",
-                "message": "重跑预检凭据缺失或执行条件已变化，请重新预检并核对各单元的账户与环境"})
+                    execution_id=replay_id, graph=graph_spec, snapshot=_snapshot).encode())):
+        # 与实际入队的同一份快照比较，比较后不再解析账户或重新装配。
+        raise HTTPException(status_code=409, detail={
+            "code": "precheck_input_changed",
+            "message": "重跑预检凭据缺失或执行条件已变化，请重新预检并核对各单元的账户与环境"})
     # 评审六轮 P2-2:est 与物化乘法同语义(图级 nRuns 计入)—— 图级
     # 乘法不再绕过总 cap
     try:
@@ -1223,7 +1217,7 @@ async def _run_orchestration(
             "mode": suite.mode, "units": n_units, "estimatedRuns": est}
 
 
-async def _combo_padded_scheme(db, scheme: "dict | None") -> "dict | None":
+async def _combo_padded_scheme(db, scheme: dict | None) -> dict | None:
     """M3 执行装配:组合垫底(Suite 直跑面,v4 §3.2「调用方垫底:
     取默认方案后先合并再传入,_req_from_scheme 纯函数签名不改」)——
     DTO 副本的 serviceBindings 先垫组合条目再交给配方装配。"""
@@ -1599,7 +1593,7 @@ async def run_suite(
     if started:
         from sqlalchemy import update as _su
         await db.execute(_su(Execution).where(
-            Execution.id.in_((started))).values(suite_id=suite_id_val))
+            Execution.id.in_(started)).values(suite_id=suite_id_val))
         await db.commit()
 
     return {
@@ -2443,7 +2437,7 @@ async def publish_suite(
       mode_config 成员 id 重铸到公共副本 id;重发布 = 删旧副本重建。
     * 表 B suite.publish = owner ∨ padmin ∨ maintainer(R6)。
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from ..services.zone import public_project_id
 
@@ -2496,7 +2490,7 @@ async def publish_suite(
         rev=0,
         forked_from_id=suite.id,
         forked_from_owner_name=suite.forked_from_owner_name,
-        forked_from_at=datetime.now(timezone.utc).replace(tzinfo=None))
+        forked_from_at=datetime.now(UTC).replace(tzinfo=None))
     db.add(copy)
     await db.flush()
     for m in members:

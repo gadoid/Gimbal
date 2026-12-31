@@ -85,8 +85,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import participants
 from .account_combo import combo_base, pad_bindings
-from .env_chain import EnvChoice, EnvMixed, resolve_execution_tag
 from .entry_flags import ENTRY_CONTRACT_V2, require_entry
+from .env_chain import EnvChoice, EnvMixed, resolve_execution_tag
 from .exec_config import (
     ExecConfigChoice,
     ExecConfigComboUnusable,

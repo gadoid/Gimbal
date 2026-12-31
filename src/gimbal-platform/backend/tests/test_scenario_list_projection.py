@@ -124,8 +124,11 @@ async def test_fields_options_shape_and_visibility(client, bob):
     got = {it["scenarioId"]: it for it in body["items"]}
     # S1.3:发布 = 复制 —— carol 的 all 镜头含原件(私有)+ 公共副本
     assert set(got) == {"sc-m1-pub", "sc-m1-pub-public"}
-    # 轻量形态四字段,别无他物
-    assert set(got["sc-m1-pub"]) == {"scenarioId", "name", "visibility", "owner"}
+    # 轻量形态五字段,别无他物(projectId = 改造计划 S15:执行器入队按它取
+    # 该项目的新入口开放状态;私有空间 / 公共库也是项目 id,恒有值非 null)
+    assert set(got["sc-m1-pub"]) == {
+        "scenarioId", "name", "visibility", "owner", "projectId"}
+    assert isinstance(got["sc-m1-pub"]["projectId"], int)
     assert got["sc-m1-pub"]["name"] == "公共"
     assert got["sc-m1-pub"]["visibility"] == "private"
 

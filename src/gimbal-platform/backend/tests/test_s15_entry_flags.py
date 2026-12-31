@@ -34,9 +34,9 @@ from tests.test_exec_config_contract_v2 import (
 )
 from tests.test_precheck_dispatch_consistency import SVC, _identity
 from tests.test_query_face_debug_context import _capture, _query
+from tests.test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
 from tests.test_scheme_edit_command import _DS, _OPTS, _ev, _url
 from tests.test_scheme_exec_config_pin import _body
-from tests.test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
 
 
 def _lists(monkeypatch, *, v2: str = "*", batch: str = "*", edit: str = "*") -> None:
@@ -70,8 +70,8 @@ def test_project_list_parsing():
 def test_settings_reject_malformed_lists_at_startup():
     """写错的清单起服就拒(与 REGISTRY_ONLY_* 用 Literal 同理),不留到运行期
     才发现「以为开了、其实没开」。"""
-    from pydantic import ValidationError
     from app.core.config import Settings
+    from pydantic import ValidationError
 
     with pytest.raises((ValidationError, ValueError)):
         Settings(_env_file=None, EXEC_CONTRACT_V2_PROJECTS="7,all")
@@ -295,8 +295,8 @@ async def test_token_faces_never_hit_the_entry_gate(
             r.json()["detail"]["fields"]) == refused, r.text
 
 
-async def test_batch_closed_after_precheck_stops_dispatch(client, plate_mock, monkeypatch):
-    from tests.test_s12_scheme_batch import _create, _item, _check, _request
+async def test_batch_closed_after_precheck_stops_dispatch(client, plate_mock, monkeypatch):  # noqa: F811
+    from tests.test_s12_scheme_batch import _check, _create, _item, _request
 
     _lists(monkeypatch)
     plate_mock.behaviour = "echo"

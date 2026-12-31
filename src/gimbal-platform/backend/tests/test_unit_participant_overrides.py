@@ -598,9 +598,8 @@ async def test_replay_rejects_reused_ref_after_preview(
 def test_replay_rejects_changed_role_or_missing_failed_ref(role, ref):
     from types import SimpleNamespace
 
-    from fastapi import HTTPException
-
     from app.routers.suites import _check_replay_units
+    from fastapi import HTTPException
 
     with pytest.raises(HTTPException) as error:
         _check_replay_units({"units": [{"scenarioId": "s", "ref": "a"}]},
@@ -610,7 +609,7 @@ def test_replay_rejects_changed_role_or_missing_failed_ref(role, ref):
 
 
 @pytest.mark.parametrize("change", ["mapping", "before", "after"])
-async def test_replay_protects_preview_and_adjusted_units(client, plate_mock, monkeypatch, change):
+async def test_replay_protects_preview_and_adjusted_units(client, plate_mock, monkeypatch, change):  # noqa: F811
     from app.routers import suites
 
     from tests.test_participant_resolution import _set_project_default_mapping
@@ -671,7 +670,7 @@ async def test_replay_protects_preview_and_adjusted_units(client, plate_mock, mo
 
 @pytest.mark.parametrize("damage", ["missing_config", "different_identity", "missing_snapshot_row",
                                     "wrong_ref", "invalid_snapshot_row"])
-async def test_rerun_rejects_conflicting_override_records(client, plate_mock, monkeypatch, damage):
+async def test_rerun_rejects_conflicting_override_records(client, plate_mock, monkeypatch, damage):  # noqa: F811
     from copy import deepcopy
 
     from app.services import execution_store

@@ -9,7 +9,7 @@
     "src/gimbal-platform/backend/alembic",
     "scripts"
   ],
-  "total": 2806,
+  "total": 2794,
   "files": {
     "scripts/audit_authored_services.py": 6,
     "scripts/audit_snapshot_users.py": 3,
@@ -136,7 +136,6 @@
     "src/gimbal-platform/backend/app/routers/service_profile.py": 5,
     "src/gimbal-platform/backend/app/routers/services.py": 4,
     "src/gimbal-platform/backend/app/routers/shares.py": 1,
-    "src/gimbal-platform/backend/app/routers/suites.py": 12,
     "src/gimbal-platform/backend/app/routers/user_preferences.py": 1,
     "src/gimbal-platform/backend/app/routers/users.py": 2,
     "src/gimbal-platform/backend/app/routers/webhook_deliveries.py": 2,
