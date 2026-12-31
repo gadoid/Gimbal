@@ -25,6 +25,20 @@
       外部系统(CI / Agent)用项目令牌只能读和执行本项目内容,恒用项目凭证;负责人须是项目管理员,
       失格(移出 / 降级 / 停用)时令牌暂不可用,换绑后自动恢复。
     </p>
+    <!-- 深链进入「检查调用」(动线评审中#5,方案工作台反向进入):选一枚令牌
+         —— 与个人令牌页同款横幅 -->
+    <div v-if="checkCallPick" class="ptp-checkcall-pick" data-testid="prj-tok-check-call-pick">
+      <span>检查调用:从方案工作台带来
+        <code class="mono">{{ checkCallPick.scenarioId ?? '—' }}</code>
+        <template v-if="checkCallPick.schemeId"> / <code class="mono">{{ checkCallPick.schemeId }}</code></template>
+        —— 选一枚项目令牌:</span>
+      <select v-model.number="pickTokenId" data-testid="prj-tok-check-call-pick-token">
+        <option :value="0">选一枚令牌…</option>
+        <option v-for="t in rows" :key="t.id" :value="t.id">{{ t.name }} · gtk_{{ t.tokenHint }}</option>
+      </select>
+      <span v-if="!rows.length" class="hint">还没有项目令牌 —— 由项目管理员签发</span>
+      <button type="button" class="ptp-checkcall-cancel" @click="checkCallPick = null">取消</button>
+    </div>
     <!-- 列表体:固定骨架的滑轨体,令牌卡片在其中滚动;客户端分页 -->
     <ListBody :reset-key="page">
     <p v-if="loading" class="hint list-frame__state">加载中…</p>
@@ -318,7 +332,18 @@ import { Pagination } from '@/components/ui/pagination'
 import { useClientPager } from '@/composables/useClientPager'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
-const props = defineProps<{ projectId: number; canManage: boolean }>()
+const props = defineProps<{
+  projectId: number
+  canManage: boolean
+  /** 深链进入「检查调用」(动线评审中#5,方案工作台反向进入):给了就出
+   *  「选一枚令牌」横幅(与个人令牌页同款),选中即开弹窗并带上场景/方案 */
+  checkCallInitial?: {
+    tokenId?: number | null
+    scenarioId?: string | null
+    schemeId?: string | null
+    kind?: 'standard' | 'raw' | 'adhoc' | null
+  } | null
+}>()
 
 const STATUS_LABEL: Record<string, string> = {
   active: '有效', expired: '已到期', invalidated: '已失效', revoked: '已吊销',
@@ -332,15 +357,35 @@ const myId = computed(() => auth.currentUser?.id ?? null)
 const rows = ref<ProjectTokenItem[]>([])
 
 // ── 检查调用(第五步 5-2;页面稿 P13):只读,门同读面 ──────────────
-const checkCall = ref<{ token: CheckCallTarget; initial: null } | null>(null)
-function openCheckCall(t: ProjectTokenItem): void {
+type CheckCallInitial = NonNullable<typeof props.checkCallInitial>
+const checkCall = ref<{ token: CheckCallTarget; initial: CheckCallInitial | null } | null>(null)
+/** 深链带来的「选一枚令牌」横幅(动线评审中#5):列表到了之后,那一枚在 →
+ *  直接打开;不在 / 没给(pick)→ 横幅里选 —— 与个人令牌页同款。 */
+const checkCallPick = ref<CheckCallInitial | null>(null)
+const pickTokenId = ref(0)
+function openCheckCall(t: ProjectTokenItem, initial: CheckCallInitial | null = null): void {
   checkCall.value = {
     token: { id: t.id, name: t.name, kind: 'project', projectId: props.projectId,
              // 缺键(旧后端)= 按未授予:临时调用那一格不出
              allowAdhoc: t.allowAdhoc === true },
-    initial: null,
+    initial,
   }
 }
+function resolveCheckCallLink(): void {
+  const init = props.checkCallInitial
+  if (!init || checkCall.value || checkCallPick.value) return
+  const target = init.tokenId != null
+    ? rows.value.find((t) => t.id === init.tokenId) : undefined
+  if (target) openCheckCall(target, init)
+  else checkCallPick.value = init
+}
+watch(pickTokenId, (id) => {
+  const t = id ? rows.value.find((it) => it.id === id) : undefined
+  if (!t) return
+  openCheckCall(t, checkCallPick.value)
+  pickTokenId.value = 0
+  checkCallPick.value = null
+})
 
 // ── 行内动作只读行上的能力位(授权体系切片 2c;适配在 utils/rowCaps.ts)──
 /** 项目级的 canManage 只决定出不出「签发令牌」;行上的续期 / ⋯ 菜单 / 接任
@@ -503,6 +548,7 @@ async function load(): Promise<void> {
     const out = await listProjectTokens(props.projectId)
     rows.value = out.items
     quota.value = out.quota
+    resolveCheckCallLink()
   } catch (e) {
     showError('加载项目令牌', e)
   } finally {
@@ -724,6 +770,18 @@ watch(() => props.projectId, () => void load())
 
 <style scoped>
 .ptp { display: flex; flex-direction: column; gap: 0.875rem; }
+/* 深链「选一枚令牌」横幅(动线评审中#5):与个人令牌页同款形态 */
+.ptp-checkcall-pick {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
+  padding: 0.5rem 0.75rem; border: 1px solid var(--sl-line);
+  border-radius: 0.5rem; font-size: 0.8125rem;
+  background: var(--sl-soft, #fafafa);
+}
+.ptp-checkcall-pick .mono { font-family: var(--font-mono, monospace); }
+.ptp-checkcall-pick button, .ptp-checkcall-pick .ptp-checkcall-cancel {
+  border: 0; background: none; cursor: pointer; font-size: 0.8125rem;
+  color: var(--sl-ink-2, #666); text-decoration: underline;
+}
 /* 说明行与令牌卡列表之间的呼吸间距:0.875(容器 gap) + 0.375 = 1.25rem */
 .list-frame__body { margin-top: 0.375rem; }
 .head { display: flex; align-items: center; gap: 0.625rem; }

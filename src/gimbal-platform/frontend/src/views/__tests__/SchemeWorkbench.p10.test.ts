@@ -922,10 +922,11 @@ describe('SchemeWorkbench — 固定个人配置的「共享」提示按项目�
   })
 })
 
-describe('SchemeWorkbench — 「用令牌检查调用」反向进入(第五步 5-2;页面稿 P13)', () => {
-  it('带上场景与当前选中的方案去个人令牌页(checkCall=pick:到那边选一枚令牌)', async () => {
+describe('SchemeWorkbench — 「用令牌检查调用」反向进入(第五步 5-2;页面稿 P13;动线评审中#5 后普通项目先选种类)', () => {
+  it('选「个人令牌」后带上场景与当前选中的方案去个人令牌页(checkCall=pick)', async () => {
     const w = await mountWb()
     await w.get(tid('scheme-check-call')).trigger('click')
+    await w.get(tid('scheme-check-call-personal')).trigger('click')
     const link = push.mock.calls.at(-1)![0] as string
     const u = new URL(link, 'http://localhost')
     expect(u.pathname).toBe('/profile/tokens')
@@ -1115,6 +1116,44 @@ describe('切换本次执行配置前先看哪些调整会失效(改造计划 S0
     expect(pickerValue(w)).toBe('1')
     expect(probe).not.toHaveBeenCalled()
     expect(confirmAction).not.toHaveBeenCalled()
+    w.unmount()
+  })
+})
+
+/** 动线评审中#5(2026-12-31):「用令牌检查调用」从团队场景进入时先选
+ *  个人 / 项目令牌 —— 修前恒跳个人令牌页,项目令牌面板没有方案预填。 */
+describe('SchemeWorkbench — 检查调用先选令牌种类(动线评审中#5)', () => {
+  it('普通项目:点开两选(个人令牌 / 本项目令牌),分别带场景与方案', async () => {
+    const w = await mountWb()
+    await w.get(tid('scheme-check-call')).trigger('click')
+    // 两选浮层出现,不直接跳转
+    expect(push).not.toHaveBeenCalled()
+    expect(w.find(tid('scheme-check-call-kind')).exists()).toBe(true)
+    // 项目令牌:先记目标(选择任一项都会关掉浮层)
+    await w.get(tid('scheme-check-call-project')).trigger('click')
+    let link = push.mock.calls.at(-1)![0] as string
+    let u = new URL(link, 'http://localhost')
+    expect(u.pathname).toBe('/projects/7/access')
+    expect(Object.fromEntries(u.searchParams)).toMatchObject({
+      tab: 'tokens', checkCall: 'pick', scenarioId: 'sc-wb', schemeId: 'rs-002',
+    })
+    // 再来一轮:个人令牌
+    await w.get(tid('scheme-check-call')).trigger('click')
+    await w.get(tid('scheme-check-call-personal')).trigger('click')
+    link = push.mock.calls.at(-1)![0] as string
+    u = new URL(link, 'http://localhost')
+    expect(u.pathname).toBe('/profile/tokens')
+    expect(Object.fromEntries(u.searchParams)).toMatchObject({
+      checkCall: 'pick', scenarioId: 'sc-wb', schemeId: 'rs-002',
+    })
+    w.unmount()
+  })
+
+  it('私有空间(无项目令牌可选):维持原行为,直接去个人令牌页', async () => {
+    const w = await mountWb({ kind: 'private', projectId: null })
+    await w.get(tid('scheme-check-call')).trigger('click')
+    expect(push.mock.calls.at(-1)![0]).toMatch(/\/profile\/tokens\?/)
+    expect(w.find(tid('scheme-check-call-kind')).exists()).toBe(false)
     w.unmount()
   })
 })

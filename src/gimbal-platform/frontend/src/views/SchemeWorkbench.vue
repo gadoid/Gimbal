@@ -165,6 +165,34 @@ const draftExecConfigId = computed<number | null>({
 })
 /** 场景所属项目(项目配置只能固定本项目的);没有项目 = 只列个人配置 */
 const projectId = computed<number | null>(() => scenario.value?.projectId ?? null)
+
+// ── 检查调用的种类选择(动线评审中#5)─────────────────────────────
+/** 场景归属普通项目 → 「用令牌检查调用」先选个人 / 本项目令牌;私有空间 /
+ *  无项目只有个人令牌一条路。项目令牌页签的路由 = /projects/{pid}/access
+ *  ?tab=tokens(router/projectModules 的 tokens 映射)。 */
+const checkCallKindOpen = ref(false)
+/** 场景归属普通项目(kind normal;旧测试/文档偶尔写 collab,同义)→
+ *  先选个人 / 本项目令牌;私有空间 / 无项目只有个人令牌一条路。 */
+const inNormalProject = computed(() =>
+  projectId.value != null && projectCtx.value != null
+  && (projectCtx.value.kind === 'normal' || projectCtx.value.kind === 'collab'))
+function goCheckCall(): void {
+  if (inNormalProject.value) { checkCallKindOpen.value = true; return }
+  void router.push(tokenCheckCallUrl({ scenarioId, schemeId: selectedId.value ?? undefined }))
+}
+function goCheckCallPersonal(): void {
+  checkCallKindOpen.value = false
+  void router.push(tokenCheckCallUrl({ scenarioId, schemeId: selectedId.value ?? undefined }))
+}
+function goCheckCallProject(): void {
+  checkCallKindOpen.value = false
+  const pid = projectId.value
+  if (pid == null) return
+  const q = new URLSearchParams({ tab: 'tokens', checkCall: 'pick' })
+  q.set('scenarioId', scenarioId)
+  if (selectedId.value) q.set('schemeId', selectedId.value)
+  void router.push(`/projects/${pid}/access?${q.toString()}`)
+}
 /** 左栏「固定 · 某某」的名字(与固定控件的清单同两处来源;对不上按 id 点名)。
  *  场景详情没回之前不取(等知道是哪个项目再取一次) */
 const namesProjectId = computed<number | null | undefined>(() =>
@@ -797,12 +825,24 @@ async function onDeleteDataSet(datasetId: string) {
       </div>
       <div class="header-actions">
         <!-- 第五步 5-2(页面稿 P13):从方案页反向进入令牌「检查调用」—— 带上场景
-             与当前选中的方案,到个人令牌页选一枚令牌(那边按它的范围预检) -->
+             与当前选中的方案,到令牌页选一枚令牌(那边按它的范围预检)。
+             动线评审中#5:场景归属**普通项目**时先选个人 / 本项目令牌(项目令牌
+             面板同样接收方案预填);私有空间 / 无项目只有个人令牌一条路,直接去。 -->
         <Button
           variant="outline" size="sm" data-testid="scheme-check-call"
-          title="到个人令牌页选一枚令牌,按它的范围预检这个场景的这个方案"
-          @click="router.push(tokenCheckCallUrl({ scenarioId, schemeId: selectedId ?? undefined }))"
+          title="到令牌页选一枚令牌,按它的范围预检这个场景的这个方案"
+          @click="goCheckCall"
         >用令牌检查调用</Button>
+        <span
+          v-if="checkCallKindOpen" class="wb-checkcall-kind"
+          data-testid="scheme-check-call-kind" role="menu"
+        >
+          <button type="button" data-testid="scheme-check-call-personal"
+            @click="goCheckCallPersonal">个人令牌…</button>
+          <button type="button" data-testid="scheme-check-call-project"
+            @click="goCheckCallProject">本项目令牌…</button>
+          <button type="button" class="ghost" @click="checkCallKindOpen = false">取消</button>
+        </span>
         <Button variant="outline" size="sm" @click="router.push(composerUrl(scenarioId))">编排器</Button>
       </div>
     </header>
@@ -1090,6 +1130,18 @@ async function onDeleteDataSet(datasetId: string) {
 </template>
 
 <style scoped>
+/* 检查调用种类两选(动线评审中#5):紧跟按钮的行内小菜单 */
+.wb-checkcall-kind {
+  display: inline-flex; gap: 0.375rem; align-items: center;
+  padding: 0.25rem 0.5rem; border: 1px solid var(--color-border-tertiary);
+  border-radius: 0.5rem; background: var(--c-surface, #fff);
+  font-size: 0.78125rem;
+}
+.wb-checkcall-kind button { border: 0; background: none; cursor: pointer;
+  padding: 0.125rem 0.375rem; border-radius: 0.375rem; }
+.wb-checkcall-kind button:hover { background: var(--color-surface-secondary, #f3f4f6); }
+.wb-checkcall-kind button.ghost { color: var(--color-text-secondary); }
+
 /* 右栏空态 */
 .wb-empty {
   display: flex; flex-direction: column; align-items: center; gap: 0.625rem;

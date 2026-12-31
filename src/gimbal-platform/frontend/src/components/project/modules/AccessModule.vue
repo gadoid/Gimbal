@@ -36,6 +36,7 @@
     v-else-if="tab === 'tokens'"
     :project-id="projectId"
     :can-manage="tokenManage"
+    :check-call-initial="checkCallInitial"
   />
 </template>
 
@@ -75,6 +76,25 @@ const tab = computed<TabKey>(() => {
   if ((['members', 'promotions', 'tokens'] as const).includes(t as TabKey)
       && visibleTabs.value.some((x) => x.key === (t as TabKey))) return t as TabKey
   return canReadMembers.value ? 'members' : 'promotions'
+})
+
+/** 深链进入「检查调用」(动线评审中#5:方案工作台反向进入项目令牌):
+ *  /projects/{pid}/access?tab=tokens&checkCall=pick&scenarioId=&schemeId=
+ *  —— 透传给令牌面板,由它出「选一枚令牌」横幅(与个人令牌页同款)。 */
+const checkCallInitial = computed(() => {
+  const cc = route.query.checkCall
+  if (cc == null) return null
+  const num = (v: unknown) => {
+    const n = Number(v)
+    return Number.isInteger(n) && n > 0 ? n : null
+  }
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
+  return {
+    tokenId: cc === 'pick' ? null : num(cc),
+    scenarioId: str(route.query.scenarioId),
+    schemeId: str(route.query.schemeId),
+    kind: null,
+  }
 })
 
 function switchTab(key: TabKey): void {
