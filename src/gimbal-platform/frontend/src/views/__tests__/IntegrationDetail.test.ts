@@ -706,17 +706,21 @@ describe('IntegrationDetail — 订阅比对(页面稿 P14)', () => {
     w.unmount()
   })
 
-  it('未订阅:不取比对、不画卡片;比对读不到:不画卡片、其余照常', async () => {
+  it('未订阅:不取比对、不画卡片;比对读不到:卡片保留失败提示(动线评审高#3 口径)', async () => {
     vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({ subscribed: false }))
     let r = await mountPage()
     expect(api.fetchSubscriptionCompare).not.toHaveBeenCalled()
     expect(r.w.find('[data-testid="idtl-compare"]').exists()).toBe(false)
     r.w.unmount()
 
+    // 修前:比对失败静默整卡消失 —— 与「没订阅」不可区分;修后保留
+    // 「读取失败 + 重试」,排障人员不再误以为没有订阅。
     vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask())
     vi.mocked(api.fetchSubscriptionCompare).mockRejectedValue(new Error('503'))
     r = await mountPage()
-    expect(r.w.find('[data-testid="idtl-compare"]').exists()).toBe(false)
+    const card = r.w.find('[data-testid="idtl-compare"]')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('读取失败')
     expect(r.w.text()).toContain('物流轨迹同步')
     expect(r.w.find('[data-testid="idtl-run"]').exists()).toBe(true)
     r.w.unmount()
@@ -754,3 +758,75 @@ function deferred<T>() {
   const promise = new Promise<T>((res) => { resolve = res })
   return { promise, resolve }
 }
+
+/** 动线评审高#3(2026-12-31):令牌详情与订阅比对的三态区分。
+ *  修前:详情 404/加载失败静默空值,回调恒显「未设置」;比对失败连卡片
+ *  都不画 —— 排障人员无法区分 无权查看 / 加载失败 / 确未设置 / 已设置。 */
+describe('IntegrationDetail — 令牌回调三态与比对失败重试(动线评审高#3)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf())
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask())
+    vi.mocked(api.fetchSubscriptionCompare).mockResolvedValue(compareWith())
+  })
+
+  it('详情读取失败:回调一行明示「读取失败」并可重试,不再伪装成「未设置」', async () => {
+    const { getAccessToken } = await import('@/api/access-tokens')
+    vi.mocked(getAccessToken).mockRejectedValueOnce(new Error('boom'))
+    const { w } = await mountPage()
+    const row = w.find('[data-testid="idtl-callback"]')
+    expect(row.text()).toContain('读取失败')
+    expect(row.text()).not.toContain('未设置')
+    // 重试:失败后点重试,成功即显示真实回调
+    vi.mocked(getAccessToken).mockResolvedValueOnce({
+      id: 9, name: 'agent-nightly', tokenHint: 'ab12…9f3c', status: 'active',
+      scopeCounts: { aliases: 2, auths: 2 }, taskCounts: { total: 1, unsatisfied: 0 },
+      callbackUrl: 'https://agent.internal/gimbal/callback',
+    } as never)
+    await w.find('[data-testid="idtl-callback-retry"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="idtl-callback"]').text())
+      .toContain('https://agent.internal/gimbal/callback')
+    w.unmount()
+  })
+
+  it('确认未设置:有权限、详情读到了、callbackUrl 为空 → 显示「未设置」', async () => {
+    const { getAccessToken } = await import('@/api/access-tokens')
+    vi.mocked(getAccessToken).mockResolvedValue({
+      id: 9, name: 'agent-nightly', tokenHint: 'ab12…9f3c', status: 'active',
+      scopeCounts: { aliases: 2, auths: 2 }, taskCounts: { total: 1, unsatisfied: 0 },
+      callbackUrl: '',
+    } as never)
+    const { w } = await mountPage()
+    expect(w.find('[data-testid="idtl-callback"]').text()).toContain('未设置')
+    expect(w.find('[data-testid="idtl-callback"]').text()).not.toContain('读取失败')
+    w.unmount()
+  })
+
+  it('无权查看:明示「无权查看(需能管理此模板)」,不是「未设置」也不是静默', async () => {
+    // SUBSCRIBER:管不了模板(unbind=false)→ tokenDetail 位为假
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      capabilities: SUBSCRIBER,
+    }))
+    const { getAccessToken } = await import('@/api/access-tokens')
+    const { w } = await mountPage()
+    expect(getAccessToken).not.toHaveBeenCalled()   // 位为假就不请求
+    expect(w.find('[data-testid="idtl-callback"]').text()).toContain('无权查看')
+    expect(w.find('[data-testid="idtl-callback"]').text()).not.toContain('未设置')
+    w.unmount()
+  })
+
+  it('订阅比对读取失败:保留提示与重试入口,不再整卡消失', async () => {
+    vi.mocked(api.fetchSubscriptionCompare).mockRejectedValueOnce(new Error('cmp down'))
+    const { w } = await mountPage()
+    const card = w.find('[data-testid="idtl-compare"]')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('读取失败')
+    vi.mocked(api.fetchSubscriptionCompare).mockResolvedValueOnce(compareWith())
+    await w.find('[data-testid="idtl-compare-retry"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="idtl-compare"]').text())
+      .toContain('当前条件与你确认的一致')
+    w.unmount()
+  })
+})

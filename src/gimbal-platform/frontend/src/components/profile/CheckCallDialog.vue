@@ -74,6 +74,13 @@
           <b>{{ verdictTitle }}</b>
           <span v-if="verdictText" class="text-signal-ink/70"> {{ verdictText }}</span>
         </div>
+        <!-- 生效条件摘要(动线评审高#1):回包 precheck 里已有但修前零消费 ——
+             「这次按谁执行」在令牌面可见:实际环境 + 执行配置来源。只报回包
+             事实,没有就不出(不猜)。 -->
+        <p v-if="effectiveSummary" class="m-0 text-[0.8125rem] text-signal-ink/70"
+          data-testid="check-call-effective">
+          生效条件:{{ effectiveSummary }}
+        </p>
         <ul v-if="result?.blocking.length" class="m-0 flex list-none flex-col gap-1 p-0 text-[0.8125rem]" data-testid="check-call-blocking">
           <li v-for="b in result.blocking" :key="b.code + b.message" class="flex gap-2">
             <code class="mono text-signal-ink/60">{{ b.code }}</code>
@@ -248,6 +255,35 @@ const verdictText = computed(() => {
   if (kind.value === 'adhoc') return '示例与字段清单已给出;步骤写好后发起时才校验地址 / 版本 / 取用。'
   return ''
 })
+
+/** 生效条件摘要(动线评审高#1):precheck 回包的 envContext / execConfig
+ *  来源上屏 —— 令牌检查不等于实际登录成功,但至少「按谁执行」可见。
+ *  回包是 Record<string, unknown>(后端整份 PrecheckResult dict),按键取。 */
+const effectiveSummary = computed(() => {
+  const p = result.value?.precheck as
+    | { envContext?: { environmentId: number } | null
+        execConfigId?: number | null
+        execConfigSource?: string | null }
+    | null
+    | undefined
+  if (!p) return ''
+  const parts: string[] = []
+  if (p.envContext?.environmentId != null) parts.push(`环境 #${p.envContext.environmentId}`)
+  if (p.execConfigSource != null || p.execConfigId != null) {
+    const label = EXEC_SOURCE_LABEL[p.execConfigSource ?? ''] ?? p.execConfigSource ?? ''
+    parts.push(label
+      + (p.execConfigId != null ? ` #${p.execConfigId}` : ''))
+  }
+  return parts.join(' · ')
+})
+
+/** 令牌面不需要拉配置行取名(名称与权限上下文无关,只报来源与行号) */
+const EXEC_SOURCE_LABEL: Record<string, string> = {
+  scheme: '方案固定',
+  personal: '我的配置',
+  project: '项目配置',
+  project_default: '跟随项目默认',
+}
 
 async function copy(text: string, ok: string): Promise<void> {
   if (await copyText(text)) toast.success(ok)

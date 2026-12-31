@@ -347,3 +347,36 @@ describe('CheckCallDialog — 深链预填与回包次序', () => {
     expect(q('[data-testid="check-call-verdict"]').text()).toContain('可跑')
   })
 })
+
+/** 动线评审高#1(2026-12-31):检查调用消费回包里的 precheck 生效条件 ——
+ *  环境与执行配置来源在结论区上屏(修前 result.precheck 整份 dict 零消费,
+ *  「这次按谁执行」在令牌面完全不可见)。 */
+describe('CheckCallDialog — 生效条件摘要(动线评审高#1)', () => {
+  it('选了场景:结论区显示实际环境与执行配置来源(precheck.envContext/execConfigSource)', async () => {
+    vi.spyOn(tokensApi, 'checkCallToken').mockResolvedValue(out({
+      precheck: {
+        envContext: { environmentId: 3, environmentSource: 'project' },
+        execConfigId: 9, execConfigSource: 'project_default',
+      } as never,
+      runnable: true,
+    }))
+    const w = await mountDialog(PERSONAL, {
+      kind: 'standard', scenarioId: 'sc-1', schemeId: 'rs-1',
+    })
+    const summary = q('[data-testid="check-call-effective"]')  // Dialog 走 Portal → body
+    expect(summary.text()).toContain('环境 #3')
+    expect(summary.text()).toContain('跟随项目默认')
+    w.unmount()
+  })
+
+  it('回包没有 precheck 或 envContext 为空:不出摘要行(不猜)', async () => {
+    vi.spyOn(tokensApi, 'checkCallToken').mockResolvedValue(out({
+      precheck: null, runnable: null,
+    }))
+    const w = await mountDialog(PERSONAL, {
+      kind: 'standard', scenarioId: 'sc-1', schemeId: 'rs-1',
+    })
+    expect(document.body.querySelector('[data-testid="check-call-effective"]')).toBeNull()
+    w.unmount()
+  })
+})

@@ -113,7 +113,18 @@
               <RouterLink class="idtl-link text-[0.75rem]" :to="tokenManageTo">查看令牌</RouterLink>
             </dd>
             <dt>回调</dt>
-            <dd class="mono">{{ tokenDetail?.callbackUrl || '未设置（令牌可轮询使用）' }}</dd>
+            <!-- 动线评审高#3(2026-12-31):四态区分 —— 无权查看 / 读取失败(可重试)/
+                 确未设置 / 已设置。修前 catch 静默空值,后两态折叠成同一句「未设置」,
+                 排障人员会误判回调丢了。 -->
+            <dd class="mono flex flex-wrap items-center gap-2" data-testid="idtl-callback">
+              <template v-if="callbackState === 'forbidden'">无权查看(需能管理此模板的权限)</template>
+              <template v-else-if="callbackState === 'failed'">
+                <span class="text-danger">读取失败,状态未知</span>
+                <button type="button" class="idtl-link text-[0.75rem]"
+                  data-testid="idtl-callback-retry" @click="retryTokenDetail">重试</button>
+              </template>
+              <template v-else>{{ tokenDetail?.callbackUrl || '未设置（令牌可轮询使用）' }}</template>
+            </dd>
           </template>
           <dt>场景</dt>
           <dd>
@@ -136,10 +147,18 @@
       </section>
 
       <!-- 订阅比对(页面稿 P14;迁移 0085):本人订阅的「已确认版本 / 当前有效
-           条件 / 最近执行」分栏比较 —— 只对已订阅的模板取比对;读不到不画,
-           其余照常。暂停原因在题头横幅;恢复入口 = 「去重新确认」(同一个订阅
-           弹窗,顶部先列变了哪几项)。 -->
-      <section v-if="compare?.subscribed" class="idtl-card" data-testid="idtl-compare">
+           条件 / 最近执行」分栏比较 —— 只对已订阅的模板取比对;读取失败保留
+           提示与重试(动线评审高#3,修前静默不画卡片),其余照常。暂停原因在
+           题头横幅;恢复入口 = 「去重新确认」(同一个订阅弹窗,顶部先列变了哪几项)。 -->
+      <section v-if="compareErr" class="idtl-card" data-testid="idtl-compare">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="m-0 text-[0.875rem] leading-5 font-semibold">订阅比对</h2>
+          <button type="button" class="idtl-btn" data-testid="idtl-compare-retry"
+            @click="retryCompare">重试</button>
+        </div>
+        <p class="idtl-cmp-head text-danger">读取失败,暂无法比对已确认版本与当前条件。</p>
+      </section>
+      <section v-else-if="compare?.subscribed" class="idtl-card" data-testid="idtl-compare">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="m-0 text-[0.875rem] leading-5 font-semibold">订阅比对</h2>
           <button
@@ -280,11 +299,15 @@ const router = useRouter()
 useAuthStore()
 
 const task = ref<IntegrationTaskItem | null>(null)
-/** 页面稿 P14:本人订阅的比对(已订阅才取;读不到 = null,卡片不画) */
+/** 页面稿 P14:本人订阅的比对(已订阅才取;读不到 = null 时按 compareErr 区分) */
 const compare = ref<SubscriptionCompare | null>(null)
+/** 动线评审高#3:比对读取失败 → 卡片保留「读取失败 + 重试」而不是消失 */
+const compareErr = ref(false)
 const projectContext = ref<ProjectContext | null>(null)
 const projectContextErr = ref('')
 const tokenDetail = ref<Awaited<ReturnType<typeof getAccessToken>> | null>(null)
+/** 动线评审高#3:令牌详情读取失败 → 回调行明示「读取失败」可重试 */
+const tokenDetailErr = ref(false)
 const running = ref(false)
 const unbindOpen = ref(false)
 const loadErr = ref('')
@@ -312,7 +335,9 @@ async function reload(): Promise<void> {
   projectContext.value = null
   task.value = null
   tokenDetail.value = null
+  tokenDetailErr.value = false
   compare.value = null
+  compareErr.value = false
   if (ctxProjectId.value == null) {
     loadErr.value = '缺少项目上下文(?projectId=)—— 请从集成列表或项目模块重新进入'
     return
@@ -324,20 +349,12 @@ async function reload(): Promise<void> {
     task.value = loaded
     // 注册令牌的详情只有管得了模板的人取得到(读行上的「只解绑」那个位)
     if (loaded.tokenId && integrationTaskActions(loaded.capabilities).tokenDetail) {
-      try {
-        // M2b Q2:项目令牌详情走项目管理面(个人令牌面对项目令牌 404)
-        const detail = isProjectToken.value && loaded.projectId
-          ? (await getProjectToken(loaded.projectId, loaded.tokenId)) as unknown as typeof tokenDetail.value
-          : await getAccessToken(loaded.tokenId)
-        if (my === reloadSeq) tokenDetail.value = detail
-      } catch { /* 令牌详情不可达 → 不展示状态/回调 */ }
+      await loadTokenDetail(my)
     }
-    // 页面稿 P14:已订阅才取比对;读不到不画卡片(增强,不报错)
+    // 页面稿 P14:已订阅才取比对;失败保留提示与重试(动线评审高#3,
+    // 修前静默不画卡片 —— 排障分不清「没订阅」与「读不到」)
     if (loaded.subscribed) {
-      try {
-        const got = await fetchSubscriptionCompare(loaded.id)
-        if (my === reloadSeq) compare.value = got
-      } catch { /* 比对读面不可达 → 不展示「订阅比对」 */ }
+      await loadCompare(my)
     }
   } catch (e) {
     if (my !== reloadSeq) return
@@ -363,6 +380,54 @@ async function reload(): Promise<void> {
 }
 
 const skipCanonicalReload = ref(false)
+
+/** 令牌详情装载(动线评审高#3):失败不吞 —— 置 err 位,回调行明示
+ *  「读取失败」并给重试;序号守卫同 reload。 */
+async function loadTokenDetail(my: number): Promise<void> {
+  tokenDetailErr.value = false
+  try {
+    // M2b Q2:项目令牌详情走项目管理面(个人令牌面对项目令牌 404)
+    const detail = isProjectToken.value && task.value?.projectId
+      ? (await getProjectToken(task.value.projectId, task.value.tokenId!)) as unknown as typeof tokenDetail.value
+      : await getAccessToken(task.value!.tokenId!)
+    if (my === reloadSeq) tokenDetail.value = detail
+  } catch {
+    if (my === reloadSeq) tokenDetailErr.value = true
+  }
+}
+
+async function retryTokenDetail(): Promise<void> {
+  const t = task.value
+  if (!t?.tokenId || !integrationTaskActions(t.capabilities).tokenDetail) return
+  await loadTokenDetail(reloadSeq)
+}
+
+/** 回调行四态(动线评审高#3):无权查看 / 读取失败 / 未设置 / 已设置。
+ *  位为假(管不了模板)时 getAccessToken 根本不请求 —— 那是「无权」,
+ *  不是「未设置」。 */
+const callbackState = computed<'forbidden' | 'failed' | 'set'>(
+  () => {
+    if (!task.value?.tokenId) return 'set'            // 无令牌的模板走旧文案
+    if (!integrationTaskActions(task.value.capabilities).tokenDetail) return 'forbidden'
+    if (tokenDetailErr.value && !tokenDetail.value) return 'failed'
+    return 'set'
+  })
+
+/** 比对装载(动线评审高#3):失败保留卡片与重试入口 */
+async function loadCompare(my: number): Promise<void> {
+  compareErr.value = false
+  try {
+    const got = await fetchSubscriptionCompare(task.value!.id)
+    if (my === reloadSeq) compare.value = got
+  } catch {
+    if (my === reloadSeq) compareErr.value = true
+  }
+}
+
+async function retryCompare(): Promise<void> {
+  if (!task.value?.subscribed) return
+  await loadCompare(reloadSeq)
+}
 onMounted(() => { void reload() })
 watch(
   () => [route.params.projectId, route.params.taskId, route.query.projectId],

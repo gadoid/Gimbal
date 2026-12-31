@@ -404,6 +404,13 @@
         <span v-if="precheckResult" class="muted small rd-precheck-config" data-testid="run-precheck-config">
           执行配置:{{ effectiveLabel }}
         </span>
+        <!-- 动线评审高#1:实际环境上屏(precheck.envContext 回包已有、修前
+             只在混拼报错时可见)—— 发起前「按谁执行」的环境一腿可见 -->
+        <span v-if="precheckResult?.envContext" class="muted small rd-precheck-env"
+          data-testid="run-precheck-env"
+          title="本次预检实际解析到的执行环境(§8.5 标签快照)">
+          实际环境:#{{ precheckResult.envContext.environmentId }}({{ precheckResult.envContext.environmentSource }})
+        </span>
         <button
           v-if="precheckState !== 'checking'" type="button" class="ghost-btn rd-recheck"
           data-testid="run-precheck-retry" @click="runPrecheck(true); loadParticipants()"

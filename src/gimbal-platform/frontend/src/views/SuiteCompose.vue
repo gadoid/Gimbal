@@ -337,8 +337,11 @@ const guideOpen = ref(false)
 const preflightOpen = ref(false)
 const running = ref(false)
 const runScope = ref<{ only: string[] }>()
-/** 「← Suite」/「返回场景集」的落点:默认私有空间的 suites 模块页(运行时解析,
- *  解析不到回落项目列表) */
+/** 「← Suite」/「返回场景集」的落点:**项目优先**(动线评审中#4,修前恒
+ *  默认私有空间 —— 团队项目用户返回后落在私有空间,误以为场景集消失):
+ *  详情带 projectId(普通/私有空间都算归属)→ 归属项目的 suites 模块页;
+ *  没有(旧回包/解析失败)才落默认私有空间(运行时解析,解析不到回落
+ *  项目列表)。与 SuiteManage 的 suitesBackTo 同口径。 */
 const suitesListTo = ref('/projects')
 /** S8 收口:suite 所属普通项目(运行面板的凭证来源上下文) */
 const suiteProjectId = ref<number | null>(null)
@@ -486,6 +489,8 @@ function nodeIdExists(id: string): boolean {
 
 // ── 加载(/suites/:id/compose)───────────────────────────────────
 onMounted(async () => {
+  // 兜底先算(详情带归属项目时会被 applyDetail 覆盖 —— 项目优先,中#4);
+  // 新建对象没有归属,恒用私有空间落点。
   void privateSpaceModuleUrl('suites').then((to) => { suitesListTo.value = to })
   const routeId = routeSuiteId()
   if (routeId === null) {
@@ -528,6 +533,8 @@ function applyDetail(d: {
   suppressSave = true
   suiteId.value = d.suiteId
   suiteProjectId.value = d.projectId ?? null
+  // 返回落点项目优先(动线评审中#4):详情带归属即指到那个项目
+  if (d.projectId != null) suitesListTo.value = `/projects/${d.projectId}/suites`
   rev.value = d.rev
   isDraft.value = d.isDraft !== false
   name.value = d.name

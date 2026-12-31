@@ -1503,9 +1503,18 @@ function onDuplicate() {
   copyDialogOpen.value = true
 }
 
-/** 「返回场景库」的落点:默认私有空间的 scenarios 模块页(运行时解析,
- *  解析不到回落项目列表)。 */
+/** 「返回场景库」/删除完成的落点:**项目优先**(动线评审中#4,修前恒默认
+ *  私有空间 —— 团队项目用户返回后落在私有空间,误以为场景消失):场景
+ *  有归属项目(详情回包 projectId,普通/私有空间都算)→ 归属项目的
+ *  scenarios 模块页;新建态带 ?projectId= 深链 → 目标项目;无归属 →
+ *  默认私有空间(运行时解析,解析不到回落项目列表)。无权进那个项目时
+ *  路由自己会落 403/重定向,不在这里猜权限。 */
 async function goScenarioList(): Promise<void> {
+  const pid = workingProjectId.value
+  if (pid != null && (scenario.value != null || createProjectId.value != null)) {
+    await router.push(`/projects/${pid}/scenarios`)
+    return
+  }
   await router.push(await privateSpaceModuleUrl('scenarios'))
 }
 

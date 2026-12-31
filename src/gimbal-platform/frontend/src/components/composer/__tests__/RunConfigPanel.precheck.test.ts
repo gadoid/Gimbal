@@ -495,3 +495,22 @@ describe('RunConfigPanel · 未过的去处', () => {
     expect(stateText(w)).toContain('检查通过')
   })
 })
+
+/** 动线评审高#1(2026-12-31):实际环境上屏 —— precheck.envContext 回包
+ *  已有、修前只在混拼报错时可见;现在结论条直接点名。 */
+describe('RunConfigPanel · 结论条显示实际环境(envContext)', () => {
+  it('回包带 envContext:结论条出「实际环境:#id(source)」;没有则不出(不猜)', async () => {
+    precheckRunMock.mockResolvedValue([pass({
+      envContext: { environmentId: 3, environmentSource: 'project' },
+    })])
+    const { w } = mountPanel()
+    await flushPromises()
+    expect(w.get('[data-testid="run-precheck-env"]').text())
+      .toContain('实际环境:#3(project)')
+    precheckRunMock.mockResolvedValue([pass({ envContext: null })])
+    await w.get('[data-testid="run-precheck-retry"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="run-precheck-env"]').exists()).toBe(false)
+    w.unmount()
+  })
+})
