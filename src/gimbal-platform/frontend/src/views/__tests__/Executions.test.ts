@@ -411,7 +411,7 @@ describe('Executions.vue — 配方标签迁移(T13 残留面)', () => {
         runId: 'run-8',
         scenarioId: 'sc_demo',
         envId: 'env_dev',
-       
+        serviceBindings: { 'fin-service': { alias: 'qa1' } },
         injectedAuths: ['qa1'],
         prefix: 'T-1',
       },

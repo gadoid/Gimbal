@@ -217,20 +217,21 @@ describe('ScenarioSchemeStrip · 快捷运行(改造计划 S08)', () => {
     w2.unmount()
   })
 
-  it('旧兼容方案(带固定配置 / 组合 / 绑定)不套工作选择:保持它自己的条件(收敛稿 §3 第 3 条)', async () => {
+  it('批 2 后没有旧兼容方案:所有方案按工作选择发起(此前「旧兼容不套工作选择」的例外随 0086 退役)', async () => {
     const store = useProjectStore()
     store.setWorkingChoice(7, '5')
     vi.mocked(precheckRun).mockResolvedValue([pass()])
     vi.mocked(runScenario).mockResolvedValue({ runId: 'r1', executionId: 9 } as never)
-    const compat: SchemeV2 = { ...SCHEME }
-    const { w } = await mountStrip({ projectId: 7, schemes: [compat] })
+    const scheme: SchemeV2 = { ...SCHEME }
+    const { w } = await mountStrip({ projectId: 7, schemes: [scheme] })
     await vi.waitFor(() => expect(store.entryOf(7)?.state).toBe('ready'))
     await flushPromises()
     await w.find('[data-testid="card-run"]').trigger('click')
     await flushPromises()
-    // 请求不带选择键 = 后端按方案自己固定的那一套解析;工作选择的 5 不盖过它
-    expect(lastItem()).not.toHaveProperty('execConfigId')
-    expect(lastRequest()).not.toHaveProperty('execConfigId')
+    // 批 2(0086):方案不再自带固定 / 组合 / 绑定,请求恒带工作选择;
+    // 后端按显式选择解析,没有「方案自己的那一套」可回退
+    expect(lastItem()).toMatchObject({ execConfigId: 5 })
+    expect(lastRequest()).toMatchObject({ execConfigId: 5 })
     w.unmount()
   })
 })

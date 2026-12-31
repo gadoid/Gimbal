@@ -225,7 +225,7 @@ describe('CaseComposer — RunDialog v2 对接(阶段③)', () => {
     // 是原地 patch,不会重挂;重挂后的那次预检是测试环境的现象,不是产品的
     expect(precheckRun.mock.calls.some(([items]) => JSON.stringify(items) === JSON.stringify([{
       scenarioId: 'sc-demo', schemeId: 'rs-dft',
-     
+      serviceBindings: {},
       credentialSource: 'personal',
     }]))).toBe(true)
     expect(runScenario).toHaveBeenCalledTimes(1)

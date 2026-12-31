@@ -262,16 +262,16 @@ describe('RunConfigPanel · 新版交互契约(改造计划 S08)', () => {
     expect(w.find('[data-testid="run-input-changed"]').exists()).toBe(false)
   })
 
-  it('旧兼容方案(带固定配置 / 组合 / 绑定)不套工作选择的初值:按跟随用它自己的;在弹窗里改选仍是明确的动作;新方案照初值', async () => {
-    const compat: SchemeV2 = { ...PINNED, schemeId: 'rs-c', schemeUid: 'u-c' }
-    const { w } = mountPanel({ schemes: [DEFAULT_SCHEME, PINNED, compat], initialSchemeId: 'rs-c', initialExecChoice: '6' })
+  it('批 2 后没有旧兼容方案:所有方案照初值套工作选择(「保持自己条件」随 0086 退役);改选仍是明确的动作', async () => {
+    const scheme: SchemeV2 = { ...PINNED, schemeId: 'rs-c', schemeUid: 'u-c' }
+    const { w } = mountPanel({ schemes: [DEFAULT_SCHEME, PINNED, scheme], initialSchemeId: 'rs-c', initialExecChoice: '6' })
     await flushPromises()
-    expect(lastItem()).not.toHaveProperty('execConfigId')          // 跟随:方案固定了就用它自己固定的那一套
-    expect((w.get('[data-testid="run-exec-config"]').element as HTMLSelectElement).value).toBe('')
-    await w.get('[data-testid="run-exec-config"]').setValue('6')
+    expect(lastItem()).toMatchObject({ execConfigId: 6 })          // 初值照套(方案不再有「自己固定的那一套」)
+    expect((w.get('[data-testid="run-exec-config"]').element as HTMLSelectElement).value).toBe('6')
+    await w.get('[data-testid="run-exec-config"]').setValue('')
     await flushPromises()
-    expect(lastItem()).toMatchObject({ execConfigId: 6 })          // 用户改选照旧
-    // 新方案(无绑定):初值照套
+    expect(lastItem()).not.toHaveProperty('execConfigId')          // 用户改回跟随照旧
+    // 新方案同样照初值
     const fresh = mountPanel({ schemes: [DEFAULT_SCHEME, PINNED], initialSchemeId: 'rs-1', initialExecChoice: '6' })
     await flushPromises()
     expect(lastItem()).toMatchObject({ execConfigId: 6 })

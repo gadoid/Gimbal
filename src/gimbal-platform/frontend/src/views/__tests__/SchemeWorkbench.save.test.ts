@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import * as api from '@/api/scenario-composer'
 import type { SchemeV2 } from '@/api/scenario-composer'
@@ -145,8 +145,6 @@ describe('SchemeWorkbench 保存链路', () => {
 //    断言)───────────────────────────────────────────────────────────
 import { ApiError, httpStatusOf } from '@/api/httpError'
 import { toast } from '@/utils/toast'
-import * as execConfigs from '@/api/execConfigs'
-import type { ExecConfigRow } from '@/api/execConfigs'
 
 describe('SchemeWorkbench 保存 CAS 冲突', () => {
   async function mountWb() {

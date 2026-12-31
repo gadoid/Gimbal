@@ -357,11 +357,13 @@ describe('RunConfigPanel · 参与者一节', () => {
     expect(dialog.props('participantOverrides')).toEqual([{ key: 'maker', service: SVC, identity: 'qa-temp' }])
   })
 
-  it('选的是自建方案:调整同样进预览、预检与确认载荷(两条方案路径都带)', async () => {
+  it('选的是自建方案:调整同样进预览、预检与确认载荷(两条方案路径都带;批 2 后预览透传右栏改绑,方案不再自带绑定)', async () => {
     const { w } = mountPanel({ schemes: [DEFAULT_SCHEME, CUSTOM], initialSchemeId: 'rs-1' })
     await flushPromises()
     expect(lastPreview().schemeId).toBe('rs-1')
-    expect(lastPreview().serviceBindings).toEqual({ [SVC]: { alias: 'qa-other' } })
+    // 批 2(0086):方案不再自带 serviceBindings —— 预览透传右栏显式改绑的
+    // 那一份;没改过 = 空对象(此前透传方案自带的 qa-other)
+    expect(lastPreview().serviceBindings).toEqual({})
     await click(`[data-testid="run-participant-fill-${MAKER}"]`)
     await click('[data-testid="pad-pick-qa-temp"]')
     await click('[data-testid="pad-apply"]')

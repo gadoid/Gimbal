@@ -659,7 +659,7 @@ describe('ProjectScenariosTab · 方案卡快捷运行先预检(第三步第二�
     expect(toasts().some((t) => t.includes('已发起执行 run-1'))).toBe(true)
   })
 
-  it('固定了执行配置的方案:卡头出「固定 · 某某」,名字取本人个人配置 + 本项目的项目配置', async () => {
+  it('批 2 后方案不再固定执行配置:卡头不出「固定」徽章(0086 随方案固定列退役)', async () => {
     vi.spyOn(execConfigsApi, 'listExecConfigs').mockResolvedValue(
       [{ id: 5, name: '我的 SIT', isDefault: false, revision: 0, systems: [] }] as never)
     vi.spyOn(execConfigsApi, 'listProjectExecConfigs').mockResolvedValue(
@@ -675,10 +675,9 @@ describe('ProjectScenariosTab · 方案卡快捷运行先预检(第三步第二�
     await flushPromises()
     await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
     await flushPromises()
-    // 项目 id 随行传给方案面板 → 名字取本项目的项目配置
+    // 项目 id 随行传给方案面板(名字清单照旧给,卡上不再有固定标识可挂)
     expect(execConfigsApi.listProjectExecConfigs).toHaveBeenCalledWith(7)
-    const pins = w.findAll('[data-testid="scheme-card-pin"]')
-    expect(pins.map((p) => p.text())).toEqual(['固定 · 压测'])
+    expect(w.findAll('[data-testid="scheme-card-pin"]').length).toBe(0)
   })
 
   it('列表加载、展开面板时不预检(点 ▶ 才预检)', async () => {

@@ -413,16 +413,17 @@ describe('RunConfigPanel · 未过的去处', () => {
     expect(w.emitted('confirm')).toBeUndefined()
   })
 
-  it('方案固定的那一行不可用:专用行,去处含「跟随项目默认」', async () => {
+  it('批 2 后没有「方案固定」:配置不可用走「项目默认」专用行,出处说「显式选一套」(方案固定行随 0086 退役)', async () => {
     precheckRunMock.mockResolvedValue([pass({
       schemeValid: false,
-      execConfigError: { code: 'exec_config_not_found', message: '方案固定的执行配置不可用(已不存在,或当前执行人无权使用)' },
+      execConfigError: { code: 'exec_config_not_found', message: '执行配置不可用(已不存在,或当前执行人无权使用)' },
     })])
     const { w } = mountPanel({ initialSchemeId: 'rs-1' })
     await flushPromises()
     const text = w.get('[data-testid="run-exec-config-error"]').text()
-    expect(text).toContain('方案固定的执行配置不可用')
-    expect(text).toContain('跟随项目默认')
+    // 跟随项目默认 → 报「项目默认执行配置不可用」,去处 = 显式选一套
+    expect(text).toContain('项目默认执行配置不可用')
+    expect(text).toContain('显式选一套')
     expect(stateText(w)).toContain('检查未过')
   })
 
