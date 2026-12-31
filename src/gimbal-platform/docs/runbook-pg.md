@@ -105,6 +105,42 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-31 22:4x～23:0x — 本机三服务 + 原地升级 0085→0086(0086 剥列;Plate 重启:Plate 源码零变化;后端全量在部署前跑的;
+  本机 Windows 开发机部署轮,非 :8188 部署契约)**
+  (Windows 开发机会话,用户指示「提交 推送,然后以这个版本在本地部署,平台前后端和 Plate 服务,注意数据库有变更」。目标即本机三服务;共享开发机 :8188
+  没碰(仍停 `51217b25`,批 0～3 均未上 :8188)。**版本**:本地即部署目标 —— 先把批 3(遗留红测收口)提交推送为 `5ffa18b5`,工作树即部署树,无拉取步。
+  **开工现状**:Docker 引擎与三服务全不在(冷起);`docker desktop start` → `docker start gimbal-pg`(容器重启策略 `no`),PG 16.15 崩溃恢复后
+  22:43:33 ready(0 FATAL/PANIC/ERROR)。**本批有迁移 0086**(与前几轮零迁移不同):`composer_run_schemes` 剥 `account_combo_id`/`exec_config_id`
+  两列 + FK/索引,payload 去 `serviceBindings` 键 —— 升级前四道前置:①live 版本 = 0085、55 表、在途执行 0、`execution_jobs` 排队/运行 0、非 public
+  schema 0;②**非零绑定防护**(迁移内建的防护查询原样手工核对):80 个方案中 `account_combo_id`/`exec_config_id` 非空 0 个,`payload->>'serviceBindings'`
+  非空集 0 个(80 个全是 `{}` 空集 —— 与批 2 立项时「全 ready、零三类绑定」的核对一致,防护条件满足);③全 55 表 `n_live_tup` 存档;④**备份**
+  `app-pg-20261231-2149-pre0086.dump`(331K,容器内 pg_dump -F c → docker cp 出树;`pg_restore --list` 55 个 TABLE DATA 与 live 对账无缺;
+  **恢复演练**:createdb `gimbal_restore_drill` → pg_restore → 版本 0085/55 表/80 方案逐项核对 → dropdb,备份实证可恢复)。**部署前门槛**(全部在
+  干净树 `5ffa18b5` 上):契约三道全绿(gen_api_contract check / gen_frontend_contract --check / check_api_doc 325 端点)+ ruff 基线门
+  **2777/2777 持平**(ruff 0.17.0;本机 ruff 原是 0.16.10 与基线不可比,pip 升到 0.17.0 对齐,仓库零改动)+ 迁移漂移门
+  (`check_migration_drift.py`,psql 垫片同前几轮)**差异 0、白名单 0、拦截 0**(0079 快照 → head 0086 全链,含 0086 的执行验证)+ 后端全量 ——
+  一次性库 `gimbal_dep_20261231`(建 → 跑 → 删;`DATABASE_URL`/`TEST_DATABASE_URL` 显式指过去,`Settings()` 自证解析库名):`test_migrations.py`
+  串行 **26 过**(较上轮 25 多 1 = 0086 新用例)+ 并行 `-n auto` **4918 过 / 3 跳过 / 0 败**(10:27;1 条跳过是「真实 Plate 不可达」,Plate 起后
+  在 `gimbal_test` 上单独补跑 **1 过**,合计 **4919 过 / 2 跳过**,与批 2 入库数字逐数相同)+ 前端三门:vue-tsc 0 / eslint 0 / vitest 全量
+  **324 文件 3992 过 + 3 跳过**(3995 例;含批 3 翻正的 9 处红测)。一次性库与演练库已删(`gimbal%` 只剩 `gimbal`、`gimbal_test`)。
+  **升级**(三服务未起、零在途连接):backend 目录 `python -m alembic -c alembic.ini upgrade head` —— 0085→0086 一笔过,无输出异常。
+  **升级后核对**:版本 = `0086_drop_scheme_legacy_bindings`;`composer_run_schemes` 15→**13 列**(两列已剥)、**80 行无损**、payload 含
+  `serviceBindings`/`accountComboId`/`execConfigId` 残留 0 行、55 表不变;ANALYZE 后全表 `n_live_tup` 与升级前存档逐表相同(初比时 `n_live_tup`
+  全 0 是陈旧统计的假差异,ANALYZE 刷新后即一致 —— 顺手留档这个坑)。**起服**:22:5x `restart-services.ps1` 起三服务,`8000`/`18890`/`5173`
+  全 LISTENING。**冒烟**:后端 `/api/health` 200(database/execWorkers/cancelWorker 全 true);Plate `/healthz` 200(`m2_pool` pooled、
+  **`git_head` 实时读出 `5ffa18b5`** —— 正是本轮版本);vite `/login`/`/runner`/`/admin/authz` 200,代理下 `/api/health` 与 `/plate/healthz`
+  均 200;未登录 401 在位(`/api/auth/me`、`/api/executions`、`/api/service-aliases`、`/api/projects/7/exec-configs`、
+  `GET /api/scenarios/sc-demo/run-schemes`);三服务日志 0 ERROR/0 Traceback(后端 `Application startup complete`,plate-err 只有启动信息,
+  vite-err 0 字节);live `/openapi.json` 与契约快照 **full JSON 逐项相等**(254 路径/325 方法/schema 全同)。后端到 Plate 调用链:一次性进程里
+  `catalog_service_rows` 3 行(fin-service 23 / jira 2 / platform-service 151)、`plate_endpoints_light` 176 条。两个只读审计:
+  `audit_stale_exec_config_bindings` 失效绑定 0、`audit_cross_env_subscriptions` 跨环境 0(`audit_scheme_writes` 本机日志不带时间戳,
+  对不了账,同前几轮)。**回滚**:代码 `git checkout 2e7da37d`(或更早)+ 库二选一 —— ①dump 重放(升级前全量备份,实证可恢复);②
+  `alembic downgrade 0085`(0086 downgrade 对称:回列、回 FK/索引、payload 键不回填 —— 键本就是空集,无信息损失)+ `restart-services.ps1`。
+  注意**回代码不回库**会起不来:代码停在 0085 之前的话 `current != head` 拒启动。**没跑/没做**:登录后的页面没在浏览器里走(没有测试账号,
+  不往库里建数据);真实浏览器走查仍留 S15 联合验收。共享开发机 :8188 仍停 `51217b25`(库 0085),批 0～3 上 :8188 时按 §3.209 部署提示
+  (换用行为公告 + slotMap 观察)与本轮同款四道前置。本记录留在工作树、未提交(用户这一轮只指示了提交推送与部署;批 3 提交 `5ffa18b5`
+  在记录之前,不含本记录)。
+
 - **2026-12-31 10:2x — 拉取 `51217b25` 换包(零迁移;库仍在 0085;Plate 未动:Plate 源码零变化;同日第二轮)**
   (共享开发机 `test-dev-server` / :8188,用户指示「拉最新实现,再重新部署」。部署树工作树里有上一轮(09:4x)留在树上的四笔修欠账改动 + runbook 记录
   —— 先 `git stash` 存起,`git pull --ff-only` 快进 **1 笔、21 个文件**(新增 0、改 21、删 0)到远端头 `51217b25`,再 `git stash pop` 原样恢复
