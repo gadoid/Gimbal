@@ -232,9 +232,9 @@ async def resolve_subscription_context(
 
     * 执行配置:订阅显式绑定 > 方案固定(Q04,D1)> 模板所属项目的默认行
       (``config_project_id`` = 模板项目,use 面 fail-closed;注册面还没有
-      模板行,给模板将落入的项目)。未显式
-      时解析到的默认行按绑定行算(``default_as_bound``):旧换用照常生效,
-      是 0072 起的既有口径;
+      模板行,给模板将落入的项目)。未显式时解析到的默认行按绑定行算
+      (批 1 起对**所有**入口无条件生效,不再要 default_as_bound ——
+      0072 起的订阅既有口径从「专属开关」变成了全局规则);
     * 绑定底 = 方案的生效绑定(组合垫底;``bindings`` 由调用方装载后给 ——
       六个面都已经有这一份,不在这里取数据集首行);
     * 换算表 = 旧换用 ∪ 参与者映射(声明名 → 最终身份):圈定、令牌范围、
@@ -249,7 +249,7 @@ async def resolve_subscription_context(
             db, user_id=holder_id, scenario_payload=scen.payload,
             project_id=scen.project_id, scheme=scheme,
             base_bindings=bindings, exec_config_id=exec_config_id,
-            exec_choice_project_id=config_project_id, default_as_bound=True)
+            exec_choice_project_id=config_project_id)
     except CONTEXT_ERRORS as e:
         exec_cfg = None
         if not isinstance(e, ExecConfigNotFound) and holder_id is not None:

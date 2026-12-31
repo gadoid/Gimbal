@@ -628,10 +628,11 @@ class RunRequest(BaseModel):
     # 预检解析的执行配置与账户组合版本。缺省兼容旧客户端。
     expected_resource_version: str | None = Field(
         default=None, alias="expectedResourceVersion", max_length=128)
-    # 改造计划 S05(2026-12-29 用户裁决 ①):新版交互契约标记。"v2" = 未显式
-    # 选定执行配置时,解析到的项目默认行按显式语义换用(来源仍报
-    # project_default)—— 与显式选同一行同一个结论;不带 = 旧规则(默认行
-    # 不自动换用),旧客户端 / 令牌 / 场景集 / 图单元不变。与 execConfigMode
+    # 改造计划 S05(2026-12-29 用户裁决 ①;剥离兼容层批 1,2026-12-31
+    # 口径更新):新版交互契约标记。批 1 起换用语义已统一 —— 未显式选定
+    # 时解析到的项目默认行对所有入口都按显式语义换用(来源仍报
+    # project_default),不再随本标记分叉;本标记现在只启用**预检证据链**
+    # (场景版本 + 输入凭据 + 409 precheck_input_changed)。与 execConfigMode
     # 并用不冲突。只配库场景的发起:令牌面禁带(_INBOUND_FORBIDDEN),
     # 临时调用 / 编排图携带 422 exec_config_invalid(入口给)。
     exec_config_contract: Literal["v2"] | None = Field(

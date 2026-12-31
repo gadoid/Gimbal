@@ -140,9 +140,9 @@ async def test_scenario_options_carry_the_project_id(client, plate_mock: PlateMo
 async def test_closed_v2_is_rejected_on_all_four_faces(
         client, plate_mock: PlateMock, monkeypatch):  # noqa: F811 — 形参沿用夹具名
     """本项目 v2 没开:取数 / 预检 / 生效预览 / 发起带标记都 403 点名
-    contract_v2;同一场景不带标记照旧(旧规则:跟随时 X、环境 1,不换用);把项目
-    加进清单后同一个 v2 请求跟随时换用成 Y(环境 2)—— 开关是按项目的,不是
-    改语义。"""
+        contract_v2;同一场景不带标记照旧可跑(批 1 起不带标记也换用成 Y
+        —— 换用语义已统一,闸只管 v2 的证据链请求面);把项目加进清单后
+        同一个 v2 请求照常 —— 开关是按项目的,不是改语义。"""
     plate_mock.behaviour = "echo"
     sc = await _scene(client, "s15closed")
     await _default_row(sc["pid"], sc)
@@ -164,10 +164,12 @@ async def test_closed_v2_is_rejected_on_all_four_faces(
     assert status == 403 and body["entry"] == "contract_v2"
 
     legacy = await _precheck(client, sc)
+    # 批 1(统一换用语义):不带标记也换用(环境 2 / Y),「由谁定」仍
+    # project_default —— 入口闸只管 v2 请求面(证据链),不再分管换用
     assert (legacy["envContext"]["environmentId"], legacy["execConfigSource"]) == (
-        sc["e1"], "project_default")
+        sc["e2"], "project_default")
     assert await _query(client, sc["h"], sc["sid"]) == (200, None)
-    assert calls[-1]["alias"] == sc["x"]           # 旧规则:跟随时 X
+    assert calls[-1]["alias"] == sc["y"]           # 批 1:跟随时换用成 Y(与显式同)
 
     _lists(monkeypatch, v2=str(sc["pid"]), batch="*")
     follow = await _precheck(client, sc, **V2)

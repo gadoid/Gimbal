@@ -3,11 +3,13 @@
  * 的开关与请求片段。
  *
  * 后端已就位:四个请求面(取数 / 预检 / 生效预览 / 发起)收
- * `execConfigContract = "v2"` —— 跟随项目默认时解析到的默认行按显式语义
- * 换用(来源仍是 project_default);v2 预检另签发无状态的输入凭据
- * (inputCredential)并回传实际读取的场景版本(scenarioRevision);v2 发起必带
- * expectedScenarioRevision + inputCredential,派发段按实际派发输入逐项复核,
- * 变了 409 precheck_input_changed。不带标记 = 旧规则(旧客户端 / 令牌 / 场景集)。
+ * `execConfigContract = "v2"`。剥离兼容层批 1(2026-12-31)起换用语义已
+ * 统一 —— 未显式选定时的默认行对所有入口都按显式语义换用(来源仍是
+ * project_default),不再随标记分叉;本标记现在启用的是**预检证据链**:
+ * v2 预检签发无状态的输入凭据(inputCredential)并回传实际读取的场景版本
+ * (scenarioRevision);v2 发起必带 expectedScenarioRevision + inputCredential,
+ * 派发段按实际派发输入逐项复核,变了 409 precheck_input_changed。
+ * 不带标记 = 无证据链(换用不再有差异)。
  *
  * **开关按项目(改造计划 S15;台账 §3.206)**:三个新入口 —— 新工作选择(v2)、
  * 同场景多方案的批量发起、新方案编辑 —— 各自一张「已开放的项目」清单,在后端

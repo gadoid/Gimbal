@@ -169,7 +169,9 @@ async def test_explicit_entry_requires_versioned_new_scheme_and_v2(client, plate
     assert follow["execConfigSource"] == "project_default"
     assert explicit["execConfigSource"] == "project"
     assert follow["envContext"]["environmentId"] == explicit["envContext"]["environmentId"] == sc["e2"]
-    assert legacy["envContext"]["environmentId"] == sc["e1"]
+    # 批 1(统一换用):不带 v2 标记的旧形态请求跟随时也换用(环境与
+    # 显式同)—— 证据链(版本对/凭据)仍是 v2 专属,上面 422 三条钉着
+    assert legacy["envContext"]["environmentId"] == sc["e2"]
     assert (await client.delete(f"{path}/{scheme['schemeId']}", headers=h)).is_success
     replacement = await _create(client, h, sid, "new")
     assert replacement["schemeId"] == scheme["schemeId"]

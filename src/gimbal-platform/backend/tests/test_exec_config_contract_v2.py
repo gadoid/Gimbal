@@ -172,16 +172,18 @@ def _claims(token: str) -> dict:
 
 async def test_v2_follow_applies_the_default_row_swap_on_all_four_faces(
         client, plate_mock: PlateMock, monkeypatch):  # noqa: F811 — 形参沿用夹具名
-    """同一默认行带 X → Y 的换用:旧调用跟随时不换用(X、环境 1);v2 跟随时
-    换用(Y、环境 2),来源仍是 project_default;v2 显式选同一行结论相同、来源
-    project。取数、预检、生效预览、发起四面同一个答案。"""
+    """同一默认行带 X → Y 的换用(批 1 统一口径):跟随与显式对同一行跑出
+    同一个答案(Y、环境 2),来源分别报 project_default / project;v2 标记
+    只差证据链(不带 = 不签发 inputCredential)。取数、预检、生效预览、
+    发起四面同一个答案。"""
     plate_mock.behaviour = "echo"
     sc = await _scene(client, "s05swap")
     row = await _default_row(sc["pid"], sc)
 
+    # 批 1:不带标记也换用(与显式同答案)—— 换用语义不再随标记分叉
     legacy = await _precheck(client, sc)
     assert (legacy["envContext"]["environmentId"], legacy["execConfigSource"]) == (
-        sc["e1"], "project_default")
+        sc["e2"], "project_default")
     follow = await _precheck(client, sc, **V2)
     assert (follow["envContext"]["environmentId"], follow["execConfigSource"]) == (
         sc["e2"], "project_default")
@@ -193,15 +195,16 @@ async def test_v2_follow_applies_the_default_row_swap_on_all_four_faces(
     calls = _capture(monkeypatch)
     assert await _query(client, sc["h"], sc["sid"], **V2) == (200, None)
     assert calls[-1]["alias"] == sc["y"]
+    # 批 1:不带标记取数同样换用(最终身份 Y)
     assert await _query(client, sc["h"], sc["sid"]) == (200, None)
-    assert calls[-1]["alias"] == sc["x"]
+    assert calls[-1]["alias"] == sc["y"]
 
     r = await _preview(client, sc, **V2)
     assert r.status_code == 200, r.text
     assert {v["username"] for v in r.json()["auths"].values()} == {sc["y"]}
     r = await _preview(client, sc)
     assert r.status_code == 200, r.text
-    assert {v["username"] for v in r.json()["auths"].values()} == {sc["x"]}
+    assert {v["username"] for v in r.json()["auths"].values()} == {sc["y"]}
 
     ev = await _precheck(client, sc, **V2)
     status, body, cases = await _launch(
@@ -212,13 +215,14 @@ async def test_v2_follow_applies_the_default_row_swap_on_all_four_faces(
     assert (await _last_cfg())["execConfigSource"] == "project_default"
     status, body, cases = await _launch(client, sc, monkeypatch)
     assert status == 201, body
-    assert _launched_user(cases) == sc["x"]
+    assert _launched_user(cases) == sc["y"]     # 批 1:不带标记也换用
 
 
 async def test_v2_admin_switching_default_moves_followers_not_explicit(
         client, plate_mock: PlateMock):  # noqa: F811
     """管理员把默认从「换用的北京」切成「不换用的上海」:跟随者(v2、不选)
-    下一次解析就是上海;显式选北京的仍是北京;旧调用跟谁都不换用。"""
+    下一次解析就是上海;显式选北京的仍是北京。批 1 起跟随与显式的换用
+    语义相同 —— 差异只来自「默认行换了哪一行」,不再来自「跟不跟随」。"""
     sc = await _scene(client, "s05switch")
     beijing = await _default_row(sc["pid"], sc)
     assert (await _precheck(client, sc, **V2))["envContext"]["environmentId"] == sc["e2"]

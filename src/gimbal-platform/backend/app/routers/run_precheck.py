@@ -107,11 +107,12 @@ class PrecheckItem(BaseModel):
     # 规则)。与 execConfigId 同发 422 exec_config_invalid。
     exec_config_mode: Literal["project_default"] | None = Field(
         default=None, alias="execConfigMode")
-    # 改造计划 S05(2026-12-29 用户裁决 ①):新版交互契约标记。"v2" = 不显式
-    # 选定时解析到的项目默认行按显式语义换用(来源仍报 project_default),
-    # 与发起、取数、生效预览同一份解析;并另签发本次输入凭据
-    # (``inputCredential``)。不带 = 旧规则、不签发。令牌面不得携带(与
-    # serviceBindings / credentialSource 同码 422)。
+    # 改造计划 S05(2026-12-29 用户裁决 ①;批 1 口径更新,2026-12-31):
+    # 新版交互契约标记。批 1 起换用语义对所有入口统一(默认行一律按显式
+    # 语义换用),本标记现在启用的是**预检证据链**:场景版本
+    # (``scenarioRevision``)与输入凭据(``inputCredential``)的签发与
+    # 复核,以及 v2 发起缺证据 422。不带 = 无证据链(换用不再有差异)。
+    # 令牌面不得携带(与 serviceBindings / credentialSource 同码 422)。
     exec_config_contract: Literal["v2"] | None = Field(
         default=None, alias="execConfigContract")
     # 2026-12-15 第二轮评审 P1-03:右栏的临时换绑与凭证来源随预检下发,

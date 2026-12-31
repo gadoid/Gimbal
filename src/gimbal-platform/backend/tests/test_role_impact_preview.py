@@ -39,7 +39,7 @@ async def _mk_project_with_holders(client):
     在普通项目上无成员关系不可见)+ 被操作者 victim(admin,持令牌与订阅)。
     victim 是第二 admin,root 自身仍在,不触末位约束。"""
     root = await role_headers(client, "imp_root")
-    victim = await role_headers(client, "imp_victim")
+    await role_headers(client, "imp_victim")     # 建号(登录头本测试不用)
     victim_uid = await _uid("imp_victim")
     pid = await mk_normal_project("imp-proj", {
         "imp_root": PROJ_ROLE, "imp_victim": PROJ_ROLE})
@@ -103,7 +103,7 @@ async def test_role_impact_lists_tokens_and_subscriptions(client, action):
 
 async def test_role_impact_requires_member_manage(client):
     """member.manage 之外(普通成员)读预览 → 403;只提示操作者有权知道的。"""
-    root, victim_uid, pid, _, _ = await _mk_project_with_holders(client)
+    _root, victim_uid, pid, _, _ = await _mk_project_with_holders(client)
     member = await role_headers(client, "imp_member")
     from app.models.project import ProjectMember
     from app.models.user import User
@@ -121,7 +121,7 @@ async def test_role_impact_requires_member_manage(client):
 async def test_role_impact_empty_for_unaffected_member(client):
     """不持令牌、无订阅的成员:清单为空(不误报、不渲染空弹窗)。"""
     root = await role_headers(client, "imp2_root")
-    plain = await role_headers(client, "imp2_plain")
+    await role_headers(client, "imp2_plain")     # 建号(登录头本测试不用)
     plain_uid = await _uid("imp2_plain")
     pid = await mk_normal_project("imp2-proj", {
         "imp2_root": PROJ_ROLE, "imp2_plain": "member"})

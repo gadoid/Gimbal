@@ -111,6 +111,10 @@ _ALLOWLIST: dict[str, int] = {
 # 存量冻结(2026-11-16 registry 重构后重扫,88 条;分类见模块注释 ——
 #  AuthSession→AuthAccount 系同域改名,个人凭证数据类不变)
     'routers/access_tokens.py:.where(AuthAccount.owner_id == holder)': 1,
+    # 动线评审高#2(台账 §3.208):角色影响预览点名「该成员名下将暂停的
+    # idle 订阅」—— holder_id 是订阅持有人维度,不是对象属主判定;集合
+    # 与写侧 pause_subscriptions_of_deactivated 同一谓词,预览只读
+    'routers/projects.py:IntegrationSubscription.holder_id == member_user_id,': 1,
     'routers/activity.py:.where(Execution.owner_id == user.id)': 1,
     # UPC §11.2(2026-11-27):exec_config.use 面的属主语义 —— 私有空间项目
     # 配置写/用面 = 属主(项目_access 三件套的对象级用例,谓词单源仍归

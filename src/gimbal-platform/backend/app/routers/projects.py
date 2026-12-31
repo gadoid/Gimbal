@@ -1490,7 +1490,7 @@ async def get_role_impact(
     权限同写面 member.manage(只提示操作者有权知道的明细);紧急移除仍可
     直接执行,预览不是闸。查询集与写侧同源(见 RoleImpactOut 文档串)。
     """
-    proj = await require_project(
+    await require_project(
         db, user, project_id, "member.manage",
         closed=_no_members("私有/公共项目无成员概念,没有角色影响可看"))
     m = (await db.execute(select(ProjectMember).where(

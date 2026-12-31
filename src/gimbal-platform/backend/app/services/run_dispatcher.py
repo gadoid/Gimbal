@@ -1102,19 +1102,25 @@ async def dispatch_target(
             extra={"participants": list(_ctx.participant_gaps)})
 
     # 执行配置分层②(§11.2 单选)与 ④ 重跑快照 → _resolve_dispatch_exec_cfg
-    _req_exec_id, _exec_cfg = await _resolve_dispatch_exec_cfg(
+    _req_exec_id, _exec_cfg, _cfg_lifted = await _resolve_dispatch_exec_cfg(
         db, user_id, req, target=target, token=token, exec_replay=exec_replay,
         scen_project_id=_scen_project_id, ctx=_ctx)
     # Q04:生效配置由谁定(scheme / personal / project / project_default)。
-    # 有上下文的路径直接取;没有上下文、却装载了配置行的只有一种情形 ——
+    # 有上下文的路径直接取;没有上下文、却装载了配置行的只有两种情形 ——
     # 临时调用显式选了发起主体本人的个人行(它没有默认层,片 C 起它的执行
-    # 上下文快照同样记来源)—— 按同一条推导记 personal。回放 / graph /
-    # 没选配置的路径仍为 None:快照与 config_json 都不带这个键。
+    # 上下文快照同样记来源)按同一条推导记 personal;项目令牌未显式取到
+    # 默认行(批 1:换用按显式语义算,「由谁定」仍报 project_default)。
+    # 回放 / graph / 没选配置的路径仍为 None:快照与 config_json 都不带
+    # 这个键。**先算 source 再抬显式**(explicit 会被换成 True,source
+    # 的推导吃原值)。
     if _ctx is not None:
         _exec_source = _ctx.exec_config_source
     elif _exec_cfg is not None:
         from .execution_context import exec_source_of
-        _exec_source = exec_source_of(_exec_cfg)
+        # 批 1 抬显式(_cfg_lifted)只改换用语义,「由谁定」按原值:
+        # 未显式取到的默认行仍报 project_default
+        _exec_source = ("project_default" if _cfg_lifted
+                        else exec_source_of(_exec_cfg))
     else:
         _exec_source = None
 
@@ -1513,21 +1519,25 @@ async def _resolve_dispatch_exec_cfg(
       显式 > 项目默认 > None,与库场景同一口径(load_choice 单源;项目
       默认行同样过 use 面,fail-closed);负责人本人的个人行同样 404
       (库场景面自 5-1 收紧起同一条规则,在 resolve_effective_context 判)。
-      项目默认行不自动换用,但它的圈定集与 carry 照吃(圈定在取用门判)。
+      项目默认行的圈定集与 carry 照吃(圈定在取用门判;批 1:换用也对
+      未显式生效,与 resolve_effective_context 统一口径)。
 
     解析失败(不存在/归属错误/无 use 权限)一律拒:手动 404,令牌与
     编排调用按 ``exec_config_not_found`` 失败,不降级。
     ④ 分层:``exec_replay``(重跑)传入终值快照 —— 不回查配置行、
-    不走解析(§7:配置后改不影响历史执行)。返回 (req_exec_id, exec_cfg)。
+    不走解析(§7:配置后改不影响历史执行)。返回 (req_exec_id, exec_cfg,
+    explicit_lifted):``explicit_lifted`` = 批 1 项目令牌未显式取默认行时
+    把换用语义按显式算(与 resolve_effective_context 统一口径),「由谁定」
+    仍报 project_default —— 调用方先按原值记 source,再消费抬显式的配置。
     ``ctx`` 在场(新鲜发起的库场景路径)= 直接取上下文里的那份(已含
     Q04 的优先级:请求显式 > 方案固定 > 项目默认,``ctx.exec_config_id``
     = 生效的显式行 id,方案固定时即固定的那一行)。
     """
     if ctx is not None:
-        return ctx.exec_config_id, ctx.exec_cfg
+        return ctx.exec_config_id, ctx.exec_cfg, False
     _req_exec_id = getattr(req, "exec_config_id", None)
     if (exec_replay or None) is not None:
-        return exec_replay.get("execConfigId") or None, None
+        return exec_replay.get("execConfigId") or None, None, False
     _graph = getattr(req, "graph", None)
     if _req_exec_id is not None and _graph is not None:
         raise Conflict(
@@ -1537,7 +1547,7 @@ async def _resolve_dispatch_exec_cfg(
     if _graph is not None:
         # 单元级默认在 materialize_graph 内逐单元解析(项目 = 各单元
         # 场景所属项目),顶层无单选
-        return None, None
+        return None, None, False
     from .exec_config import ExecConfigNotFound, load_choice
     _tok_pid = (token.project_id
                 if token is not None and getattr(token, "kind", None) == "project"
@@ -1545,9 +1555,11 @@ async def _resolve_dispatch_exec_cfg(
     if target.source_type == "ad_hoc":
         # 临时调用:个人令牌无项目(显式只能选发起主体本人的个人行,
         # load_choice 对 project_id=None 的项目行显式选择即拒),没有默认层;
-        # 项目令牌按令牌所属项目解析(显式行 > 项目默认行)
+        # 项目令牌按令牌所属项目解析(显式行 > 项目默认行 —— 批 1 起未
+        # 显式也取默认行并应用换用,与路由层 adhoc_run._exec_slot_map 同
+        # 一口径:默认行按显式语义算,否则范围比对两份表对不上)
         if _req_exec_id is None and _tok_pid is None:
-            return None, None
+            return None, None, False
         try:
             _adhoc_cfg = await load_choice(
                 db, user_id, _tok_pid, _req_exec_id)
@@ -1560,14 +1572,18 @@ async def _resolve_dispatch_exec_cfg(
             raise NotFound(
                 "exec_config_not_found",
                 f"exec config not found: {_req_exec_id}") from None
-        return _req_exec_id, _adhoc_cfg
+        _lifted = _req_exec_id is None and _adhoc_cfg is not None
+        if _lifted:
+            from dataclasses import replace as _dc_replace
+            _adhoc_cfg = _dc_replace(_adhoc_cfg, explicit=True)
+        return _req_exec_id, _adhoc_cfg, _lifted
     # scenario(JWT / 个人 Token / 项目 Token):目标项目 = 场景所属
     # 项目;项目 Token 显式只认令牌所属项目(与场景项目同区,区锁上游
     # 已保证,此处钉死口径)
     _proj = _tok_pid if _tok_pid is not None else scen_project_id
     try:
         return _req_exec_id, await load_choice(
-            db, user_id, _proj, _req_exec_id)
+            db, user_id, _proj, _req_exec_id), False
     except ExecConfigNotFound as e:
         raise NotFound("exec_config_not_found", str(e)) from None
 
@@ -1881,7 +1897,7 @@ async def _resolve_slot_and_circled(db: AsyncSession, *, steps: list,
     """S5 失败即中止:注入清单在执行人池解不到账户 → 整单拒发(否则
     告警继续、执行期步骤级报错;预检口径与执行对齐)。取用裁决与
     注入/预览同一份(pick_bindings)。分层②:显式选定配置的绑定把
-    取用条目换掉(注入标签不变;仅显式选定参与,默认行不自动换用)。
+    取用条目换掉(注入标签不变;批 1:默认行也按显式语义参与)。
     决策 1 圈定即承诺(阶段 1):生效配置行(显式选定 > 本人默认;令牌/
     graph/adhoc 不吃配置,天然不圈)非空圈定集 = 白名单生效;重跑按
     首发快照照查(§7 配置后改不影响历史执行)。比对在 precheck_hard_gate

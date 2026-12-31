@@ -523,7 +523,6 @@ async def resolve_effective_context(
     load_exec_config: bool = True,
     exec_cache: ExecChoiceCache | None = None,
     participant_overrides: list[dict] | None = None,
-    default_as_bound: bool = False,
     exec_choice_sink: list | None = None,
     project_token: bool = False,
     exec_config_contract: str | None = None,
@@ -565,17 +564,18 @@ async def resolve_effective_context(
     JWT 手动发起 / 预检 / 生效预览与**令牌面**(标准 / RAW;第五步 5-1 Q06
     起,此前令牌面禁带)给;临时调用与编排图入口处拒,编排图逐单元取各自
     执行配置的映射。
-    ``default_as_bound`` = 未显式选定时解析到的项目默认行按「显式」语义
-    (旧换用照常生效)—— 集成订阅用:订阅按同意指纹绑定了这一行的投影与
-    版本,与显式绑定是同一件事(0072 起的既有口径,台账 §3.159 接入时
-    保住);其余面 False(默认行不自动换用)。圈定与 carry 不看这个开关,
-    显式与默认行本来就都吃。
+    (剥离兼容层批 1,2026-12-31 用户拍板「旧入口统一按新规则」:
+    ``default_as_bound`` 参数退役 —— 未显式选定时解析到的项目默认行
+    **无条件**按显式语义换用,「由谁定」仍报 ``project_default``。
+    此前的分叉(集成 default_as_bound / 界面 v2 标记各自抬显式)已收拢
+    成统一规则:同一配置只有一个身份答案。)
     ``exec_config_contract``(改造计划 S05,2026-12-29 用户裁决 ①):新版交互
-    契约标记 ``"v2"``(:data:`CONTRACT_V2`)—— 未显式选定时解析到的项目默认行
-    同样按显式语义换用,「由谁定」仍是 project_default;与 ``default_as_bound``
-    同一个效果、两个来源:那个是集成订阅的既有口径,这个是界面自己带的标记。
-    四个请求面(取数 / 预检 / 生效预览 / 派发)按请求原样给;令牌面 / 集成面 /
-    场景集不带 = 旧规则。取值合法性在入参模型(``Literal``),这里只比常量。
+    契约标记 ``"v2"``(:data:`CONTRACT_V2`)—— 批 1 起换用语义不再随它分叉
+    (所有入口都对默认行换用),它仍管**预检证据链**请求面:场景版本 +
+    输入凭据 + 409 ``precheck_input_changed``。四个请求面(取数 / 预检 /
+    生效预览 / 派发)按请求原样给;令牌面 / 集成面 / 场景集不带 —— 不带
+    也不再有换用差异,只差证据链。取值合法性在入参模型(``Literal``),
+    这里只比常量。
     ``exec_choice_sink`` = 调用面给的列表:取到执行配置后把
     ``(配置行 id, 由谁定)`` 追加进去 —— 后面的步骤抛领域错误时调用面仍
     知道该指去哪一行(预检的早退结论据此回传坐标;其余面不传)。
@@ -626,10 +626,11 @@ async def resolve_effective_context(
                 SCHEME_PIN_UNUSABLE if exec_source == "scheme" else None)
     if exec_cfg is not None and exec_source is None:
         exec_source = exec_source_of(exec_cfg)
-    if (exec_cfg is not None and not exec_cfg.explicit and chosen_id is None
-            and (default_as_bound or exec_config_contract == CONTRACT_V2)):
-        # 「由谁定」仍是项目默认(上面已定),只把换用语义按绑定行算
-        # (集成订阅 default_as_bound / 新版交互 v2 标记,同一个效果)
+    if exec_cfg is not None and not exec_cfg.explicit and chosen_id is None:
+        # 剥离兼容层批 1(2026-12-31 用户拍板):未显式选定时解析到的项目
+        # 默认行**一律**按显式语义换用 —— 同一配置只有一个身份答案,
+        # 「由谁定」仍是 project_default(上面已定)。此前的两个抬显式
+        # 来源(集成 default_as_bound / 界面 v2 标记)收拢成无条件。
         exec_cfg = dataclasses.replace(exec_cfg, explicit=True)
     if exec_choice_sink is not None:
         exec_choice_sink.append(
@@ -651,9 +652,9 @@ async def resolve_effective_context(
         bindings = pad_bindings(bindings, combo)
         combo_version = (combo_id, combo.revision)
 
-    # ④ 换用表(仅显式选定配置的绑定参与;默认行不自动换用 —— 新版交互 v2
-    # 与集成订阅跟随时解析到的默认行在 ① 已按显式算)与圈定。
-    # 服务别名换用由 slot_lookup_overrides 生成，v2 的模板直引在取到注入清单后补齐。
+    # ④ 换用表与圈定(批 1:默认行已在 ① 无条件按显式算 —— 所有入口的
+    # 换用语义统一)。服务别名换用由 slot_lookup_overrides 生成,模板直引
+    # 在取到注入清单后(④b 前段)补齐。
     # (2026-12-17 第八份评审:写面只在保存时校验,之后目标被重指 / 删掉
     # 的不再装载;BindingAliasInvalid 由调用面按原位置映射)
     definition = definition_from_payload(scenario_payload)
@@ -674,9 +675,10 @@ async def resolve_effective_context(
     # config.users[<标签>])一律不动。请求级的临时调整(Q05)也在这一步并
     # 进去 —— 先于映射,之后没有分叉。
     declared = participants.resolve_labels(definition)
-    # S12 新方案不绑服务，模板直引的身份可能根本不在服务别名表里。
-    # 仅 v2 按声明身份匹配配置中的换用，排除参与者标签，不串联二次换用。
-    if exec_config_contract == CONTRACT_V2 and exec_cfg is not None and exec_cfg.bindings:
+    # S12 新方案不绑服务,模板直引的身份可能根本不在服务别名表里。按声明
+    # 身份匹配配置中的换用,排除参与者标签,不串联二次换用(批 1:此前仅
+    # v2 标记走这条,现对所有入口放开 —— 同一配置只有一个身份答案)。
+    if exec_cfg is not None and exec_cfg.bindings:
         direct = {name: exec_cfg.bindings[name] for name in auth_aliases
                   if name not in declared and name not in slot_map
                   and name in exec_cfg.bindings and exec_cfg.bindings[name] != name}

@@ -18,6 +18,7 @@ plate 定义、别名表、环境版本线补。校验全部在派发前完成(�
 """
 from __future__ import annotations
 
+from dataclasses import replace as dataclasses_replace
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -318,6 +319,10 @@ async def _exec_slot_map(db: AsyncSession, req: Any, user_id: int,
     ``exec_config_not_found``,码与状态同派发面。步骤的 ``call.service``
     即条目名(``build_adhoc_payload`` 同形),换用表按它查。
 
+    **未显式选**(剥离兼容层批 1,2026-12-31 拍板「旧入口统一按新规则」):
+    项目令牌取**本项目的默认行**并应用其换用(个人令牌无项目可跟,空表)。
+    此前未显式一律空表(旧规则不换用)—— 那是兼容层的分叉,已退役。
+
     换用目标的归属在这里复核(``slot_lookup_overrides`` 出表前的同一道
     闸,2026-12-17 第八份评审):声明条目与换用目标都须存在、同基础服务,
     不过 409 ``slot_alias_unknown`` / ``slot_alias_mismatch``(码与状态
@@ -331,14 +336,23 @@ async def _exec_slot_map(db: AsyncSession, req: Any, user_id: int,
     # context_error_of,台账 §3.159):配置行用不了 404,换用目标失效 409
     # 带明细 —— 与库场景的派发面同一个答案
     config_id = getattr(req, "exec_config_id", None)
-    if config_id is None:
-        return {}
+    if config_id is None and project_id is None:
+        return {}          # 个人令牌未显式选:无项目可跟(既有口径)
     try:
-        cfg = await load_choice(db, user_id, project_id, config_id)
-        if cfg is not None and project_id is not None \
-                and cfg.scope != "project":
-            # 负责人本人的个人行:行解析对「本人」放行,项目令牌这里收紧
-            raise ExecConfigNotFound(config_id)
+        if config_id is None:
+            # 批 1:项目令牌未显式选 → 取本项目默认行(load_choice
+            # 未显式时按项目默认装载,explicit=False —— 换用语义按显式
+            # 算,与 resolve_effective_context 的统一口径一致;项目无
+            # 默认行 = None → 空表)
+            cfg = await load_choice(db, user_id, project_id, None)
+            if cfg is not None:
+                cfg = dataclasses_replace(cfg, explicit=True)
+        else:
+            cfg = await load_choice(db, user_id, project_id, config_id)
+            if cfg is not None and project_id is not None \
+                    and cfg.scope != "project":
+                # 负责人本人的个人行:行解析对「本人」放行,项目令牌这里收紧
+                raise ExecConfigNotFound(config_id)
     except ExecConfigNotFound as e:
         shape = context_error_of(e)
         raise AdhocRejected(

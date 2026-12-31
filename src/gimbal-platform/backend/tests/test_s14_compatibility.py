@@ -1,15 +1,14 @@
-"""S14 按调用入口的换用对照(改造计划 S14;台账 §3.205)。
+"""S14 按调用入口的换用回归(剥离兼容层批 1 重写口径;原基线对照见 §3.205)。
 
-同一份请求在**基线树**(41269b61,S05 之前)与**当前树**上分库各跑一遍,每条用例
-只记枚举值事实(``record_property("s14", <json>)``:最终身份 / 环境 / 地址 / 凭证池 /
-Carry / 圈定 / 执行条数 / 配置来源 / 幂等结果……,字母与枚举,不带 id 与时间戳),
-``scripts/s14_entry_diff_report.py`` 拿两份 junit XML 逐条比对:
+**口径已翻(2026-12-31 用户拍板「旧入口统一按新规则」)**:项目默认行的换用
+对所有执行入口生效(令牌标准 / RAW / 场景集 / 编排 / 图 / Adhoc / 集成)。
+原「同一默认行,旧入口跑 A、新入口跑 B」的分叉(执行面 ``explicit`` 语义
+只在 default_as_bound / v2 标记时抬)已退役 —— 同一配置只有一个身份答案,
+「由谁定」仍按来源报(``project_default`` / ``project`` / ``scheme``)。
 
-* **旧入口**(收敛稿「默认配置里的换用」第 2、3 行):基线事实 == 当前事实才算
-  「不漂移」—— 靠升级前后实际执行的结果对比,不靠对着预期写断言;用例里的
-  断言只钉本次预期的形状;
-* **新版跟随**(第 1 行,单列):只在当前树上有(基线没有 ``execConfigContract``
-  → skip),与显式选同一行的事实必须相同,「由谁定」仍报 ``project_default``。
+每条用例记枚举值事实(``record_property("s14", <json>)``)供差异报告与巡检;
+基线对照使命已完结(基线 41269b61 vs 旧树的报告已产出),现役身份 = 统一
+换用行为的常规回归。
 
 布景(``_scene``):普通项目 + 项目默认行「默认换用」(``A → B`` 的换用、圈定 A / B、
 Carry 覆盖 east),场景一步直引 A;默认方案带服务绑定 ``{SVC: A}``,可固定到那一行。
@@ -128,7 +127,9 @@ async def _scene(client, *, pinned=False, direct=False, token=False):
                               base_url=f"http://{alias}.test"))
             await db.commit()
     if token:
-        await _identity(SVC, envs[A], A)
+        # 令牌圈定要 SVC 条目:挂在 B 的环境(批 1 起默认行换用对令牌面
+        # 也生效,A→B 之后 SVC 与 B 须同标签,否则 env_mixed)
+        await _identity(SVC, envs[B], A)
     async with db_module.SessionLocal() as db:
         row = ExecConfig(project_id=pid, name="默认换用", is_default=True, payload=_payload(
             [SVC, A, B] if token else [A, B]))
@@ -245,8 +246,8 @@ def _record(record_property, facts, **extra):
     "project-token", "personal-raw", "project-raw", "aggregate", "suite", "graph",
 ])
 async def test_legacy_entry(client, plate_mock: PlateMock, monkeypatch, record_property, entry):  # noqa: F811
-    """同一默认行带换用:不带标记的旧请求未显式选择时不换用(A);显式选 / 方案
-    固定照旧换用(B);令牌标准 / RAW、场景集聚合 / 编排、图单元保留原规则;
+    """同一默认行带换用:**所有入口一律换用(B)**(批 1 口径:默认行按显式
+    语义);「由谁定」仍按来源报(project_default / project / scheme)。
     幂等(同一 clientRef 重发 409 且指向同一条执行)与执行条数不漂移。"""
     plate_mock.behaviour = "echo"
     pinned = entry == "pinned" or entry.endswith("-raw")
@@ -254,7 +255,7 @@ async def test_legacy_entry(client, plate_mock: PlateMock, monkeypatch, record_p
     h, pid, cid, scheme, envs = await _scene(client, pinned=pinned, token=token)
     raw = entry.endswith("-raw")
     project = entry.startswith("project-")
-    target = B if entry in ("legacy-explicit", "pinned") else A
+    target = B                        # 批 1:未显式跟随默认行也换用
     graph = entry in ("suite", "graph")
     if graph:
         cases = _patch_pipeline(monkeypatch, _events(("unit", "passed")))
@@ -422,7 +423,7 @@ async def test_v2_batch_follow_vs_explicit(client, plate_mock: PlateMock, monkey
 
 async def _adhoc_project_scene(client, pm):
     """项目令牌的临时调用:SVC(默认环境)+ UAT(换用目标),项目池各有账户;项目默认行
-    圈定两条、带换用(临时调用未显式选就不换);另一行同内容供显式选。"""
+    圈定两条、带换用(批 1:未显式跟随也换用);另一行同内容供显式选。"""
     await _adhoc._seed_target()
     await _seed_uat_target(account_owner=None, deploy=True)
     name = "s14adhop"
@@ -459,8 +460,9 @@ async def _adhoc_project_scene(client, pm):
 @pytest.mark.parametrize("variant", [
     "personal-none", "personal-explicit", "project-none", "project-explicit"])
 async def test_adhoc_entry(client, plate_mock: PlateMock, monkeypatch, record_property, variant):  # noqa: F811
-    """临时调用:只有请求显式选了配置才换用;未显式选时个人令牌没有项目可跟、
-    项目令牌取本项目默认行(圈定照它判)但同样不换用;账户只从本池取。"""
+    """临时调用(批 1 口径):个人令牌无项目可跟、维持 SIT;**项目令牌未显式
+    选时取本项目默认行并应用换用(UAT)**(此前未显式不换 —— 批 1 翻)。
+    账户只从本池取。"""
     plate_mock.behaviour = "echo"
     cases: list[dict] = []
     _adhoc._patch_launch(monkeypatch, cases)
@@ -481,13 +483,13 @@ async def test_adhoc_entry(client, plate_mock: PlateMock, monkeypatch, record_pr
     ex = await _adhoc._wait_terminal(r.json()["executionId"])
     assert ex.status == "done", (ex.status, ex.config_json)
     assert len(cases) == 1
-    if explicit:
-        expected = UAT_USER
+    if explicit or variant == "project-none":
+        expected = UAT_USER            # 批 1:项目默认行的换用对未显式也生效
     assert cases[0]["config"]["users"][ADHOC_SVC]["username"] == expected, cases
     _, ctx = await _frozen(ex.id)
-    target = UAT if explicit else ADHOC_SVC
+    target = UAT if (explicit or variant == "project-none") else ADHOC_SVC
     assert ctx["env"]["environmentId"] == await _identity_env(target)
-    where = "UAT" if explicit else "SIT"
+    where = "UAT" if (explicit or variant == "project-none") else "SIT"
     _record(record_property, {
         "identity": where, "environment": where, "address": where, "pool": pool,
         "carry": "none", "runs": ex.total_runs,
@@ -505,8 +507,9 @@ async def _default_scheme_of(sid: str) -> ComposerRunScheme:
 
 
 async def test_copy_and_publish(client, plate_mock: PlateMock, monkeypatch, record_property):  # noqa: F811
-    """复制 / 发布 = 副本是新建:固定与组合恒剥,运行时跟副本所属项目的默认行(旧
-    规则不换用 → A);原件不动(固定继续有效 → B);公共副本不可执行。"""
+    """复制 / 发布 = 副本是新建:固定与组合恒剥,运行时跟副本所属项目的默认行
+    (批 1:默认行换用对副本也生效 → B);原件不动(固定继续有效 → B);
+    公共副本不可执行。"""
     plate_mock.behaviour = "echo"
     h, pid, cid, scheme, envs = await _scene(client, pinned=True)
     uid = await _user_id("s14runner")
@@ -530,7 +533,7 @@ async def test_copy_and_publish(client, plate_mock: PlateMock, monkeypatch, reco
     copy = await _default_scheme_of(COPY_SID)
     assert copy.scheme_id == mapping[scheme] and copy.exec_config_id is None
     assert copy.payload["serviceBindings"] == BIND           # 服务绑定随载荷带走
-    copied = await run(COPY_SID, copy.scheme_id, "s14-copy", A)
+    copied = await run(COPY_SID, copy.scheme_id, "s14-copy", B)
     assert copied["source"] == "project_default"
 
     r = await client.post(f"/api/scenarios/{SID}/publish", headers=h)
@@ -556,7 +559,7 @@ async def test_copy_and_publish(client, plate_mock: PlateMock, monkeypatch, reco
 async def test_asset_import(client, plate_mock: PlateMock, monkeypatch, record_property, variant):  # noqa: F811
     """资产包只带固定的引用(归属层 + 名称),不带配置内容:目标项目有同名配置就
     重指(固定继续有效 → B);接不上就不固定、不阻断导入(运行时跟目标项目的默认
-    行,旧规则不换用 → A,哪怕那一行自己带换用);同包重放返回同一份映射。"""
+    行,批 1:默认行换用生效 → B);同包重放返回同一份映射。"""
     plate_mock.behaviour = "echo"
     h, _pid, _cid, scheme, envs = await _scene(client, pinned=True)
     bundle = (await client.get(f"/api/scenarios/{SID}/asset-bundle", headers=h)).json()
@@ -589,7 +592,7 @@ async def test_asset_import(client, plate_mock: PlateMock, monkeypatch, record_p
     facts = await _check(await _run(client, h, {
         "scenarioId": report["scenarioId"], "schemeId": report["defaultSchemeId"],
         "serviceBindings": BIND, "clientRef": "s14-import"}), cases, envs,
-        B if variant == "repointed" else A, None)
+        B, None)
     assert facts["source"] == ("scheme" if variant == "repointed" else "project_default")
     _record(record_property, dict(
         facts, pin="restored" if variant == "repointed" else "no_match", replay="same"))
@@ -600,8 +603,8 @@ async def test_asset_import(client, plate_mock: PlateMock, monkeypatch, record_p
 
 async def test_archive_and_disposal(client, plate_mock: PlateMock, monkeypatch, record_property):  # noqa: F811
     """归档起禁止新执行与回放(409 project_not_active),恢复后固定照旧;配置行随
-    容器处置删除前先解离方案固定(被引用时直删 409),解离后方案跟项目默认行 —— 没有行
-    就是不换用、不圈定、不吃 carry。"""
+    容器处置删除前先解离方案固定(被引用时直删 409),解离后方案跟项目默认行 ——
+    行已删 = 没有配置(不圈定、不吃 carry,身份回声明 A)。"""
     plate_mock.behaviour = "echo"
     h, pid, cid, scheme, envs = await _scene(client, pinned=True)
     cases = []

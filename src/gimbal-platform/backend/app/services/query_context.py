@@ -266,8 +266,8 @@ async def resolve_query_context(
         source = ("request_override" if asked in ctx.participant_overrides
                   else "participant")
     else:
-        # 声明条目(含请求显式点名的):换用表折一次 —— 仅显式选定配置的
-        # 绑定参与,默认行不自动换用;表里没有的保持原名
+        # 声明条目(含请求显式点名的):换用表折一次(批 1:默认行也按
+        # 显式语义换用,统一口径);表里没有的保持原名
         alias, source = ctx.slot_map.get(asked, asked), (
             "explicit" if query_alias else "step_direct")
 

@@ -46,7 +46,7 @@ export function schemeKeepsOwnConfig(
  *  两个选择键互斥(同发后端 422),'' 两个都不带。认不出的值按「跟随」处理,
  *  不发坏请求。改造计划 S05 起这是四个请求面**唯一**的转换函数:新版交互
  *  契约的标记 execConfigContract 也在这里并入(由 utils/exec-contract 的开关
- *  控制 —— 关着 = 不带,旧规则;开着 = 跟随 / 显式 / project_default 都带),
+ *  控制 —— 关着 = 不带、无证据链;开着 = 跟随 / 显式 / project_default 都带),
  *  调用方不必各自记得。`entries` = 场景所属项目的新入口开放状态(S15,宿主从
  *  stores/project 的 entriesOf 读);不给 = 兜底开关(部署缺省关)。 */
 export function execChoiceKeys(

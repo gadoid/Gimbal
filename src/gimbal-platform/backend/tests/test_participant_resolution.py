@@ -202,11 +202,25 @@ async def test_explicit_config_resolves_the_participant(
 async def test_project_default_row_resolves_too(
     client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
 ):
-    """不显式选定 → 项目默认行:参与者映射同样生效(Q05);同一行里的旧
-    换用 bindings 仍然只在显式选定时效(slotMap 里只有参与者)。"""
+    """不显式选定 → 项目默认行:参与者映射生效(Q05);批 1(统一换用)
+    起同一行里的旧换用 bindings 也生效 —— slotMap = 参与者 ∪ 旧换用,
+    步骤引用的 LABEL 先按参与者映射折到 BOUND,BOUND 不被步骤引用、
+    其换用条目不进装载。"""
     plate_mock.behaviour = "echo"
-    h, _uid, sid, scheme_id = await _pair(client, "pr_def", "sc-pr-def")
-    await _register_identity("pr_other")        # 旧换用的目标条目
+    h, uid, sid, scheme_id = await _pair(client, "pr_def", "sc-pr-def")
+    # 批 1 起默认行的旧换用也生效:pr_other 是参与装载的身份,须与 BOUND
+    # 同环境并有账户(换用目标环境混拼 / 缺账户会被硬门拦)
+    async with db_module.SessionLocal() as s:
+        env = (await s.execute(sa.select(Environment.id).where(
+            Environment.name == "env-pr_def"))).scalar_one()
+    async with db_module.SessionLocal() as s:
+        # username-ref + 同环境(批 1:换用生效后 pr_other 是装载身份,
+        # default-ref 没有默认账户会被硬门拦)
+        s.add(ServiceIdentity(alias_name="pr_other", base_service=SVC,
+                              env_id=env, ref_mode="username",
+                              ref_username="pr_def-pr_other"))
+        await s.commit()
+    await _account(uid, env, "pr_def-pr_other")
     pid = await _scenario_project_id(sid)
     await _project_default(pid, mapping={"maker": BOUND},
                            circled=(BOUND, "pr_other"),

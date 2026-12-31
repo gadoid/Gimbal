@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import dataclasses
 import json
 from types import SimpleNamespace
 
@@ -1091,12 +1090,13 @@ async def test_dispatch_scoped_config_cache(monkeypatch):
 
     first = await go(user_id=1, project_id=910, exec_cache=cache)       # 默认行
     again = await go(user_id=1, project_id=910, exec_cache=cache)       # 不再读
-    assert again.exec_cfg == first.exec_cfg and first.exec_cfg.explicit is False
+    # 批 1(统一换用语义):默认行一律抬显式(explicit=True),「由谁定」
+    # 仍报 project_default;同一行经两个来源进入共用缓存里的同一份内容
+    assert again.exec_cfg == first.exec_cfg and first.exec_cfg.explicit is True
+    assert first.exec_config_source == "project_default"
     pinned = await go(user_id=1, project_id=910, exec_config_id=7,      # 同一行、显式
                       exec_cache=cache)
-    assert pinned.exec_cfg == dataclasses.replace(first.exec_cfg, explicit=True)
-    assert pinned.exec_cfg.explicit is True
-    assert first.exec_cfg.explicit is False                             # 不被改写
+    assert pinned.exec_cfg == first.exec_cfg                            # 同一份(显式位相同)
     await go(user_id=1, project_id=920, exec_cache=cache)               # 别的项目的默认行
     await go(user_id=2, project_id=910, exec_cache=cache)               # 别的执行主体
     await go(user_id=1, project_id=910, exec_config_id=5,               # 显式行
