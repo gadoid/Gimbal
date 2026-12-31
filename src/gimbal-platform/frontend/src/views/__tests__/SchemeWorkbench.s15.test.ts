@@ -144,7 +144,10 @@ describe('SchemeWorkbench — 改造计划 S15:新入口按项目开放', () => 
       const batch = w.get(tid('scheme-batch'))
       expect(batch.text()).toContain('核对执行记录')
       expect(batch.text()).not.toContain('单独重检并发起')
-      expect(batch.text()).not.toContain('结束本批')
+      // P1-4(评审 2026-12-31):「结束本批」是收尾/对账的一部分,入口关闭
+      // 后仍可用(不可的是新发起/重试);改前断言 not.toContain 与只读
+      // 对账的口径矛盾,随 P1-4 翻正。
+      expect(batch.text()).toContain('结束本批并保留待核对记录')
       expect(batch.find(tid('batch-run')).exists()).toBe(false)
       w.unmount()
     } finally {

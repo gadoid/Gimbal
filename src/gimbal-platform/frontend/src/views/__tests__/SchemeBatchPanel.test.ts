@@ -373,7 +373,41 @@ it('归档配额不足时保留活动回执，刷新后能复制、重试归档�
   vi.mocked(get).mockResolvedValueOnce({ client_ref: clientRef } as never)
   await button(closed, '核对历史记录')
   expect(closed.text()).toContain('执行 #54')
-  expect(closed.text()).not.toContain('清除已核实记录')
+  // P1-4(评审 2026-12-31):关闭入口后收尾不锁死 —— 「清除已核实记录」
+  // 是归档对账的一部分(51217b25「支持关闭入口后的只读对账」),入口
+  // 关着也要能用;关的是新发起,不是收尾。
+  expect(closed.text()).toContain('清除已核实记录')
   expect(run).toHaveBeenCalledTimes(1)
   closed.unmount()
+})
+
+it('入口中途关闭后,活动回执的收尾与清除不被锁死(P1-4)', async () => {
+  const panel = (enabled: boolean) => mount(SchemeBatchPanel, {
+    props: { userId: 91, projectId: 5, scenarioId: 'sc-1', schemes, workingChoice: '', personal: [],
+      project: [], choice: '', credentialSource: 'personal', overrides: [], disabled: false,
+      entries: { schemeBatch: enabled, contractV2: enabled, schemeEdit: true } },
+  })
+  // 开着时发起一批,第二条结果不明
+  const w = panel(true)
+  await w.get(tid('pick-rs-1')).setValue(true)
+  run.mockRejectedValueOnce(new Error('offline'))
+  await click(w, 'review')
+  await click(w, 'run')
+  expect(w.text()).toContain('结果不明')
+  // 入口关闭(管理员把项目移出清单 / .env 改了重启):收尾必须仍可用
+  await w.setProps({ entries: { schemeBatch: false, contractV2: false, schemeEdit: true } })
+  await button(w, '结束本批并保留待核对记录')
+  expect(w.find(tid('archive')).text()).toContain('结果不明')
+  expect(run).toHaveBeenCalledTimes(1)      // 不再发起新批
+  await button(w, '核对历史记录')
+  expect(w.find(tid('archive')).exists()).toBe(true)
+  // 归档里查实后,清除入口在关闭态同样可用
+  vi.mocked(listExecutions).mockResolvedValueOnce({ items: [{ id: 61, scenario_id: 'sc-1',
+    batch_id: run.mock.calls[0][0].batchId, configSummary: { schemeId: 'rs-1' } }] } as never)
+  vi.mocked(get).mockResolvedValueOnce({ client_ref: run.mock.calls[0][0].clientRef } as never)
+  await button(w, '核对历史记录')
+  expect(w.text()).toContain('执行 #61')
+  await button(w, '清除已核实记录')
+  expect(w.find(tid('archive')).exists()).toBe(false)
+  w.unmount()
 })

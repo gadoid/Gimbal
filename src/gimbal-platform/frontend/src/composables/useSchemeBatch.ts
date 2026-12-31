@@ -303,15 +303,20 @@ export function useSchemeBatch(input: BatchInput) {
     }
   }
 
+  // P1-4(评审 2026-12-31):收尾三件(finishUncertain / clearVerified /
+  // reset)不再以 schemeBatchEnabled 为前置 —— 入口中途关闭后,已发起
+  // 批次的「结束并保留待核对记录」「清空勾选」「清除已核实记录」仍须可用
+  // (51217b25「支持关闭入口后的只读对账」的兑现);发起链(start/review)
+  // 的开关闸不动:关着 = 不发新批。
   async function finishUncertain() {
-    if (busy.value || !unresolved.value || !schemeBatchEnabled(input.entries)) return
+    if (busy.value || !unresolved.value) return
     const ticket = generation
     busy.value = true
     try {
       const yes = await confirmAction(
         '结束本批不会撤销已受理的执行，也不会补发。结果不明的条目将保留在本标签页，仍可核对。再次运行相同方案可能重复执行。',
         '确认结束并保留待核对记录', { confirmButtonText: '结束并保留记录' })
-      if (!yes || ticket !== generation || !schemeBatchEnabled(input.entries)) return
+      if (!yes || ticket !== generation) return
       const pending = receipts.value.filter(r => r.state === 'unknown')
       const archive = new Map(archived.value.map(r => [r.entryId, r]))
       for (const row of pending) archive.set(row.entryId, row)
@@ -326,11 +331,11 @@ export function useSchemeBatch(input: BatchInput) {
   }
 
   function clearVerified() {
-    if (!busy.value && schemeBatchEnabled(input.entries)) saveArchive(pendingArchive.value)
+    if (!busy.value) saveArchive(pendingArchive.value)
   }
 
   function reset() {
-    if (busy.value || unresolved.value || !schemeBatchEnabled(input.entries)) return
+    if (busy.value || unresolved.value) return
     clearActive()
   }
 

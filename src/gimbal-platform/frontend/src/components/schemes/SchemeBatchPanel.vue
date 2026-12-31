@@ -72,7 +72,7 @@ function scale(s: SchemeV2) {
         <a v-if="r.executionId" :href="executionUrl(r.executionId)" target="_blank" rel="noopener">执行 #{{ r.executionId }}</a>
         <Button v-else size="sm" variant="outline" :disabled="busy" @click="reconcile(r)">核对历史记录</Button>
       </div>
-      <Button v-if="openForRuns && archived.some(r => r.state === 'accepted')" size="sm" variant="outline"
+      <Button v-if="archived.some(r => r.state === 'accepted')" size="sm" variant="outline"
         :disabled="busy" @click="clearVerified">清除已核实记录</Button>
     </section>
     <p v-if="unresolved" role="status" class="notice">有请求的受理结果不明，请先核对执行记录，不要重复提交。</p>
@@ -124,9 +124,10 @@ function scale(s: SchemeV2) {
           :disabled="busy || disabled || unresolved || !schemes.some(s => batchEligible(s) && s.schemeUid === r.uid)"
           @click="start(true, r)">单独重检并发起</Button>
       </div>
-      <Button v-if="openForRuns && unresolved" size="sm" variant="outline" :disabled="busy"
+      <!-- 收尾三件(P1-4):入口关闭后仍可用 —— 关的是新发起,不是对账/收尾 -->
+      <Button v-if="unresolved" size="sm" variant="outline" :disabled="busy"
         @click="finishUncertain">结束本批并保留待核对记录</Button>
-      <Button v-else-if="openForRuns" size="sm" variant="outline" :disabled="busy" @click="reset">结束本批并清空勾选</Button>
+      <Button v-else size="sm" variant="outline" :disabled="busy" @click="reset">结束本批并清空勾选</Button>
     </template>
     <p v-if="busy || message" role="status" class="notice">{{ busy ? '正在处理，请勿离开页面…' : message }}</p>
   </details>
