@@ -690,3 +690,32 @@ describe('Q1 成员角色:项目用户(DP-05 文案 = 只读成员)', () => {
     expect(patch).toHaveBeenCalledWith(3, 3, 'user')
   })
 })
+
+describe('Q2 项目令牌 · rebind 深链(剥离兼容层批 0;高#2 的换绑入口)', () => {
+  it('带 rebind 查询参数进入:列表就绪后直接打开换绑弹窗', async () => {
+    const w = mount(ProjectTokensPanel, {
+      props: { projectId: 3, canManage: true, rebindTokenId: TOKEN.id },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    // Portal 渲染进 document.body:按标题钉弹窗在场
+    const title = document.body.querySelector('[data-testid="prj-tok-holder-target"]')
+    expect(title).not.toBeNull()
+    w.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('不带参数或令牌不在列表(已吊销/无权):不弹,列表照常', async () => {
+    vi.spyOn(tokApi, 'listProjectTokens').mockResolvedValue({
+      items: [{ ...TOKEN, id: 99 }], quota: { used: 1, limit: 5 },
+    } as never)
+    const w = mount(ProjectTokensPanel, {
+      props: { projectId: 3, canManage: true, rebindTokenId: TOKEN.id },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="prj-tok-holder-target"]')).toBeNull()
+    w.unmount()
+    document.body.innerHTML = ''
+  })
+})

@@ -58,6 +58,11 @@ const members: projectsApi.ProjectMember[] = [
 function mountPanel(canManage = false) {
   return mount(ProjectMembersPanel, {
     props: { projectId: proj.id, projectName: proj.name, canManage },
+    // 批 0 起影响弹窗里有 RouterLink(换绑深链):无路由挂载下用桩,
+    // 桩渲染 <a :to>(断言按 attributes('href') / getAttribute 读取)
+    global: {
+      stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot/></a>' } },
+    },
   })
 }
 
@@ -512,14 +517,16 @@ describe('ProjectMembersPanel — 角色调整影响预览(动线评审高#2)', 
     await w.find('[data-testid="prj-role-7"]').setValue('user')
     await flushPromises()
     expect(projectsApi.getRoleImpact).toHaveBeenCalledWith(3, 7)
-    // 确认文案点名令牌与订阅(操作者事前可知,不再事后靠通知补救)
-    const msg = vi.mocked(confirmModule.confirmAction).mock.calls[0]![0]
-    expect(msg).toContain('ci-1')
-    expect(msg).toContain('ci-2')
-    expect(msg).toContain('1')
-    expect(msg).toContain('令牌')
+    // 批 0 起有令牌受影响走自绘弹窗:点名 + 换绑深链(不再事后靠通知补救)
+    const dlg = document.body.querySelector('[data-testid="prj-mem-impact"]')
+    expect(dlg?.textContent).toContain('ci-1')
+    expect(dlg?.textContent).toContain('ci-2')
+    expect(dlg?.textContent).toContain('1 条订阅将被暂停')
+    ;(document.body.querySelector('[data-testid="prj-mem-impact-confirm"]') as HTMLButtonElement).click()
+    await flushPromises()
     expect(projectsApi.patchMember).toHaveBeenCalledWith(3, 7, 'user')
     w.unmount()
+    document.body.innerHTML = ''
   })
 
   it('预览无影响(空清单):确认文案不带影响段,照常提交', async () => {
@@ -549,10 +556,13 @@ describe('ProjectMembersPanel — 角色调整影响预览(动线评审高#2)', 
     await flushPromises()
     await w.find('[data-testid="prj-role-7"]').setValue('user')
     await flushPromises()
+    ;(document.body.querySelector('[data-testid="prj-mem-impact-cancel"]') as HTMLButtonElement).click()
+    await flushPromises()
     expect(projectsApi.patchMember).not.toHaveBeenCalled()
     expect((w.find('[data-testid="prj-role-7"]').element as HTMLSelectElement).value)
       .toBe('member')
     w.unmount()
+    document.body.innerHTML = ''
   })
 
   it('预览读失败:不拦操作(预览不是闸),确认退回普通文案', async () => {
@@ -576,15 +586,71 @@ describe('ProjectMembersPanel — 角色调整影响预览(动线评审高#2)', 
     vi.spyOn(projectsApi, 'listMembers').mockResolvedValue([row()])
     vi.spyOn(projectsApi, 'getRoleImpact').mockResolvedValue(structuredClone(impact))
     vi.spyOn(projectsApi, 'removeMember').mockResolvedValue(undefined)
-    vi.mocked(confirmModule.confirmAction).mockResolvedValueOnce(false)
     const w = mountPanel(true)
     await flushPromises()
     await w.find('[data-testid="prj-rm-7"]').trigger('click')
     await flushPromises()
     expect(projectsApi.getRoleImpact).toHaveBeenCalledWith(3, 7)
-    const msg = vi.mocked(confirmModule.confirmAction).mock.calls[0]![0]
-    expect(msg).toContain('ci-1')
+    const dlg = document.body.querySelector('[data-testid="prj-mem-impact"]')
+    expect(dlg?.textContent).toContain('ci-1')
+    ;(document.body.querySelector('[data-testid="prj-mem-impact-cancel"]') as HTMLButtonElement).click()
+    await flushPromises()
     expect(projectsApi.removeMember).not.toHaveBeenCalled()
     w.unmount()
+    document.body.innerHTML = ''
+  })
+})
+
+describe('ProjectMembersPanel — 换绑入口(剥离兼容层批 0;高#2 的落点)', () => {
+  const impact = {
+    userId: 7, tokenEffect: 'holder_ineligible',
+    subscriptionEffect: 'paused',
+    tokens: [
+      { id: 11, name: 'ci-1', kind: 'project' },
+      { id: 12, name: 'ci-2', kind: 'project' },
+    ],
+    subscriptions: [21],
+  } satisfies projectsApi.RoleImpact
+
+  it('预览带令牌时确认弹窗给「前往换绑」深链(令牌页 rebind 参数),普通确认文案不再只有一句话', async () => {
+    vi.spyOn(projectsApi, 'listMembers').mockResolvedValue([row()])
+    vi.spyOn(projectsApi, 'getRoleImpact').mockResolvedValue(structuredClone(impact))
+    vi.spyOn(projectsApi, 'removeMember').mockResolvedValue(undefined)
+    const w = mountPanel(true)
+    await flushPromises()
+    await w.find('[data-testid="prj-rm-7"]').trigger('click')
+    await flushPromises()
+    // Portal 弹窗:点名列 + 换绑深链(到本项目令牌页,rebind 指第一枚令牌)
+    const dlg = document.body.querySelector('[data-testid="prj-mem-impact"]')
+    expect(dlg).not.toBeNull()
+    expect(dlg!.textContent).toContain('ci-1')
+    expect(dlg!.textContent).toContain('ci-2')
+    const link = document.body.querySelector('[data-testid="prj-mem-rebind-link"]') as HTMLAnchorElement
+    expect(link).not.toBeNull()
+    expect(link.getAttribute('href')).toContain('/projects/3/access?tab=tokens&rebind=11')
+    // 确认仍执行移除(预览不是闸;换绑是提醒,不是强制)
+    const ok = document.body.querySelector('[data-testid="prj-mem-impact-confirm"]') as HTMLButtonElement
+    ok.click()
+    await flushPromises()
+    expect(projectsApi.removeMember).toHaveBeenCalledWith(3, 7)
+    w.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('预览读失败/空清单:不出影响弹窗清单,退回普通 confirmAction 文案', async () => {
+    vi.spyOn(projectsApi, 'listMembers').mockResolvedValue([row()])
+    vi.spyOn(projectsApi, 'getRoleImpact')
+      .mockRejectedValue(new Error('boom'))
+    vi.spyOn(projectsApi, 'removeMember').mockResolvedValue(undefined)
+    vi.mocked(confirmModule.confirmAction).mockResolvedValueOnce(true)
+    const w = mountPanel(true)
+    await flushPromises()
+    await w.find('[data-testid="prj-rm-7"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="prj-mem-impact"]')).toBeNull()
+    expect(confirmModule.confirmAction).toHaveBeenCalledTimes(1)
+    expect(projectsApi.removeMember).toHaveBeenCalledWith(3, 7)
+    w.unmount()
+    document.body.innerHTML = ''
   })
 })

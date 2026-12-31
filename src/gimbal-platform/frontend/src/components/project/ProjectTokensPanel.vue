@@ -343,6 +343,10 @@ const props = defineProps<{
     schemeId?: string | null
     kind?: 'standard' | 'raw' | 'adhoc' | null
   } | null
+  /** 深链直接打开换绑弹窗(剥离兼容层批 0;成员面板的影响预览「须换绑」
+   *  的落点):给了就在列表就绪后找那一枚令牌开弹窗;找不到(已吊销 /
+   *  不在列表)不弹,列表照常。一次性消费,换完关弹窗即清。 */
+  rebindTokenId?: number | null
 }>()
 
 const STATUS_LABEL: Record<string, string> = {
@@ -363,6 +367,8 @@ const checkCall = ref<{ token: CheckCallTarget; initial: CheckCallInitial | null
  *  直接打开;不在 / 没给(pick)→ 横幅里选 —— 与个人令牌页同款。 */
 const checkCallPick = ref<CheckCallInitial | null>(null)
 const pickTokenId = ref(0)
+/** rebind 深链是否已消费(批 0):一次性,避免 load() 重拉时反复弹 */
+const rebindDone = ref(false)
 function openCheckCall(t: ProjectTokenItem, initial: CheckCallInitial | null = null): void {
   checkCall.value = {
     token: { id: t.id, name: t.name, kind: 'project', projectId: props.projectId,
@@ -549,10 +555,23 @@ async function load(): Promise<void> {
     rows.value = out.items
     quota.value = out.quota
     resolveCheckCallLink()
+    resolveRebindLink()
   } catch (e) {
     showError('加载项目令牌', e)
   } finally {
     loading.value = false
+  }
+}
+
+/** rebind 深链(批 0):列表就绪后对上那一枚令牌就开换绑弹窗;找不到
+ *  不弹。与 resolveCheckCallLink 同款一次性消费 —— 换完即清。 */
+async function resolveRebindLink(): Promise<void> {
+  const id = props.rebindTokenId
+  if (id == null || rebindDone.value) return
+  const target = rows.value.find((t) => t.id === id)
+  if (target) {
+    rebindDone.value = true
+    await openHolder(target)
   }
 }
 

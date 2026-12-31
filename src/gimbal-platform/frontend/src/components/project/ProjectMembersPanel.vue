@@ -246,18 +246,59 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <!-- 影响确认(剥离兼容层批 0;高#2 的换绑落点):预览点名受影响
+         令牌/订阅时用自绘弹窗替代纯文本 confirmAction,给「前往换绑」
+         深链;预览读失败/空清单退回普通 confirmAction(预览不是闸) -->
+    <Dialog :open="impactConfirm !== null" @update:open="onImpactDialogOpen">
+      <DialogContent class="max-w-[30rem]">
+        <DialogHeader>
+          <DialogTitle>{{ impactConfirm?.title }}</DialogTitle>
+        </DialogHeader>
+        <div v-if="impactConfirm" class="impact-body" data-testid="prj-mem-impact">
+          <p class="impact-q">{{ impactConfirm.question }}</p>
+          <div class="impact-note">
+            <p><b>注意:</b>{{ impactConfirm.impact }}</p>
+            <ul v-if="impactConfirm.tokens.length" class="impact-list">
+              <li v-for="t in impactConfirm.tokens" :key="t.id">
+                令牌「{{ t.name }}」将不可用
+                <RouterLink
+                  v-if="t.id === impactConfirm.tokens[0].id"
+                  :to="`/projects/${projectId}/access?tab=tokens&rebind=${t.id}`"
+                  class="impact-rebind" data-testid="prj-mem-rebind-link"
+                >前往换绑负责人 →</RouterLink>
+              </li>
+            </ul>
+            <p v-if="impactConfirm.subscriptions.length" class="muted">
+              TA 的 {{ impactConfirm.subscriptions.length }} 条订阅将被暂停。
+            </p>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" data-testid="prj-mem-impact-cancel" @click="onImpactDialogOpen(false)">
+            取消
+          </Button>
+          <Button
+            :variant="impactConfirm?.danger ? 'destructive' : 'default'"
+            data-testid="prj-mem-impact-confirm"
+            @click="impactConfirm?.run()"
+          >{{ impactConfirm?.confirmText }}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import Papa from 'papaparse'
 import {
   listMembers, addMember, patchMember, removeMember, leaveProject,
   getRoleImpact,
   approveJoinRequest, listProjectJoinRequests, rejectJoinRequest,
   type ProjectJoinRequestWithApplicant, type ProjectMember, type ProjectRole,
+  type RoleImpact,
 } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 import { joinRequestActions } from '@/utils/rowCaps'
@@ -491,8 +532,8 @@ const myRow = computed(() => members.value.find((m) => m.userId === myId.value) 
 const canLeave = computed(() => myRow.value?.capabilities?.leave === true)
 const leaving = ref(false)
 
-/** 动线评审高#2:角色调整前的影响预览文案。预览接口失败不拦操作
- *  (紧急移除仍可直接执行,预览不是闸),退回普通文案。 */
+/** 动线评审高#2 + 批 0:角色调整前的影响预览。预览接口失败不拦操作
+ *  (紧急移除仍可直接执行,预览不是闸),空清单/失败都退回普通文案。 */
 async function impactText(m: ProjectMember): Promise<string> {
   try {
     const impact = await getRoleImpact(props.projectId, m.userId)
@@ -511,51 +552,129 @@ async function impactText(m: ProjectMember): Promise<string> {
   }
 }
 
+/** 影响确认弹窗(批 0):预览点得到令牌时替代纯文本确认 —— 受影响令牌
+ *  点名列 + 首枚令牌的「前往换绑」深链(令牌页 rebind 参数直达换绑弹窗)。
+ *  取消/确认照旧;预览读失败或没有令牌面时保持 confirmAction 纯文本流。 */
+type ImpactConfirm = {
+  title: string
+  question: string
+  impact: string
+  tokens: { id: number; name: string }[]
+  subscriptions: number[]
+  danger?: boolean
+  confirmText: string
+  run: () => void
+}
+const impactConfirm = ref<ImpactConfirm | null>(null)
+/** 弹窗关闭(取消 / ESC / 遮罩)时把 confirmWithImpact 的等待放行成 false */
+let impactCancel: (() => void) | null = null
+
+/** 有令牌受影响 → 自绘弹窗;否则普通确认(弹窗只在「有东西可指路」时
+ *  才比纯文本多)。两个调用方共用;预览失败走普通确认。 */
+async function confirmWithImpact(
+  m: ProjectMember, base: { title: string; question: string; danger?: boolean; confirmText: string },
+  onOk: () => Promise<void>,
+): Promise<boolean> {
+  let impact: RoleImpact | null = null
+  try {
+    impact = await getRoleImpact(props.projectId, m.userId)
+  } catch {
+    impact = null                 // 预览读不到:不是闸
+  }
+  if (impact && (impact.tokens.length || impact.subscriptions.length)) {
+    const parts: string[] = []
+    if (impact.tokens.length) {
+      parts.push(`TA 负责的 ${impact.tokens.length} 枚项目令牌将不可用(须换绑)`)
+    }
+    if (impact.subscriptions.length) {
+      parts.push(`TA 的 ${impact.subscriptions.length} 条订阅将被暂停`)
+    }
+    return await new Promise<boolean>((resolve) => {
+      impactConfirm.value = {
+        ...base,
+        impact: parts.join(';'),
+        tokens: impact!.tokens,
+        subscriptions: impact!.subscriptions,
+        run: () => {
+          impactConfirm.value = null
+          resolve(true)
+          void onOk()
+        },
+      }
+      // 取消 / ESC / 遮罩关闭(Dialog 的 update:open=false):与取消按钮
+      // 同一道 —— resolve(false),调用方回显原值
+      impactCancel = () => {
+        impactConfirm.value = null
+        resolve(false)
+      }
+    })
+  }
+  const ok = await confirmAction(
+    `${base.question}${await impactText(m)}`, base.title,
+    { danger: base.danger, confirmButtonText: base.confirmText },
+  )
+  if (ok) await onOk()
+  return ok
+}
+
+/** 弹窗 open 状态变化:关(false)= 取消路径,放行等待成 false;开不动 */
+function onImpactDialogOpen(open: boolean): void {
+  if (!open && impactConfirm.value !== null) {
+    impactCancel?.()
+    impactCancel = null
+  }
+}
+
 async function changeRole(m: ProjectMember, ev: Event): Promise<void> {
   mError.value = ''
   const role = (ev.target as HTMLSelectElement).value as ProjectRole
   const target = m.displayName || m.username
-  const ok = await confirmAction(
-    `将 ${target}(${m.username})改为${PROJECT_ROLE_LABEL[role]}?${await impactText(m)}`,
-    '更改角色',
-    { confirmButtonText: '改角色' },
+  const ok = await confirmWithImpact(
+    m,
+    { title: '更改角色',
+      question: `将 ${target}(${m.username})改为${PROJECT_ROLE_LABEL[role]}?`,
+      confirmText: '改角色' },
+    async () => {
+      try {
+        await patchMember(props.projectId, m.userId, role)
+        toast.success(`${target} 已改为${PROJECT_ROLE_LABEL[role]}`)
+        // 改的是目标行,动的却是全表的名额:提拔之后原来改不了的那一行(末位
+        // 有效项目管理员)现在能改了 —— 重拉,能力位与 grantableRoles 以后端为准
+        await load()
+        emit('changed')
+      } catch (e) {
+        mError.value = `改角色失败:${(e as Error)?.message ?? e}`
+        await load()
+      }
+    },
   )
   // 取消 / 关闭:回显原角色,不留在半改状态(行值未提交)
   if (!ok) {
     ;(ev.target as HTMLSelectElement).value = m.role
-    return
-  }
-  try {
-    await patchMember(props.projectId, m.userId, role)
-    toast.success(`${target} 已改为${PROJECT_ROLE_LABEL[role]}`)
-    // 改的是目标行,动的却是全表的名额:提拔之后原来改不了的那一行(末位
-    // 有效项目管理员)现在能改了 —— 重拉,能力位与 grantableRoles 以后端为准
-    await load()
-    emit('changed')
-  } catch (e) {
-    mError.value = `改角色失败:${(e as Error)?.message ?? e}`
-    await load()
   }
 }
 
 async function rm(m: ProjectMember): Promise<void> {
   mError.value = ''
   const target = m.displayName || m.username
-  const ok = await confirmAction(
-    `将 ${target}(${m.username})移出项目?TA 将失去项目内容的访问权(可重新添加)。${await impactText(m)}`,
-    '移除成员',
-    { danger: true, confirmButtonText: '移除' },
+  const ok = await confirmWithImpact(
+    m,
+    { title: '移除成员',
+      question: `将 ${target}(${m.username})移出项目?TA 将失去项目内容的访问权(可重新添加)。`,
+      danger: true, confirmText: '移除' },
+    async () => {
+      try {
+        await removeMember(props.projectId, m.userId)
+        toast.success(`已移除 ${target}`)
+        await load()
+        emit('changed')
+      } catch (e) {
+        mError.value = `移除失败:${(e as Error)?.message ?? e}`
+        await load()
+      }
+    },
   )
   if (!ok) return
-  try {
-    await removeMember(props.projectId, m.userId)
-    toast.success(`已移除 ${target}`)
-    await load()
-    emit('changed')
-  } catch (e) {
-    mError.value = `移除失败:${(e as Error)?.message ?? e}`
-    await load()
-  }
 }
 
 /** 自助退出(D9):成功后本人已不是成员,项目页进不去了 —— 回项目列表,
@@ -759,6 +878,20 @@ watch(() => props.projectId, () => void loadAll())
 .form { display: flex; flex-direction: column; gap: 0.875rem; }
 .field { display: flex; flex-direction: column; gap: 0.375rem; }
 .field-label { font-size: 0.78125rem; font-weight: 600; color: var(--sl-ink); }
+/* 影响确认弹窗(批 0):问题一行 + 影响块(点名列 + 换绑深链) */
+.impact-body { display: flex; flex-direction: column; gap: 0.75rem; }
+.impact-q { margin: 0; }
+.impact-note {
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--sl-warn, var(--sl-line));
+  border-radius: 0.5rem;
+  background: var(--sl-warn-soft, transparent);
+}
+.impact-note p { margin: 0 0 0.375rem; font-size: 0.8125rem; }
+.impact-note p:last-child { margin-bottom: 0; }
+.impact-list { margin: 0; padding-left: 1.125rem; font-size: 0.8125rem; }
+.impact-list li { margin: 0.1875rem 0; }
+.impact-rebind { margin-left: 0.5rem; font-weight: 600; color: var(--sl-accent); }
 .role-option {
   display: flex; align-items: flex-start; gap: 0.5rem;
   padding: 0.4375rem 0.5625rem;

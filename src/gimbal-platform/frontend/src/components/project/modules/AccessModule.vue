@@ -37,6 +37,7 @@
     :project-id="projectId"
     :can-manage="tokenManage"
     :check-call-initial="checkCallInitial"
+    :rebind-token-id="rebindTokenId"
   />
 </template>
 
@@ -95,6 +96,13 @@ const checkCallInitial = computed(() => {
     schemeId: str(route.query.schemeId),
     kind: null,
   }
+})
+
+/** 换绑深链(剥离兼容层批 0):?rebind=<令牌id> 直达换绑弹窗 —— 成员
+ *  面板影响预览「须换绑」的落点;与 checkCall 同款一次性消费。 */
+const rebindTokenId = computed(() => {
+  const n = Number(route.query.rebind)
+  return route.query.rebind != null && Number.isInteger(n) && n > 0 ? n : null
 })
 
 function switchTab(key: TabKey): void {
