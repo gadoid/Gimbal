@@ -674,6 +674,11 @@ describe('Q1 成员角色:项目用户(DP-05 文案 = 只读成员)', () => {
     vi.spyOn(handoffApi, 'getRoster').mockResolvedValue([] as never)
     const patch = vi.spyOn(projectsApi, 'patchMember')
       .mockResolvedValue({ ...MEMBERS[2], role: 'user' } as never)
+    // 高#2 起改角色先过影响预览 + 确认(getRoleImpact 未 mock → 预览
+    // 失败不拦,确认默认取消须翻成确认)
+    vi.spyOn(projectsApi, 'getRoleImpact')
+      .mockRejectedValue(new Error('preview unavailable'))
+    vi.spyOn(confirmUtil, 'confirmAction').mockResolvedValue(true)
     const w = mount(ProjectMembersPanel, {
       props: { projectId: 3, projectName: 'P', canManage: true },
     })

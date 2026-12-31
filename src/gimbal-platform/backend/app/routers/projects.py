@@ -110,6 +110,29 @@ class MemberPatchIn(BaseModel):
     role: Literal["admin", "member", "user"]
 
 
+class RoleImpactTokenOut(BaseModel):
+    id: int
+    name: str
+    kind: str
+
+
+class RoleImpactOut(BaseModel):
+    """动线评审高#2:角色调整(降级/移除/停用)前的只读影响预览。
+
+    事实来源与写路径同源:令牌 = ``principal_id ∧ kind=project ∧ 未吊销``
+    (写侧 notify_holder_lost 同一集合);订阅 = ``holder_id ∧ state='idle'``
+    (写侧 pause_subscriptions_of_deactivated 同一谓词,running 不列 ——
+    在飞由收口后下一拍认领闸兜底,写侧同口径)。效果语义在字段里
+    固定为提示语键,不在此重演写侧逻辑。"""
+    userId: int
+    tokens: list[RoleImpactTokenOut] = []
+    subscriptions: list[int] = []
+    # 效果键(枚举留给前端文案):令牌 = 负责人失格,暂不可用,须换绑;
+    # 订阅 = holder 停用分支同款暂停(重新启用后本人可「启动」恢复)
+    tokenEffect: str = "holder_ineligible"
+    subscriptionEffect: str = "paused"
+
+
 class ProjectOut(BaseModel):
     id: int
     uid: str = ""
@@ -1455,6 +1478,50 @@ async def add_member(
     behaviors, valid_admins = await _viewer_actions(db, user, proj)
     return _member_row(m, target, _actions_for(
         m, target, user.id, behaviors=behaviors, valid_admins=valid_admins))
+
+
+@router.get("/{project_id}/members/{member_user_id}/role-impact",
+             response_model=RoleImpactOut)
+async def get_role_impact(
+    user: CurrentUser, db: DbSession, project_id: int, member_user_id: int,
+) -> RoleImpactOut:
+    """动线评审高#2:改角色 / 移除前的只读影响预览(降级/移除/停用共面)。
+
+    权限同写面 member.manage(只提示操作者有权知道的明细);紧急移除仍可
+    直接执行,预览不是闸。查询集与写侧同源(见 RoleImpactOut 文档串)。
+    """
+    proj = await require_project(
+        db, user, project_id, "member.manage",
+        closed=_no_members("私有/公共项目无成员概念,没有角色影响可看"))
+    m = (await db.execute(select(ProjectMember).where(
+        ProjectMember.project_id == project_id,
+        ProjectMember.user_id == member_user_id))).scalar_one_or_none()
+    if m is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "not_found",
+                    "message": f"member not found: {member_user_id}"})
+    from ..models.access_token import AccessToken
+    from ..models.integration_subscription import IntegrationSubscription
+    from ..services.access_token import PROJECT_KIND
+
+    toks = (await db.execute(
+        select(AccessToken.id, AccessToken.name).where(
+            AccessToken.kind == PROJECT_KIND,
+            AccessToken.project_id == project_id,
+            AccessToken.principal_id == member_user_id,
+            AccessToken.revoked_at.is_(None)).order_by(
+                AccessToken.id))).all()
+    sub_ids = (await db.execute(
+        select(IntegrationSubscription.id).where(
+            IntegrationSubscription.holder_id == member_user_id,
+            IntegrationSubscription.state == "idle").order_by(
+                IntegrationSubscription.id))).scalars().all()
+    return RoleImpactOut(
+        userId=member_user_id,
+        tokens=[RoleImpactTokenOut(id=tid, name=name, kind="project")
+                for tid, name in toks],
+        subscriptions=sub_ids)
 
 
 @router.patch("/{project_id}/members/{member_user_id}",

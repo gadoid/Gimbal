@@ -127,6 +127,17 @@ export interface ProjectMember {
   blockedReason?: string | null
 }
 
+/** 动线评审高#2:角色调整(降级/移除/停用)前的只读影响预览。
+ *  效果键语义:令牌 = 负责人失格,暂不可用,须换绑;订阅 = 暂停
+ *  (重新启用后本人可「启动」恢复)。空清单 = 无影响,直接确认即可。 */
+export interface RoleImpact {
+  userId: number
+  tokens: { id: number; name: string; kind: string }[]
+  subscriptions: number[]
+  tokenEffect: string
+  subscriptionEffect: string
+}
+
 /** 项目列表 = 我看得见内容的 + 项目目录(切片 3:我不是成员的、进行中的
  *  普通项目各一行目录行,排在成员行之后)。/auth/me、详情、context 不认目录行。 */
 export function listProjects(): Promise<ProjectListItem[]> {
@@ -452,6 +463,16 @@ export function patchMember(
 
 export function removeMember(id: number, userId: number): Promise<void> {
   return http.delete(`/projects/${id}/members/${userId}`).then(() => undefined)
+}
+
+/** 动线评审高#2:改角色 / 移除前的只读影响预览 —— 负责人令牌失格名单 +
+ *  将暂停的 idle 订阅。403/404 由调用方按普通错误处理;预览失败不拦操作
+ *  (紧急移除仍可直接执行,预览不是闸)。 */
+export function getRoleImpact(
+  id: number, userId: number,
+): Promise<RoleImpact> {
+  return http.get<RoleImpact>(`/projects/${id}/members/${userId}/role-impact`)
+    .then((r) => r.data)
 }
 
 /** 自助退出项目(D9):任意成员可退;末位有效项目管理员 409

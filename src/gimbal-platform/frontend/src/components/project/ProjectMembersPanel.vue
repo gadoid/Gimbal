@@ -255,6 +255,7 @@ import { useRouter } from 'vue-router'
 import Papa from 'papaparse'
 import {
   listMembers, addMember, patchMember, removeMember, leaveProject,
+  getRoleImpact,
   approveJoinRequest, listProjectJoinRequests, rejectJoinRequest,
   type ProjectJoinRequestWithApplicant, type ProjectMember, type ProjectRole,
 } from '@/api/projects'
@@ -490,12 +491,43 @@ const myRow = computed(() => members.value.find((m) => m.userId === myId.value) 
 const canLeave = computed(() => myRow.value?.capabilities?.leave === true)
 const leaving = ref(false)
 
+/** 动线评审高#2:角色调整前的影响预览文案。预览接口失败不拦操作
+ *  (紧急移除仍可直接执行,预览不是闸),退回普通文案。 */
+async function impactText(m: ProjectMember): Promise<string> {
+  try {
+    const impact = await getRoleImpact(props.projectId, m.userId)
+    if (!impact.tokens.length && !impact.subscriptions.length) return ''
+    const parts: string[] = []
+    if (impact.tokens.length) {
+      parts.push(`TA 负责的项目令牌将不可用(须换绑):${
+        impact.tokens.map((t) => t.name).join('、')}`)
+    }
+    if (impact.subscriptions.length) {
+      parts.push(`TA 的 ${impact.subscriptions.length} 条订阅将被暂停`)
+    }
+    return `\n\n注意:${parts.join(';')}。`
+  } catch {
+    return ''                    // 预览读不到:不是闸,不带影响段照常确认
+  }
+}
+
 async function changeRole(m: ProjectMember, ev: Event): Promise<void> {
   mError.value = ''
   const role = (ev.target as HTMLSelectElement).value as ProjectRole
+  const target = m.displayName || m.username
+  const ok = await confirmAction(
+    `将 ${target}(${m.username})改为${PROJECT_ROLE_LABEL[role]}?${await impactText(m)}`,
+    '更改角色',
+    { confirmButtonText: '改角色' },
+  )
+  // 取消 / 关闭:回显原角色,不留在半改状态(行值未提交)
+  if (!ok) {
+    ;(ev.target as HTMLSelectElement).value = m.role
+    return
+  }
   try {
     await patchMember(props.projectId, m.userId, role)
-    toast.success(`${m.displayName || m.username} 已改为${PROJECT_ROLE_LABEL[role]}`)
+    toast.success(`${target} 已改为${PROJECT_ROLE_LABEL[role]}`)
     // 改的是目标行,动的却是全表的名额:提拔之后原来改不了的那一行(末位
     // 有效项目管理员)现在能改了 —— 重拉,能力位与 grantableRoles 以后端为准
     await load()
@@ -508,15 +540,16 @@ async function changeRole(m: ProjectMember, ev: Event): Promise<void> {
 
 async function rm(m: ProjectMember): Promise<void> {
   mError.value = ''
+  const target = m.displayName || m.username
   const ok = await confirmAction(
-    `将 ${m.displayName || m.username}(${m.username})移出项目?TA 将失去项目内容的访问权(可重新添加)。`,
+    `将 ${target}(${m.username})移出项目?TA 将失去项目内容的访问权(可重新添加)。${await impactText(m)}`,
     '移除成员',
     { danger: true, confirmButtonText: '移除' },
   )
   if (!ok) return
   try {
     await removeMember(props.projectId, m.userId)
-    toast.success(`已移除 ${m.displayName || m.username}`)
+    toast.success(`已移除 ${target}`)
     await load()
     emit('changed')
   } catch (e) {

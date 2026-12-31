@@ -83,6 +83,14 @@ function login(id: number) {
   auth.currentUser = { id, username: `u${id}`, display_name: `U${id}`, role: 'user' } as never
 }
 
+/** 行夹具(授权体系切片 2a + 动线评审高#2 共用):viewer 是不在列表里的
+ *  另一名项目管理员,这一行改得动、移得动。 */
+const row = (over: Partial<projectsApi.ProjectMember> = {}): projectsApi.ProjectMember => ({
+  userId: 7, username: 'carl', displayName: 'Carl', role: 'member',
+  capabilities: { changeRole: true, remove: true, leave: false },
+  grantableRoles: ['admin', 'member', 'user'], blockedReason: null, ...over,
+})
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.restoreAllMocks()
@@ -309,12 +317,6 @@ describe('ProjectMembersPanel — 待处理的加入申请(私有空间与协作
 describe('ProjectMembersPanel — 行能力位与退出项目(授权体系切片 2a)', () => {
   const LAST_WHY =
     '最后一名有效项目管理员,不能降级、移除或退出;请先指定另一名项目管理员'
-  const row = (over: Partial<projectsApi.ProjectMember> = {}): projectsApi.ProjectMember => ({
-    userId: 7, username: 'carl', displayName: 'Carl', role: 'member',
-    capabilities: { changeRole: true, remove: true, leave: false },
-    grantableRoles: ['admin', 'member', 'user'], blockedReason: null, ...over,
-  })
-
   it('角色下拉只列后端下发的 grantableRoles', async () => {
     vi.spyOn(projectsApi, 'listMembers').mockResolvedValue([
       row({ grantableRoles: ['member', 'user'] })])
@@ -329,6 +331,11 @@ describe('ProjectMembersPanel — 行能力位与退出项目(授权体系切片
     vi.spyOn(projectsApi, 'patchMember')
       .mockResolvedValue(row({ role: 'user' }) as never)
     const list = vi.spyOn(projectsApi, 'listMembers').mockResolvedValue([row()])
+    // 高#2 起改角色先过影响预览 + 确认;getRoleImpact 未 mock 时走
+    // catch 分支(不拦操作)
+    vi.spyOn(projectsApi, 'getRoleImpact')
+      .mockRejectedValue(new Error('preview unavailable'))
+    vi.mocked(confirmModule.confirmAction).mockResolvedValueOnce(true)
     const w = mountPanel(true)
     await flushPromises()
     await w.find('[data-testid="prj-role-7"]').setValue('user')
@@ -477,6 +484,107 @@ describe('ProjectMembersPanel — 行能力位与退出项目(授权体系切片
     await flushPromises()
     expect(w.find('[data-testid="prj-mem-error"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-leave"]').exists()).toBe(false)
+    w.unmount()
+  })
+})
+
+describe('ProjectMembersPanel — 角色调整影响预览(动线评审高#2)', () => {
+  /** viewer 是项目 admin,目标是另一名 admin carl:carl 是两张项目令牌的
+   *  负责人、一条 idle 订阅的持有人 —— 改角色 / 移除前先看影响再确认。 */
+  const impact = {
+    userId: 7, tokenEffect: 'holder_ineligible',
+    subscriptionEffect: 'paused',
+    tokens: [
+      { id: 11, name: 'ci-1', kind: 'project' },
+      { id: 12, name: 'ci-2', kind: 'project' },
+    ],
+    subscriptions: [21],
+  } satisfies projectsApi.RoleImpact
+
+  it('改角色先弹影响预览:点名负责的令牌与将暂停的订阅;确认才调改接口', async () => {
+    vi.spyOn(projectsApi, 'listMembers').mockResolvedValue([row()])
+    vi.spyOn(projectsApi, 'getRoleImpact').mockResolvedValue(structuredClone(impact))
+    vi.spyOn(projectsApi, 'patchMember')
+      .mockResolvedValue(row({ role: 'user' }) as never)
+    vi.mocked(confirmModule.confirmAction).mockResolvedValueOnce(true)
+    const w = mountPanel(true)
+    await flushPromises()
+    await w.find('[data-testid="prj-role-7"]').setValue('user')
+    await flushPromises()
+    expect(projectsApi.getRoleImpact).toHaveBeenCalledWith(3, 7)
+    // 确认文案点名令牌与订阅(操作者事前可知,不再事后靠通知补救)
+    const msg = vi.mocked(confirmModule.confirmAction).mock.calls[0]![0]
+    expect(msg).toContain('ci-1')
+    expect(msg).toContain('ci-2')
+    expect(msg).toContain('1')
+    expect(msg).toContain('令牌')
+    expect(projectsApi.patchMember).toHaveBeenCalledWith(3, 7, 'user')
+    w.unmount()
+  })
+
+  it('预览无影响(空清单):确认文案不带影响段,照常提交', async () => {
+    vi.spyOn(projectsApi, 'listMembers').mockResolvedValue([row()])
+    vi.spyOn(projectsApi, 'getRoleImpact').mockResolvedValue({
+      userId: 7, tokens: [], subscriptions: [],
+      tokenEffect: 'holder_ineligible', subscriptionEffect: 'paused',
+    })
+    vi.spyOn(projectsApi, 'patchMember')
+      .mockResolvedValue(row({ role: 'user' }) as never)
+    vi.mocked(confirmModule.confirmAction).mockResolvedValueOnce(true)
+    const w = mountPanel(true)
+    await flushPromises()
+    await w.find('[data-testid="prj-role-7"]').setValue('user')
+    await flushPromises()
+    const msg = vi.mocked(confirmModule.confirmAction).mock.calls[0]![0]
+    expect(msg).not.toContain('令牌')
+    expect(projectsApi.patchMember).toHaveBeenCalledWith(3, 7, 'user')
+    w.unmount()
+  })
+
+  it('取消确认:不调改接口,下拉回显原角色(不留在半改状态)', async () => {
+    vi.spyOn(projectsApi, 'listMembers').mockResolvedValue([row()])
+    vi.spyOn(projectsApi, 'getRoleImpact').mockResolvedValue(structuredClone(impact))
+    vi.spyOn(projectsApi, 'patchMember')
+    const w = mountPanel(true)
+    await flushPromises()
+    await w.find('[data-testid="prj-role-7"]').setValue('user')
+    await flushPromises()
+    expect(projectsApi.patchMember).not.toHaveBeenCalled()
+    expect((w.find('[data-testid="prj-role-7"]').element as HTMLSelectElement).value)
+      .toBe('member')
+    w.unmount()
+  })
+
+  it('预览读失败:不拦操作(预览不是闸),确认退回普通文案', async () => {
+    vi.spyOn(projectsApi, 'listMembers').mockResolvedValue([row()])
+    vi.spyOn(projectsApi, 'getRoleImpact')
+      .mockRejectedValue(new Error('boom'))
+    vi.spyOn(projectsApi, 'patchMember')
+      .mockResolvedValue(row({ role: 'user' }) as never)
+    vi.mocked(confirmModule.confirmAction).mockResolvedValueOnce(true)
+    const w = mountPanel(true)
+    await flushPromises()
+    await w.find('[data-testid="prj-role-7"]').setValue('user')
+    await flushPromises()
+    expect(projectsApi.patchMember).toHaveBeenCalledWith(3, 7, 'user')
+    const msg = vi.mocked(confirmModule.confirmAction).mock.calls[0]![0]
+    expect(msg).not.toContain('ci-1')
+    w.unmount()
+  })
+
+  it('移除成员同样先看影响再确认(降级 / 移除 / 停用共面);取消则不动', async () => {
+    vi.spyOn(projectsApi, 'listMembers').mockResolvedValue([row()])
+    vi.spyOn(projectsApi, 'getRoleImpact').mockResolvedValue(structuredClone(impact))
+    vi.spyOn(projectsApi, 'removeMember').mockResolvedValue(undefined)
+    vi.mocked(confirmModule.confirmAction).mockResolvedValueOnce(false)
+    const w = mountPanel(true)
+    await flushPromises()
+    await w.find('[data-testid="prj-rm-7"]').trigger('click')
+    await flushPromises()
+    expect(projectsApi.getRoleImpact).toHaveBeenCalledWith(3, 7)
+    const msg = vi.mocked(confirmModule.confirmAction).mock.calls[0]![0]
+    expect(msg).toContain('ci-1')
+    expect(projectsApi.removeMember).not.toHaveBeenCalled()
     w.unmount()
   })
 })

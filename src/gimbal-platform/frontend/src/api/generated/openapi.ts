@@ -2008,6 +2008,26 @@ export interface RestoredEntity {
   entityType: unknown
 }
 
+// 动线评审高#2:角色调整(降级/移除/停用)前的只读影响预览。
+// 
+// 事实来源与写路径同源:令牌 = ``principal_id ∧ kind=project ∧ 未吊销``
+// (写侧 notify_holder_lost 同一集合);订阅 = ``holder_id ∧ state='idle'``
+// (写侧 pause_subscriptions_of_deactivated 同一谓词,running 不列 ——
+// 在飞由收口后下一拍认领闸兜底,写侧同口径)。效果语义在字段里
+export interface RoleImpactOut {
+  subscriptionEffect?: unknown
+  subscriptions?: Array<number>
+  tokenEffect?: unknown
+  tokens?: Array<RoleImpactTokenOut>
+  userId: number
+}
+
+export interface RoleImpactTokenOut {
+  id: number
+  kind: unknown
+  name: unknown
+}
+
 export interface RollbackConflictItem {
   entityId: unknown
   entityType: unknown

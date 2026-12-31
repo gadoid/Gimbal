@@ -118,7 +118,7 @@ async def mk_user(username: str, *, role: str = "admin") -> int:
 
 async def mk_token(
     *, kind: str = "personal", name: str = "t",
-    principal_id: int | None = None,
+    principal_id: int | None = None, project_id: int | None = None,
     days: int = 30, revoked=False, invalidated=False,
     invalidate_reason: str = "password", scope_aliases=(), scope_auths=(),
     callback_url: str | None = None, callback_secret: str | None = None,
@@ -127,14 +127,17 @@ async def mk_token(
     """直插一张令牌 + 范围行,返回 (id, 明文)。
 
     ``allow_adhoc`` 缺省与签发面同口径(第五步 5-1 Q07):个人令牌 True
-    (签发即授予临时调用)、项目令牌 False(须显式授予)。"""
+    (签发即授予临时调用)、项目令牌 False(须显式授予)。``project_id``
+    供项目令牌满足 0075 形状(principal_id + project_id 同时非空);个人
+    令牌不传,保持 project_id 为空。"""
     plaintext = at_svc.generate_plaintext()
     now = datetime.now(UTC)
     if principal_id is None:
         raise ValueError("token needs principal_id (0075 问责主体)")
     async with db_module.SessionLocal() as s:
         tok = AccessToken(
-            principal_id=principal_id, kind=kind, name=name,
+            principal_id=principal_id, project_id=project_id, kind=kind,
+            name=name,
             token_hash=at_svc.sha256_hex(plaintext),
             token_hint=at_svc.token_hint_of(plaintext),
             expires_at=now + timedelta(days=days),
