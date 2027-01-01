@@ -143,12 +143,15 @@
       />
     </div>
 
-    <!-- 运行预检(查依赖 / 凭证 / 估算 / 在途冲突)→ 发起后按模式跳批次或执行详情 -->
+    <!-- 运行预检(查依赖 / 凭证 / 估算 / 在途冲突)→ 发起后按模式跳批次或执行详情。
+         凭证看协作资格、执行配置看真实归属(第六轮 P2-02,与管理/编排页同口径):
+         修前列表页只传一个 projectId 两用,私有空间被当协作项目显项目凭证选项 -->
     <SuiteRunPreflight
       v-model:open="preflightOpen"
       :suite-id="preflightId"
       :running="running"
-      :project-id="projectId"
+      :project-id="credentialScope"
+      :exec-project-id="execConfigScope"
       @run="onPreflightRunWith"
       @locate="preflightOpen = false"
     />
@@ -225,6 +228,14 @@ const router = useRouter()
 
 const isPublic = computed(() => props.context.kind === 'public')
 const projectId = computed(() => props.context.id)
+/** 凭证资格(第六轮 P2-02):协作项目才有项目凭证池(后端能力矩阵
+ *  kind=private 无 project credential);公共库同样 null = 只显个人。 */
+const credentialScope = computed<number | null>(() =>
+  props.context.kind === 'normal' ? projectId.value : null)
+/** 执行配置的工作选择上下文:真实归属(私有空间也有工作选择与私人行,
+ *  与管理/编排页同一套);公共库 = 无归属,回落 null 只显个人行。 */
+const execConfigScope = computed<number | null>(() =>
+  isPublic.value ? null : projectId.value)
 /** 「新建场景集」= 容器级创建(落在本项目;表 C content.create,与后端创建门
  *  同键)。行上的动作一律读行级能力位。 */
 const canCreate = computed(() =>

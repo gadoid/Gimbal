@@ -360,7 +360,9 @@ describe('SuitesModule — 动作', () => {
     })
     vi.mocked(suitesApi.runSuite).mockResolvedValue(
       { batchId: 3, started: [{ executionId: 1 }], skipped: [] } as never)
-    const { w, push } = await mountModule([suiteItem()])
+    // 项目凭证只存在于协作项目(第六轮 P2-02:私有空间列表页不再出凭证
+    // 选择 —— 本用例的「切项目凭证」走协作项目镜头)
+    const { w, push } = await mountModule([suiteItem({}, CAPS.normalPadmin)], 'normal')
     await w.find('[data-testid="prj-suite-run-9"]').trigger('click')
     await flushPromises()
     // 默认个人凭证:validate 不带参(与后端缺省同义)
@@ -411,6 +413,42 @@ describe('SuitesModule — 动作', () => {
     await run.trigger('click')
     await flushPromises()
     expect(suitesApi.validateSuite).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  /** 第六轮 P2-02:私有空间列表页不显「项目凭证」选项(后端能力矩阵
+   *  kind=private 无项目凭证池),执行配置上下文仍按真实归属贯通 ——
+   *  修前列表页只传一个 projectId 两用,私有空间被当协作项目。 */
+  it('私有空间列表页:凭证选择不出,执行配置上下文按归属传(第六轮 P2-02)', async () => {
+    vi.mocked(suitesApi.validateSuite).mockResolvedValue({
+      ok: true, mode: 'aggregate', unitCount: 5, estimatedRuns: 5,
+      runCap: 1000, gates: 0, degraded: false, inFlight: null, items: [],
+    })
+    const { w } = await mountModule([suiteItem()], 'private')
+    await w.find('[data-testid="prj-suite-run-9"]').trigger('click')
+    await flushPromises()
+    // 凭证来源选择不出(私有空间无项目凭证池)
+    expect(document.body.querySelector('[data-testid="pf-cred-source"]')).toBeNull()
+    // 弹窗收到的工作选择上下文仍是归属项目 5(私有空间也有工作选择)
+    const pf = w.findComponent(SuiteRunPreflight)
+    expect(pf.props('projectId')).toBeNull()
+    expect(pf.props('execProjectId')).toBe(5)
+    w.unmount()
+  })
+
+  /** 协作项目列表页:凭证资格与执行配置同项目(双 prop 退化为单值,
+   *  与既有「切项目凭证」用例互补的那一面)。 */
+  it('协作项目列表页:凭证资格与执行配置都指本项目', async () => {
+    vi.mocked(suitesApi.validateSuite).mockResolvedValue({
+      ok: true, mode: 'aggregate', unitCount: 5, estimatedRuns: 5,
+      runCap: 1000, gates: 0, degraded: false, inFlight: null, items: [],
+    })
+    const { w } = await mountModule([suiteItem({}, CAPS.normalPadmin)], 'normal')
+    await w.find('[data-testid="prj-suite-run-9"]').trigger('click')
+    await flushPromises()
+    const pf = w.findComponent(SuiteRunPreflight)
+    expect(pf.props('projectId')).toBe(5)
+    expect(pf.props('execProjectId')).toBe(5)
     w.unmount()
   })
 

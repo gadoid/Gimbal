@@ -12800,6 +12800,17 @@
             ],
             "title": "Ownername"
           },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projectid"
+          },
           "publishedMembers": {
             "anyOf": [
               {

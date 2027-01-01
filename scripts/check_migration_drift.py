@@ -107,7 +107,12 @@ def main() -> int:
 
     import psycopg
 
+    # 目标库防护(2027-01-01 事故教训:自写 psql 垫片忽略连接串,把 0079
+    # 快照恢复进了业务库 gimbal,覆掉 0086 终态):恢复步写入的库**只允许
+    # 是本脚本自己建的临时对象** —— 名字必须匹配 scratch 且不是管理连接
+    # 指向的库。垫片/连接串配错在这一步直接红,不进 psql。
     base = args.url.split("?")[0]
+    tgt_db = None
     if args.schema:
         create_sql = f'CREATE SCHEMA "{args.scratch}"'
         drop_sql = f'DROP SCHEMA IF EXISTS "{args.scratch}" CASCADE'
@@ -117,6 +122,14 @@ def main() -> int:
         create_sql = f'CREATE DATABASE "{args.scratch}"'
         drop_sql = f'DROP DATABASE IF EXISTS "{args.scratch}" WITH (FORCE)'
         target_sync = f"{admin_head}/{args.scratch}"
+        tgt_db = target_sync.rsplit("/", 1)[1]
+        admin_db = args.url.rsplit("/", 1)[1]
+        if tgt_db != args.scratch:
+            _fail(f"恢复目标 {tgt_db!r} 不是临时库名 {args.scratch!r} —— "
+                  "连接串/垫片配错,拒绝恢复")
+        if tgt_db == admin_db:
+            _fail(f"恢复目标 {tgt_db!r} 与管理连接是同一个库 —— "
+                  "快照恢复不得指向管理/业务库")
     target_async = _to_asyncpg(target_sync)
 
     conn = psycopg.connect(args.url, autocommit=True)
@@ -152,6 +165,25 @@ def main() -> int:
             psql = shutil.which("psql")
             if not psql:
                 _fail("需要 psql 恢复快照转储(apt install postgresql-client)")
+            # 管理库指纹(2027-01-01 事故教训):psql 垫片可能忽略连接串、
+            # 把恢复写进管理库(= 业务库)。恢复前取管理库的版本+public 表数,
+            # 恢复后复核 —— 被覆写必现「版本=快照版、表数=快照表数」。
+            def _admin_fingerprint() -> tuple[str | None, int]:
+                ac = psycopg.connect(args.url.split("?")[0], autocommit=True)
+                try:
+                    with ac.cursor() as cur:
+                        cur.execute("select version_num from alembic_version")
+                        rev = cur.fetchone()
+                        cur.execute(
+                            "select count(*) from information_schema.tables "
+                            "where table_schema='public' "
+                            "and table_type='BASE TABLE'")
+                        n = cur.fetchone()[0]
+                    return (rev[0] if rev else None, int(n))
+                finally:
+                    ac.close()
+
+            pre_fp = _admin_fingerprint()
             # 选项必须排在连接串**之前**:GNU getopt 会把选项重排到位置参数前,
             # 不重排的 psql 构建(Windows)则把其后的 -v/-f 当多余位置参数忽略且
             # 退 0 —— 空库继续跑链,报出与真因无关的迁移错误(下方守卫兜底)。
@@ -173,6 +205,12 @@ def main() -> int:
                 chk.close()
             if not snap_rev:
                 _fail(f"快照未落库:{args.snapshot_sql}(alembic_version 空表)")
+            # 管理库未被覆写守卫:指纹变了 = 恢复写错了地方,立即红并停手
+            post_fp = _admin_fingerprint()
+            if pre_fp != post_fp:
+                _fail(f"管理库指纹在恢复步发生变化({pre_fp} → {post_fp})"
+                      " —— psql/垫片把快照写进了管理库(业务库);"
+                      "立即停手,按 runbook 从备份恢复")
             label = Path(args.snapshot_sql).name
 
         # ② 窗口:当前检出的迁移链在快照之上升级到 head —— 快照期之后

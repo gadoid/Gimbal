@@ -555,3 +555,88 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     w.unmount()
   })
 })
+
+describe('第六轮 P2-01 · 配置清单缓存标记与列表同生命周期', () => {
+  /** A、B 两个项目各自的配置行(name 区分,便于断言下拉里是谁的行) */
+  const rowsA = { personal: [], project: [{ id: 9, name: 'A的工作配置', isDefault: true, revision: 1, systems: [] as never, scope: 'project' as const }] }
+  const rowsB = { personal: [], project: [{ id: 4, name: 'B的工作配置', isDefault: true, revision: 1, systems: [] as never, scope: 'project' as const }] }
+
+  function projectRows(pid: number) {
+    return pid === 5 ? rowsA.project : rowsB.project
+  }
+
+  beforeEach(() => {
+    vi.mocked(listExecConfigs).mockReset().mockResolvedValue([])
+    vi.mocked(listProjectExecConfigs).mockReset()
+      .mockImplementation(async (pid: number) => projectRows(pid))
+    vi.mocked(listEnvironments).mockReset().mockResolvedValue([])
+  })
+
+  /** 断言执行配置下拉的**项目行**选项(名字出现在 select 里 = 清单在;
+   *  「跟随」的占位选项不属于任何项目,不计) */
+  function projectOptions(): string[] {
+    const sel = document.body.querySelector('[data-testid="pf-exec-config"]')
+    if (!sel) return []
+    return [...(sel as HTMLSelectElement).options]
+      .map((o) => o.textContent?.trim() ?? '')
+      .filter((txt) => !txt.startsWith('('))
+  }
+
+  it('A → B 失败 → A:回 A 时重新取数,清单不为空(修前命中失效缓存标记,永空)', async () => {
+    const w = await mountDlg({ projectId: 5, execProjectId: 5 })
+    await flushPromises()
+    expect(projectOptions().join('|')).toContain('A的工作配置')
+    // 去 B:项目行请求失败(loadNames 里两清单各自 catch,失败不置缓存)
+    vi.mocked(listProjectExecConfigs).mockReset()
+      .mockImplementation(async (pid: number) => {
+        if (pid === 6) throw new Error('network down')
+        return projectRows(pid)
+      })
+    await w.setProps({ projectId: 6, execProjectId: 6 })
+    // 重新开窗触发 check → loadNames(宿主实际是关窗换套件再开;这里直接换 prop 同路径)
+    await w.setProps({ open: false })
+    await w.setProps({ open: true })
+    await flushPromises()
+    // 失败:清单空、缓存标记未置
+    expect(projectOptions()).toEqual([])
+    // 回 A:请求恢复 —— 修前 namesLoadedFor 仍指 A(换项目时没失效),
+    // 命中缓存跳过重取,清单永远空;修后标记与清单一同失效,回 A 重取
+    vi.mocked(listProjectExecConfigs).mockReset()
+      .mockImplementation(async (pid: number) => projectRows(pid))
+    await w.setProps({ open: false })
+    await w.setProps({ projectId: 5, execProjectId: 5, open: true })
+    await flushPromises()
+    await flushPromises()
+    expect(projectOptions().join('|')).toContain('A的工作配置')
+    w.unmount()
+  })
+
+  it('A → B 在途 → A:A 的请求回来落地(标记随清单失效,不命中旧标记)', async () => {
+    const w = await mountDlg({ projectId: 5, execProjectId: 5 })
+    await flushPromises()
+    expect(projectOptions().join('|')).toContain('A的工作配置')
+    // B 的项目行请求挂起
+    let releaseB!: (v: never[]) => void
+    vi.mocked(listProjectExecConfigs).mockReset()
+      .mockImplementation((pid: number) => pid === 6
+        ? new Promise((r) => { releaseB = r as (v: never[]) => void })
+        : Promise.resolve(projectRows(pid) as never[]))
+    await w.setProps({ open: false })
+    await w.setProps({ projectId: 6, execProjectId: 6, open: true })
+    await flushPromises()
+    // B 在途:清单清空(第五轮 P2-02 行为保持)
+    expect(projectOptions()).toEqual([])
+    // 回 A:A 的请求发出并落地
+    await w.setProps({ open: false })
+    await w.setProps({ projectId: 5, execProjectId: 5, open: true })
+    await flushPromises()
+    await flushPromises()
+    expect(projectOptions().join('|')).toContain('A的工作配置')
+    // B 的晚到回包落地:被序号守卫挡住,不盖掉 A 的清单
+    releaseB(rowsB.project as never[])
+    await flushPromises()
+    expect(projectOptions().join('|')).toContain('A的工作配置')
+    expect(projectOptions().join('|')).not.toContain('B的工作配置')
+    w.unmount()
+  })
+})

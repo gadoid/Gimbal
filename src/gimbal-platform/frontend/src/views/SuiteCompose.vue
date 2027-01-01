@@ -641,6 +641,13 @@ async function save(): Promise<boolean> {
       modeConfig: { units: cleanedUnits, canvas: positions.value },
     })
     rev.value = out.rev
+    // 首次保存的回包即详情(带真实归属):与 applyDetail 同口径同步(第六轮
+    // P1-01)—— 修前 save() 只更新 rev/能力位,新建后经路由别名复用组件、
+    // 不会再走 applyDetail,suiteProjectId 一直空到刷新
+    if (out.projectId != null && suiteProjectId.value !== out.projectId) {
+      suiteProjectId.value = out.projectId
+      suitesListTo.value = `/projects/${out.projectId}/suites`
+    }
     if (out.capabilities) editable.value = suiteCaps(out.capabilities).edit
     saveState.value = 'clean'
     return true
@@ -693,6 +700,14 @@ async function ensureSuite(): Promise<boolean> {
     rev.value = s.rev
     name.value = s.name
     visibility.value = s.visibility
+    // 真实归属随首次落库同步(第六轮 P1-01):创建回包带 projectId,
+    // 修前只在 applyDetail(编辑已有场景集)里同步 —— 新建画布直接
+    // 运行时 suiteProjectId 还是 null,预检的执行配置上下文落 undefined,
+    // 同一套工作配置从新建入口发起得到不同参数
+    if (s.projectId != null) {
+      suiteProjectId.value = s.projectId
+      suitesListTo.value = `/projects/${s.projectId}/suites`
+    }
     // 首次落库成功 = 目标项目创建门已过,此后可编辑
     editable.value = true
     // 同一路由记录的 alias 导航:组件实例复用,本地画布状态不丢

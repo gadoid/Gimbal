@@ -372,6 +372,32 @@ async def test_suite_detail_carries_project_id(client: AsyncClient) -> None:
     assert body["projectId"] == default_space, body.get("projectId")
 
 
+async def test_suite_create_summary_carries_project_id(
+    client: AsyncClient,
+) -> None:
+    """POST /api/suites(创建摘要面)同样带 projectId(第六轮 P1-01):
+    修前 SuiteSummaryOut 没有这个键、_summary() 也不填 —— 新建画布的
+    前端只能等保存回包(详情面)才知道归属,「完成编排 → 立即运行」的
+    预检拿不到执行配置的工作选择上下文。摘要面与详情面同口径:真实归属
+    (全局创建 = 默认私有空间行 id)。"""
+    bob = await register_and_login(client, "pr_pi_bob", "pr_pi_bob_pass123")
+    await _mk_scenario(client, bob, "sc-pr-pi2")
+    r = await client.post("/api/suites", headers=bob, json={"name": "创建带归属集"})
+    assert r.status_code == 201, r.text
+    assert r.json()["projectId"] is not None, r.json()
+
+    from app.core import db as db_module
+    from app.models.project import Project
+    from sqlalchemy import select
+    async with db_module.SessionLocal() as s:
+        default_space = (await s.execute(
+            select(Project.id).where(Project.owner_id == (
+                await _uid_of(s, "pr_pi_bob")),
+                Project.kind == "private", Project.is_default.is_(True),
+            ))).scalar_one()
+    assert r.json()["projectId"] == default_space, r.json().get("projectId")
+
+
 async def _mk_compose_suite_rr(
     client: AsyncClient, h: dict, *, suffix: str = "",
 ) -> tuple[int, dict]:

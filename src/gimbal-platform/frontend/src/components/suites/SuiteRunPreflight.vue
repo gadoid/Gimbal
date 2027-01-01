@@ -413,7 +413,11 @@ const envNames = ref<Record<number, string>>({})
  *  那一拍错位后仍落地,盖掉 A 的清单。现在开窗取数第一步就把序号往前
  *  推:任何在途旧请求(无论属哪个项目)落地前都比不过当前序号。
  *  环境名单独失败不拖垮配置行(修前 Promise.all 整体失败,选择器只剩
- *  「跟随」):两份清单分别 catch,环境名读不到只是显示回退到 id。 */
+ *  「跟随」):两份清单分别 catch,环境名读不到只是显示回退到 id。
+ *  ``namesLoadedFor``(第六轮 P2-01):**取过一次的所属项目,与配置
+ *  清单是同一份状态** —— 清列表的每一处(换项目起步)同时失效缓存标记,
+ *  不存在「标记指向 A、列表为空」的中间态;标记只在取数成功落地那一拍
+ *  与清单一起写入。 */
 let namesLoadedFor: number | null | undefined
 let namesSeq = 0
 async function loadNames(): Promise<void> {
@@ -421,8 +425,12 @@ async function loadNames(): Promise<void> {
   const pid = execCtxPid.value
   if (namesLoadedFor === pid) return
   // 换了归属项目(第五轮 P2-02):立刻清掉旧项目的清单 —— 修前取数在途
-  // 期间下拉还显示 A 的行,选了它会把 A 的配置 id 带进 B 的预检/发起
+  // 期间下拉还显示 A 的行,选了它会把 A 的配置 id 带进 B 的预检/发起。
+  // 缓存标记一并作废(第六轮 P2-01):修前只清了 execRows、namesLoadedFor
+  // 仍指旧项目 —— A → B 失败/在途 → A 时命中已失效的标记跳过重取,A
+  // 的清单永远空着。标记与列表是一份状态:清列表即失效缓存。
   execRows.value = []
+  namesLoadedFor = undefined
   const [rows, envs] = await Promise.all([
     Promise.all([
       listExecConfigs(),

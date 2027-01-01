@@ -384,6 +384,45 @@ describe('SuiteCompose — 完成编排与非属主(13)', () => {
     w.unmount()
   })
 
+  /** 第六轮 P1-01:新建画布 → 完成编排 → 立即运行,预检的执行配置上下文
+   *  = 真实归属(创建/保存回包带 projectId;修前 SuiteSummaryOut 无此字段、
+   *  save() 也不同步 —— alias 复用组件不走 applyDetail,弹窗上下文 undefined,
+   *  同一套工作配置从新建入口与已有入口发起得到不同参数)。 */
+  it('新建画布直接运行:预检拿得到归属项目(创建回包带 projectId,第六轮 P1-01)', async () => {
+    vi.mocked(suitesApi.createSuite).mockResolvedValue(
+      draftSummary({ projectId: 55 }))
+    vi.mocked(suitesApi.putSuiteComposition).mockResolvedValue(
+      detailOf({ suiteId: 7, projectId: 55, rev: 1, mode: 'chain' }))
+    vi.mocked(suitesApi.patchSuite).mockResolvedValue(
+      draftSummary({ isDraft: false, projectId: 55 }))
+    vi.mocked(suitesApi.validateSuite).mockResolvedValue({
+      ok: true, mode: 'chain', unitCount: 1, estimatedRuns: 1, runCap: 1000,
+      gates: 0, degraded: false, inFlight: null, items: [],
+    } as never)
+
+    const { w } = await mountCompose('/suites/new')
+    await w.find('[data-testid="suite-drawer-add-sc-login"]').trigger('click')
+    await flushPromises()
+
+    await w.find('[data-testid="suite-compose-finish"]').trigger('click')
+    await flushPromises()
+    await dq('input[value="run"]')!.setValue(true)
+    await dq('[data-testid="suite-compose-finish-save"]')!.trigger('click')
+    await flushPromises()
+    // 完成编排流程里保存落库(拖入即 dirty,finish/save 都走 save()):
+    // 保存回包即详情(带归属)—— save() 同步 suiteProjectId,修前只更新
+    // rev/能力位,alias 复用组件不走 applyDetail,弹窗 exec-project-id
+    // 一直 undefined
+    expect(suitesApi.putSuiteComposition).toHaveBeenCalled()
+
+    const pf = w.findComponent(SuiteRunPreflight)
+    expect(pf.props('open')).toBe(true)
+    // 归属贯通:执行配置上下文 = 55(真实归属),凭证资格按 store 里
+    // 55 是否普通项目过滤(测试里无 → null,与既有夹具一致)
+    expect(pf.props('execProjectId')).toBe(55)
+    w.unmount()
+  })
+
   it('选中段试跑先预检，失败后重试通过才按同一个 ref 发起，连击只提交一次', async () => {
     vi.mocked(suitesApi.getSuite).mockResolvedValue(detailOf({ modeConfig: { units: { 'sc-b': { ref: 'buy' } } } }))
     vi.mocked(suitesApi.validateSuite).mockRejectedValueOnce(new Error('503')).mockResolvedValueOnce({

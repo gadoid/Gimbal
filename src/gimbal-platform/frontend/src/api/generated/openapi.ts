@@ -2607,6 +2607,7 @@ export interface SuiteSummaryOut {
   mode: unknown
   name: unknown
   ownerName?: unknown | null
+  projectId?: number | null
   publishedMembers?: Array<unknown> | null
   rev?: number
   suiteId: number

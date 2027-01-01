@@ -89,6 +89,9 @@ class SuiteSummaryOut(BaseModel):
     name: str
     description: str
     visibility: str
+    # 所属项目 id(第六轮 P1-01:创建回包要能直接同步真实归属 —— 新建画布
+    # 直接运行同套工作配置;null = 私有空间,与详情面同口径)
+    projectId: int | None = None
     mode: str
     memberCount: int
     rev: int = 0

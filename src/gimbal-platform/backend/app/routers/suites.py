@@ -130,6 +130,7 @@ async def _summary(db: AsyncSession, suite: Suite, member_count: int,
     return SuiteSummaryOut(
         suiteId=suite.id, name=suite.name, description=suite.description,
         visibility=await derive_visibility(db, suite.project_id),
+        projectId=suite.project_id,
         mode=suite.mode,
         memberCount=member_count, rev=suite.rev, isDraft=_is_draft(suite),
         createdAt=_iso(suite.created_at), updatedAt=_iso(suite.updated_at),
