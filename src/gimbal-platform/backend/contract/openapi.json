@@ -9850,7 +9850,7 @@
         "type": "object"
       },
       "RoleImpactOut": {
-        "description": "动线评审高#2:角色调整(降级/移除/停用)前的只读影响预览。\n\n事实来源与写路径同源:令牌 = ``principal_id ∧ kind=project ∧ 未吊销``\n(写侧 notify_holder_lost 同一集合);订阅 = ``holder_id ∧ state='idle'``\n(写侧 pause_subscriptions_of_deactivated 同一谓词,running 不列 ——\n在飞由收口后下一拍认领闸兜底,写侧同口径)。效果语义在字段里\n固定为提示语键,不在此重演写侧逻辑。",
+        "description": "动线评审高#2:角色调整(降级/移除/停用)前的只读影响预览。\n\n事实来源与写路径同源:令牌 = ``principal_id ∧ kind=project ∧ 未吊销``\n(写侧 notify_holder_lost 同一集合);订阅 = **本项目模板**上该成员的\n``idle ∧ running``(写侧 pause_instances_of_removed_member 同一谓词\n—— 评审 P1-04 修:此前按用户全局读 idle,跨项目的订阅也被列进来\n(实际不会动),本项目 running 的反而漏掉(移除联动会暂停)。效果按\n``action`` 算:只有移除才触发订阅联动暂停(评审 P2-01 复评修:修前\n预览不知道操作者要干什么,降级/提升也提示「订阅将暂停」,与写侧\n不符 —— patch 只在令牌负责人失格时提醒换绑,不动订阅);令牌失格\n同理只在离开成员关系(移除)或降出 admin 时成立,提升/改同为\nmember 是空影响。效果语义在字段里固定为提示语键,不在此重演写侧\n逻辑。",
         "properties": {
           "subscriptionEffect": {
             "default": "paused",
@@ -12434,6 +12434,17 @@
             "title": "Name",
             "type": "string"
           },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projectid"
+          },
           "rev": {
             "default": 0,
             "title": "Rev",
@@ -14016,6 +14027,7 @@
           "execConfigId": {
             "anyOf": [
               {
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -14068,8 +14080,20 @@
       },
       "_SuiteValidateIn": {
         "additionalProperties": false,
-        "description": "校验的请求体(此前只收查询参数 ``credentialSource``,没有请求体;第五步\n5-3 起多一个可选的请求体,不带照旧):``participantOverrides`` 与发起是\n同一个字段、同一份键的约定 —— 校验认了它,结论才是带着这份调整发起会\n得到的那个;回包的 ``units`` 列出逐单元的生效明细。",
+        "description": "校验的请求体(此前只收查询参数 ``credentialSource``,没有请求体;第五步\n5-3 起多一个可选的请求体,不带照旧):``participantOverrides`` 与发起是\n同一个字段、同一份键的约定 —— 校验认了它,结论才是带着这份调整发起会\n得到的那个;回包的 ``units`` 列出逐单元的生效明细。\n\n``execConfigId``(评审 P1-01 修):与发起同一个字段 —— 聚合模式随\n预检项下发,校验与发起同一份解析、同一道门;编排模式并进 graph_spec\n(与发起的并进同款)。",
         "properties": {
+          "execConfigId": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigid"
+          },
           "only": {
             "items": {
               "type": "string"
@@ -25560,7 +25584,7 @@
     },
     "/api/projects/{project_id}/members/{member_user_id}/role-impact": {
       "get": {
-        "description": "动线评审高#2:改角色 / 移除前的只读影响预览(降级/移除/停用共面)。\n\n权限同写面 member.manage(只提示操作者有权知道的明细);紧急移除仍可\n直接执行,预览不是闸。查询集与写侧同源(见 RoleImpactOut 文档串)。",
+        "description": "动线评审高#2:改角色 / 移除前的只读影响预览(降级/移除/停用共面)。\n\n权限同写面 member.manage(只提示操作者有权知道的明细);紧急移除仍可\n直接执行,预览不是闸。查询集与写侧同源(见 RoleImpactOut 文档串)。\n``action``(第三轮 P2-03)= 即将执行的动作,与对应写操作的影响判定\n同口径:change_role 按 ``targetRole`` 对**原角色**算(降出 admin →\n令牌失格;降入/同级 → 无新增影响 —— member→user 令牌本就不可用,\n不重复提示;patch 写侧不动订阅);remove / leave → 令牌失格 + 本项目\nidle+running 订阅联动暂停(写侧 ``_after_member_left`` 同一集合);\ndisable → 令牌失格 + **只 idle** 订阅暂停(写侧\npause_subscriptions_of_deactivated 只动 idle,running 由认领闸兜底\n—— 修前借了移除的谓词,虚报 running 暂停)。旧客户端不带参数 =\nchange_role 不带 targetRole:按「原角色是 admin 才可能降出」判\n(member/user 原角色不会新增失格,不虚报)。",
         "operationId": "get_role_impact_api_projects__project_id__members__member_user_id__role_impact_get",
         "parameters": [
           {
@@ -25579,6 +25603,43 @@
             "schema": {
               "title": "Member User Id",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "default": "change_role",
+              "enum": [
+                "change_role",
+                "remove",
+                "leave",
+                "disable"
+              ],
+              "title": "Action",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "targetRole",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "admin",
+                    "member",
+                    "user"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Targetrole"
             }
           }
         ],

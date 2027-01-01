@@ -1141,7 +1141,7 @@ describe('ProjectLayout — 模块内容行级形态(2026-11-18 stitch 迁移)',
     // 点「▶ 执行」先开预检(查依赖 / 凭证 / 估算 / 在途冲突),不直接发起
     await w.find('[data-testid="prj-suite-run-11"]').trigger('click')
     await flushPromises()
-    expect(suitesApi.validateSuite).toHaveBeenCalledWith(11)   // 缺省个人凭证
+    expect(suitesApi.validateSuite).toHaveBeenCalledWith(11, undefined, undefined, undefined, undefined)   // 缺省个人凭证
     expect(suitesApi.runSuite).not.toHaveBeenCalled()
     const start = document.body.querySelector('[data-testid="suite-preflight-run"]') as HTMLElement
     expect(start).toBeTruthy()

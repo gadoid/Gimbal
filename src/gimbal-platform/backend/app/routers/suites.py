@@ -194,6 +194,7 @@ async def _detail_out(
     out = SuiteDetailOut(
         suiteId=suite.id, name=suite.name, description=suite.description,
         visibility=await derive_visibility(db, suite.project_id),
+        projectId=suite.project_id,
         mode=suite.mode,
         memberCount=len(members), rev=suite.rev, isDraft=_is_draft(suite),
         modeConfig=suite.mode_config or {},
@@ -793,6 +794,13 @@ def _validate_composition(body: SuiteCompositionIn) -> None:
                 isinstance(x, str) and x for x in ii)):
             raise _bad_cfg(
                 f"units.{uid}.injectionEntryIds 须为非空字符串数组")
+        # 评审 P1-02 修:单元级显式执行配置在**写入边界**验形状(正整数)
+        # —— 修前这个键根本进不了 graph_spec(装配白名单漏),API 存得进
+        # 却在运行时被静默丢弃;现在装配认它,这里同时把垃圾值挡在库外
+        ec = u.get("execConfigId")
+        if ec is not None and (isinstance(ec, bool) or not isinstance(ec, int)
+                               or ec < 1):
+            raise _bad_cfg(f"units.{uid}.execConfigId 须为正整数")
     needs_edges = [
         (uid, n) for uid, u in units.items() for n in (u.get("needs") or [])]
     if needs_edges and body.mode != "compose":
@@ -917,6 +925,12 @@ def _build_graph_spec(suite: Suite, members: list[SuiteMember]) -> dict:
         for k in ("schemeId", "row", "map", "injectionEntryIds"):
             if u.get(k) is not None:
                 d[k] = u[k]
+        # 单元级显式执行配置(评审 P1-02 修):修前白名单没这一项,存进
+        # mode_config.units 的单元配置在装配时被静默丢弃 —— 预检/首发回落
+        # 请求级或默认链,保存的语义变了。并入 graph_spec 后与请求级同一份
+        # 留档,重跑逐单元回放
+        if u.get("execConfigId") is not None:
+            d["execConfigId"] = u["execConfigId"]
 
         def _int_or(key: str) -> int:
             # 评审六轮 P2-2:写入闸前落库的遗留垃圾值(如 "x")以人话
@@ -1198,6 +1212,14 @@ async def _run_orchestration(
                      "rev": suite.rev, "mode": suite.mode,
                      "runId": run_id, "batchId": batch_id,
                      "graphSpec": graph_spec, "chain": chain,
+                     # 请求级显式执行配置独立留档(第三轮评审 P1-01):
+                     # 发起时请求体带没带、带的是哪一份,重跑从这里直读
+                     # (值 None = 首发**明确**没带请求级,键恒在 —— 与
+                     # 无键的旧档区分,旧档走反推兜底)。不再从合并后的
+                     # graphSpec 反推:合并结果丢来源,「单元显式 + 其余
+                     # 跟随请求级」被反推出错的重跑会换身份。单元级的
+                     # 留档仍在 graphSpec(随当前编排解析,优先级不变)
+                     "launchExecConfigId": exec_config_id,
                      # S8:凭证来源留档(编排执行详情 / 重跑口径)
                      **({"credentialSource": "project",
                          "credentialProjectId": cred_project_id}
@@ -1235,6 +1257,7 @@ def _req_from_scheme(
     scenario_id: str, scheme: dict, batch_id: str,
     *, credential_source: str | None = None,
     participant_overrides: list[ParticipantOverride] | None = None,
+    exec_config_id: int | None = None,
 ) -> RunRequest:
     """默认方案参数 → RunRequest(与前端「直接执行」同口径:读默认
     方案后内联发送,§13.3-2);batchId 必带 —— 执行行据此挂批次键
@@ -1252,7 +1275,13 @@ def _req_from_scheme(
     ``participant_overrides``:聚合成员的请求级临时调整(第五步 5-3;请求体
     里按成员 scenarioId 的那一份),成员经 dispatch_run 走库场景那条链 ——
     与单场景发起同一个字段、同一次解析;非法的成员归 skipped、原因
-    participant_override_invalid(校验类失败的既有口径)。"""
+    participant_override_invalid(校验类失败的既有口径)。
+
+    ``exec_config_id``:聚合模式的请求级显式执行配置(评审 P1-01 修)——
+    与编排模式并进 graph_spec 的那一份同源:发起时随各成员请求下发,
+    dispatch 按显式选定解析;预检(_precheck_one)带同一个值,结论才是
+    带着这份选择发起会得到的那个。缺省 None = 默认链(成员各自的
+    项目默认行)。"""
     _rev, _uid = scheme.get("revision"), scheme.get("schemeUid")
     return RunRequest(
         scenarioId=scenario_id,
@@ -1267,6 +1296,7 @@ def _req_from_scheme(
         schemeName=scheme.get("name"),
         credentialSource=credential_source,
         participant_overrides=participant_overrides,
+        exec_config_id=exec_config_id,
         **({"expectedRevision": _rev, "expectedSchemeUid": _uid}
            if _rev is not None and _uid else {}),
     )
@@ -1293,7 +1323,7 @@ class _SuiteRunIn(_SuiteScope):
     # 请求级显式执行配置(批 2:方案固定退役后的显式入口)—— 并进
     # 全部单元的 graph_spec;与单元级(units 配置)显式互斥校验留待
     # 需要时再做,当前以单元级优先
-    execConfigId: int | None = None
+    execConfigId: int | None = Field(default=None, ge=1)
     # 逐单元的请求级临时调整(第五步 5-3,Q08):{单元键: [{key, service,
     # identity}]},键的约定与 only 相同 —— 编排模式按单元 ref(before / main /
     # after 都认),聚合模式按 main 成员的 scenarioId。并进该单元生效执行配置
@@ -1423,13 +1453,16 @@ async def _aggregate_scen_rows(db: DbSession, members):
 
 def _plain_entries(scen_rows, default_schemes, stale_ids,
                    batch_id: str, _cred_src,
-                   overrides: dict[str, list[dict]] | None = None) -> list[dict]:
+                   overrides: dict[str, list[dict]] | None = None,
+                   exec_config_id: int | None = None) -> list[dict]:
     """逐成员的发起配方(纯值):被删的记 scenario_not_found、有默认方案
     的按方案原值拼请求。成员经 dispatch_run 走库场景同一条链 —— 参与者
     的缺口 / 撞名 / 映射失效在统一的生效执行上下文里判,校验类失败
     (NotFound / Conflict)在 _dispatch_members 归 skipped、原因记码。
     ``overrides``:按成员 scenarioId 的请求级临时调整(第五步 5-3),拼进
-    该成员的请求。"""
+    该成员的请求。``exec_config_id``:请求级显式执行配置(评审 P1-01 修)
+    —— 聚合模式与编排模式同源的那一份,随各成员请求下发(含无默认方案
+    的裸基线成员)。"""
     plain: list[dict] = [
         {"scenarioId": sid, "req": None, "skip_reason": "scenario_not_found"}
         for sid in stale_ids
@@ -1441,11 +1474,13 @@ def _plain_entries(scen_rows, default_schemes, stale_ids,
             "scenarioId": sid,
             "req": (_req_from_scheme(sid, default_schemes[sid], batch_id,
                                      credential_source=_cred_src,
-                                     participant_overrides=_over)
+                                     participant_overrides=_over,
+                                     exec_config_id=exec_config_id)
                     if default_schemes[sid] is not None
                     else RunRequest(scenarioId=sid, batch_id=batch_id,
                                     credentialSource=_cred_src,
-                                    participant_overrides=_over)),
+                                    participant_overrides=_over,
+                                    exec_config_id=exec_config_id)),
         })
     return plain
 
@@ -1588,7 +1623,8 @@ async def run_suite(
 
     batch_id = f"suite-{suite_id}-{runner_id}-{uuid4().hex[:12]}"
     plain = _plain_entries(scen_rows, default_schemes, stale_ids,
-                           batch_id, _cred_src, _over)
+                           batch_id, _cred_src, _over,
+                           exec_config_id=(body.execConfigId if body else None))
     total_runs = await _suite_fanout_precheck(db, plain, scen_rows)
     started, skipped, dispatch_warnings = await _dispatch_members(
         db, user, plain, scen_rows, batch_id, runner_id)
@@ -1693,10 +1729,15 @@ class _SuiteValidateIn(_SuiteScope):
     """校验的请求体(此前只收查询参数 ``credentialSource``,没有请求体;第五步
     5-3 起多一个可选的请求体,不带照旧):``participantOverrides`` 与发起是
     同一个字段、同一份键的约定 —— 校验认了它,结论才是带着这份调整发起会
-    得到的那个;回包的 ``units`` 列出逐单元的生效明细。"""
+    得到的那个;回包的 ``units`` 列出逐单元的生效明细。
+
+    ``execConfigId``(评审 P1-01 修):与发起同一个字段 —— 聚合模式随
+    预检项下发,校验与发起同一份解析、同一道门;编排模式并进 graph_spec
+    (与发起的并进同款)。"""
 
     rerunExecutionId: int | None = Field(default=None, ge=1)
     participantOverrides: dict[str, list[ParticipantOverride]] | None = None
+    execConfigId: int | None = Field(default=None, ge=1)
 
 
 @router.post("/{suite_id}/validate")
@@ -1728,12 +1769,14 @@ async def validate_suite(
     replay_id = body.rerunExecutionId if body else None
     control = body.control() if body else {}
     req_overrides = body.participantOverrides if body else None
+    _req_exec_cfg = body.execConfigId if body else None
+    _replay_exec_cfg: int | None = None
     if replay_id is not None:
         if credential_source or control or req_overrides is not None:
             raise HTTPException(status_code=422, detail={
                 "code": "rerun_input_invalid",
                 "message": "重跑范围、凭证池和临时调整只能从原执行读取"})
-        failed_refs, credential_source, req_overrides = await _rerun_inputs(
+        failed_refs, credential_source, req_overrides, _replay_exec_cfg = await _rerun_inputs(
             db, user, suite, replay_id, members)
         control = {"only": failed_refs}
 
@@ -1839,7 +1882,8 @@ async def validate_suite(
             pc = await _precheck_one(db, scen, PrecheckItem(
                 scenarioId=m.scenario_id, schemeId=scheme["schemeId"],
                 credentialSource=credential_source,
-                participantOverrides=_over.get(m.scenario_id)),
+                participantOverrides=_over.get(m.scenario_id),
+                exec_config_id=_req_exec_cfg),
                 # 修复既有缺陷:漏传 user_id 会让 pick_bindings 走
                 # owner_id IS NULL 的项目池分支,missingAuths 不可信
                 user_id=user.id, resolve_exec_cfg=True)
@@ -1898,6 +1942,16 @@ async def validate_suite(
         if control:
             graph_spec["control"] = control
         _merge_unit_overrides(graph_spec, req_overrides)
+        # 请求级显式执行配置(评审 P1-01 修):与发起 _run_orchestration 的
+        # 并进同款 —— 单元未显式选定时并进(单元级优先);重跑预检用原执行
+        # 留档的那一份(P1-02,回放与首发同条件)
+        _effective_exec_cfg = (_replay_exec_cfg if replay_id is not None
+                               else _req_exec_cfg)
+        if _effective_exec_cfg is not None:
+            for section in ("before", "units", "after"):
+                for u in (graph_spec.get(section) or []):
+                    if u.get("execConfigId") is None:
+                        u["execConfigId"] = _effective_exec_cfg
         ref2sid: dict[str, str] = {}
         for m in members:
             ref2sid[(units_cfg.get(m.scenario_id) or {}).get("ref")
@@ -2234,7 +2288,7 @@ async def rerun_failed_units(
         raise not_found_404("suite", str(suite_id))
     await _require_run_async(db, user, suite)
     members = await _ordered_members(db, suite.id)
-    failed_refs, source, overrides = await _rerun_inputs(
+    failed_refs, source, overrides, exec_cfg = await _rerun_inputs(
         db, user, suite, execution_id, members, submitting=True, expected_rev=expected_rev)
     if not members:
         raise HTTPException(status_code=409, detail={
@@ -2245,6 +2299,7 @@ async def rerun_failed_units(
     return await _run_orchestration(
         db, user, suite, members, control={"only": failed_refs},
         credential_source=source, participant_overrides=overrides,
+        exec_config_id=exec_cfg,
         replay_id=execution_id, replay_proof=replay_proof)
 
 
@@ -2290,12 +2345,13 @@ async def _rerun_inputs(db: DbSession, user: CurrentUser, suite: Suite, executio
     overrides = _launch_overrides(ex, snapshot)
     # 缺省版本只允许原编排。派发前仍须核对本次预检签发的快照凭据。
     original = ex.config_json or {}
+    exec_cfg = _launch_exec_cfg(original)
     if submitting and suite.rev != (expected_rev if expected_rev is not None else original.get("rev")):
         raise HTTPException(status_code=409, detail={
             "code": "suite_rev_conflict", "currentRev": suite.rev,
             "message": "场景集编排已变更，请重新预检后再重跑"})
     _check_replay_units(original["graphSpec"], members, suite.mode_config or {}, failed_refs)
-    return failed_refs, source, overrides
+    return failed_refs, source, overrides, exec_cfg
 
 
 def _check_replay_units(original: dict, members: list[SuiteMember], config: dict,
@@ -2415,9 +2471,60 @@ def _launch_overrides(ex: Execution, snapshot: dict | None = None) -> dict[str, 
     return out
 
 
+def _launch_exec_cfg(cfg: dict | None) -> int | None:
+    """首发执行的请求级显式执行配置(第三轮评审 P1-01 重修):首发
+    ``config_json.launchExecConfigId`` 独立留档,重跑直读 —— 不再从合并
+    后的 graph_spec 反推(修前反推:全图一致值凑巧对;「单元显式 + 其余
+    跟随请求级」的合并结果丢来源,反推把请求级当成单元级的、或漏成
+    None,重跑换身份)。旧执行(无 launchExecConfigId 键)按反推口径
+    兜底 —— 全图一致的值凑巧就是请求级的;不一致/形状不对 → None,
+    重跑按当前编排解析,不 409 阻断(旧档本就没有可靠来源可核)。"""
+    if not isinstance(cfg, dict):
+        return None
+    if "launchExecConfigId" in cfg:
+        # 键在 = 新档语义:直读(值 None = 首发**明确**没带请求级,
+        # 不反推 —— 反推会把「单元显式 1 + 无请求级」错成请求级 1)
+        v = cfg["launchExecConfigId"]
+        return v if type(v) is int else None
+    return _launch_exec_cfg_legacy(cfg.get("graphSpec") or {})
+
+
+def _launch_exec_cfg_legacy(graph_spec: dict | None) -> int | None:
+    """旧执行(无独立留档)的兜底反推:全图单元一致的 ``execConfigId``
+    (发起时按「单元未显式选定时并进」写入,全图一致 = 请求级的那一份;
+    单元级各自显式的重跑本来就读各单元自己的)。"""
+    if not isinstance(graph_spec, dict):
+        return None
+    ids: set = set()
+    for section in ("before", "units", "after"):
+        units = graph_spec.get(section) or []
+        if not isinstance(units, list):
+            return None
+        for u in units:
+            if not isinstance(u, dict):
+                return None
+            v = u.get("execConfigId")
+            if v is None:
+                continue
+            if type(v) is not int:
+                return None
+            ids.add(v)
+    if not ids:
+        return None
+    if len(ids) > 1:
+        # 单元各自显式:配置留在各单元的 graph_spec 里随重跑生效,请求级没有
+        # 单一值可回放 —— None 即可(单元级的并进发生在 _build_graph_spec
+        # 之后的同一份 graph_spec 上,重跑读的就是留档那份)
+        return None
+    return next(iter(ids))
+
+
 # ── P2 §7.9/§9:suite 发布 / 下架 ────────────────────────────────
 def _remap_config(cfg, sid_map: dict[str, str]):
-    """mode_config 的成员 id 重铸(发布深拷贝:成员引用指向公共副本)。"""
+    """mode_config 的成员 id 重铸(发布深拷贝:成员引用指向公共副本)。
+    单元级 ``execConfigId`` 随重铸摘除(suite_copy.remap_config_references
+    同一口径):执行配置行是项目域资产,公共副本带不走 —— 副本单元回落
+    跟随(默认链按批 1 语义解析)。"""
     if isinstance(cfg, dict):
         return {
             (sid_map.get(k, k) if isinstance(k, str) else k):
@@ -2426,6 +2533,21 @@ def _remap_config(cfg, sid_map: dict[str, str]):
     if isinstance(cfg, list):
         return [_remap_config(v, sid_map) for v in cfg]
     return sid_map.get(cfg, cfg) if isinstance(cfg, str) else cfg
+
+
+def _strip_unit_exec_configs(cfg: dict) -> dict:
+    """发布副本的 units.{sid}.execConfigId 摘除(第三轮评审 P2-02,
+    与 suite_copy.remap_config_references 同一处置)。"""
+    units = cfg.get("units")
+    if isinstance(units, dict):
+        cfg = dict(cfg)
+        out: dict = {}
+        for k, v in units.items():
+            if isinstance(v, dict):
+                v = {ik: iv for ik, iv in v.items() if ik != "execConfigId"}
+            out[k] = v
+        cfg["units"] = out
+    return cfg
 
 
 @router.post("/{suite_id}/publish", response_model=SuiteSummaryOut)
@@ -2491,7 +2613,8 @@ async def publish_suite(
         name=name, description=suite.description,
         owner_id=suite.owner_id, project_id=pid,
         mode=suite.mode,
-        mode_config=_remap_config(dict(suite.mode_config or {}), sid_map),
+        mode_config=_strip_unit_exec_configs(_remap_config(
+            dict(suite.mode_config or {}), sid_map)),
         rev=0,
         forked_from_id=suite.id,
         forked_from_owner_name=suite.forked_from_owner_name,

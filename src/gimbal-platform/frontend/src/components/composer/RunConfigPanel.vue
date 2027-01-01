@@ -1350,12 +1350,17 @@ watch(
 // ── S7.3 生效预览:当前方案 + 绑定 + 环境的逐值解析(同 preview 接口)──
 const previewOpen = ref(false)
 const previewScenarioId = computed(() => props.scenario?.meta?.scenarioId ?? '')
-/** 预览透传的绑定 = 会随发起下发的那一份:显式条目(同 confirm 口径
- *  assembleExplicitBindings;自建方案按 D3 原样透传方案绑定),alias 空条目
- *  不送 —— 派发请求也是这样,后端对两个入口同一条规则:带了就只认请求 */
+/** 预览透传的绑定 = 会随发起下发的那一份(评审 P1-03 修:与 currentPayload
+ *  同一份拼装 —— 此前独立拼装,切方案后右栏临时换绑没跟着换,预览与实际执行
+ *  不一致)。alias 空条目不送 —— 派发请求也是这样,后端对两个入口同一条规则:
+ *  带了就只认请求 */
 const previewBindings = computed<Record<string, { alias: string }>>(() => {
-  // 批 2(0086):方案不再自带绑定 —— 预览透传 = 右栏显式改绑的那一份
-  const src = assembleExplicitBindings(bindings.value, props.serviceRows)
+  // 与 currentPayload 同源:所选方案 = confirm 会下发的那一份绑定
+  const s = selected.value
+  if (!s) return {}
+  const src = s.isDefault
+    ? assembleExplicitBindings(bindings.value, props.serviceRows)
+    : {}
   const out: Record<string, { alias: string }> = {}
   for (const [svc, b] of Object.entries(src)) {
     if (b?.alias) out[svc] = { alias: b.alias }

@@ -346,8 +346,13 @@ class RunScheme(BaseModel):
     @classmethod
     def _reject_retired_bindings(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            hit = [k for k in ("serviceBindings", "accountComboId",
-                               "execConfigId") if k in data]
+            # 评审 P2-02:两种命名形态同拒 —— camelCase 是 alias 命中的,
+            # snake_case 靠字段名(model_config populate_by_name);只拒
+            # camelCase 时旧客户端换写法就被静默丢弃,误以为保存成功
+            hit = [k for k in (
+                "serviceBindings", "service_bindings",
+                "accountComboId", "account_combo_id",
+                "execConfigId", "exec_config_id") if k in data]
             if hit:
                 raise ValueError(
                     f"binding_field_retired: 方案不再收 {', '.join(hit)}"

@@ -466,13 +466,20 @@ export function removeMember(id: number, userId: number): Promise<void> {
 }
 
 /** 动线评审高#2:改角色 / 移除前的只读影响预览 —— 负责人令牌失格名单 +
- *  将暂停的 idle 订阅。403/404 由调用方按普通错误处理;预览失败不拦操作
- *  (紧急移除仍可直接执行,预览不是闸)。 */
+ *  将暂停的订阅(按 ``action`` 算:remove/leave/disable 才有订阅联动;
+ *  change_role 按 targetRole 判令牌失格,不带 = 保守口径只提示令牌)。
+ *  403/404 由调用方按普通错误处理;预览失败不拦操作(紧急移除仍可
+ *  直接执行,预览不是闸)。 */
+export type RoleImpactAction = 'change_role' | 'remove' | 'leave' | 'disable'
+
 export function getRoleImpact(
   id: number, userId: number,
+  action?: RoleImpactAction, targetRole?: ProjectRole,
 ): Promise<RoleImpact> {
-  return http.get<RoleImpact>(`/projects/${id}/members/${userId}/role-impact`)
-    .then((r) => r.data)
+  return http.get<RoleImpact>(
+    `/projects/${id}/members/${userId}/role-impact`,
+    { params: { action, targetRole } },
+  ).then((r) => r.data)
 }
 
 /** 自助退出项目(D9):任意成员可退;末位有效项目管理员 409

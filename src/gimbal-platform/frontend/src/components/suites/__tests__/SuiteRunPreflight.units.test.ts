@@ -229,7 +229,8 @@ describe('SuiteRunPreflight · 逐单元的生效明细', () => {
     })
     await mountDlg()
     expect(has('[data-testid="suite-unit-contexts"]')).toBe(false)
-    expect(suitesApi.validateSuite).toHaveBeenCalledWith(7)
+    expect(suitesApi.validateSuite).toHaveBeenCalledWith(
+      7, undefined, undefined, undefined, undefined)
   })
 
   it('配置名与环境名读不到:按 id 点名,不阻塞', async () => {
@@ -280,7 +281,7 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
       execConfigId: 5,
     })
     // 重新校验:请求体带这一单元的调整
-    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, OVER_CHECKER)
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, OVER_CHECKER, undefined, undefined)
     const row = text('[data-testid="suite-unit-row-a-p-checker-b0-svc"]')
     expect(row).toContain('t24-b')
     expect(row).toContain('checker01')
@@ -290,7 +291,7 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     expect(text('[data-testid="suite-unit-adjust-count"]')).toContain('临时调整 1 项')
     // 结论跟着变:现在能发起,事件带同一份
     await q('[data-testid="suite-preflight-run"]').trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', OVER_CHECKER])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', OVER_CHECKER, undefined])
   })
 
   it('已匹配的行可临时调整;恢复回到执行配置的映射,重新校验不再带它', async () => {
@@ -312,10 +313,10 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     expect(maker).toContain('本次临时')
     expect(maker).toContain('原 t24-a')
     expect(text('[data-testid="suite-unit-adjust-a-p-maker-b0-svc"]')).toBe('换一个')
-    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, OVER_MAKER)
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, OVER_MAKER, undefined, undefined)
     // 恢复这一格:回到执行配置的映射,校验不带调整
     await click('suite-unit-restore-a-p-maker-b0-svc')
-    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7)
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, undefined, undefined, undefined)
     expect(has('[data-testid="suite-unit-adjust-count"]')).toBe(false)
     expect(text('[data-testid="suite-unit-row-a-p-maker-b0-svc"]')).not.toContain('本次临时')
     expect(w.emitted('run')).toBeUndefined()
@@ -326,19 +327,19 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     await fillChecker()
     expect(has('[data-testid="suite-unit-restore-all"]')).toBe(true)
     await click('suite-unit-restore-all')
-    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7)
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, undefined, undefined, undefined)
     expect(has('[data-testid="suite-unit-fill-a-p-checker-b0-svc"]')).toBe(true)
   })
 
   it('调整只存在这次预检里:关掉再开就清了,校验不带调整', async () => {
     const w = await mountDlg()
     await fillChecker()
-    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, OVER_CHECKER)
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, OVER_CHECKER, undefined, undefined)
     await w.setProps({ open: false })
     await flushPromises()
     await w.setProps({ open: true })
     await flushPromises()
-    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7)
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, undefined, undefined, undefined)
     expect(has('[data-testid="suite-unit-adjust-count"]')).toBe(false)
   })
 
@@ -347,7 +348,7 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     await fillChecker()
     await q('[data-testid="pf-cred-source"]').setValue('project')
     await flushPromises()
-    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, 'project', OVER_CHECKER)
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, 'project', OVER_CHECKER, undefined, undefined)
     expect(text('[data-testid="suite-unit-adjust-count"]')).toContain('临时调整 1 项')
   })
 
@@ -398,7 +399,7 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     await adjust('adjust-a-p-maker-b0-svc', 't24-b')
     // 带着调整的那一次 422,清掉后再校验一次:只多两次调用
     expect(vi.mocked(suitesApi.validateSuite).mock.calls.length).toBe(callsBefore + 2)
-    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7)
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, undefined, undefined, undefined)
     expect(has('[data-testid="suite-unit-adjust-count"]')).toBe(false)
     expect(has('[data-testid="suite-unit-contexts"]')).toBe(true)
     expect(has('[data-testid="suite-preflight-failed"]')).toBe(false)
@@ -452,11 +453,11 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     // 重试:按当前输入(两处调整)再查一次;通过 → 横幅退、发起键恢复
     await click('suite-preflight-retry')
     const both = { a: [...OVER_CHECKER.a, ...OVER_MAKER.a] }
-    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, both)
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, both, undefined, undefined)
     expect(has('[data-testid="suite-preflight-stale"]')).toBe(false)
     expect(run()).toBe(false)
     await q('[data-testid="suite-preflight-run"]').trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', both])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', both, undefined])
     w.unmount()
   })
 
@@ -485,7 +486,7 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     await click('suite-preflight-retry')
     expect(blocked()).toBe(false)
     await click('suite-preflight-run')
-    expect(w.emitted('run')).toEqual([['personal', {}]])
+    expect(w.emitted('run')).toEqual([['personal', {}, undefined]])
     w.unmount()
   })
 

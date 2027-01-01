@@ -13,11 +13,14 @@
 * ``ck_scheme_combo_repair`` CHECK 重建为「ready ⇒ 无原因;blocked ⇒
   组合绑定空」之外的收敛形态 —— blocked 的唯一成因(组合绑定)随列
   消失,约束收敛为修复状态自身的自洽(ready ⇒ reason IS NULL;
-  blocked ⇒ reason IS NOT NULL,历史 blocked 行随本片一并清为 ready)。
+  blocked ⇒ reason IS NOT NULL;存量 blocked 非零已被防护拦下,这里
+  只兜底清防护放行后的零星残行)。
 
 **存量防护**:三类绑定任一非零 → RuntimeError 中止迁移并点名计数与
 处置指引(先跑 ``scripts/audit_scheme_writes.py`` 盘点、把旧方案显式
-固定/绑定清除后再升)。两台开发库盘点均为零(台账 §3.192),:8188
+固定/绑定清除后再升)。blocked 状态行同样非零即中止(评审 P2-01:升级
+把它清成 ready 是不可逆的状态变化 —— 人工先解绑组合让修复链路自愈,
+迁移不代改状态)。两台开发库盘点均为零(台账 §3.192),:8188
 部署前先跑同一脚本确认。
 
 fresh 链守卫(0063/0075 同款纪律):baseline create_all 按当前模型
@@ -107,8 +110,21 @@ def upgrade() -> None:
         raise RuntimeError(
             f"retire_scheme_legacy_bindings: {n_bind} 行 payload 带"
             " serviceBindings(方案服务绑定)—— 同一处置,先清除再升级")
+    # 评审 P2-01 修:历史 blocked 行是状态变化(升级后 ready、降级回不去)——
+    # 非零即中止,由人工先在应用里处置(解绑组合后 0068 的自愈链路会把
+    # blocked 转 ready,revision 正常推进);此前无条件清 ready,静默且不可逆
+    if "account_combo_id" in cols:
+        n_blocked = bind.execute(sa.text(
+            f"SELECT count(*) FROM {_TABLE}"
+            " WHERE repair_status = 'blocked'")).scalar_one()
+        if n_blocked:
+            raise RuntimeError(
+                f"retire_scheme_legacy_bindings: {n_blocked} 行方案处于"
+                " blocked(组合绑定受阻)—— 先在应用里解除其组合绑定"
+                "(blocked 随修复链路自愈为 ready)再升级;本迁移不代改状态")
 
-    # ① 历史 blocked 行清 ready(blocked 的唯一成因 = 组合绑定,随列消亡)
+    # ① 兜底:清零星残行的 blocked(防护已拦下非零;这里只处理竞态窗口
+    # 内 0→1 的理论可能,正常升级到这一步时 blocked 恒为 0 行)
     bind.execute(sa.text(
         f"UPDATE {_TABLE} SET repair_status = 'ready',"
         " repair_reason = NULL WHERE repair_status = 'blocked'"))

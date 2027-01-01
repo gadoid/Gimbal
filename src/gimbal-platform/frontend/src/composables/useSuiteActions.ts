@@ -48,6 +48,8 @@ export function useSuiteActions(opts: {
       /** 运行预检里做的逐单元临时调整(第五步 5-4):键 = 单元 ref(聚合按
        *  成员 scenarioId),与校验同一份;空表不带键 */
       participantOverrides?: Record<string, ParticipantOverride[]>
+      /** 预检里选的执行配置(评审 P1-01):显式行 id;跟随 = 不带键 */
+      execConfigId?: number
     } = {},
   ): Promise<void> {
     if (!preflightId.value || running.value) return
@@ -57,6 +59,7 @@ export function useSuiteActions(opts: {
       const r = await runSuite(preflightId.value, {
         ...hooks.control,
         ...(credentialSource ? { credentialSource } : {}),
+        ...(hooks.execConfigId != null ? { execConfigId: hooks.execConfigId } : {}),
         ...(overrides && Object.keys(overrides).length ? { participantOverrides: overrides } : {}),
       })
       preflightOpen.value = false

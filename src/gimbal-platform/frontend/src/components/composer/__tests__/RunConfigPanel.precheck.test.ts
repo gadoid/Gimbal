@@ -86,6 +86,7 @@ type MountOpts = {
   execPicker?: boolean
   schemes?: SchemeV2[]
   initialSchemeId?: string | null
+  initialExecChoice?: string | null
 }
 function mountPanel(o: MountOpts = {}) {
   const router = createRouter({
@@ -103,6 +104,7 @@ function mountPanel(o: MountOpts = {}) {
       initialSchemeId: o.initialSchemeId ?? null,
       precheck: o.precheck ?? true,
       execPicker: o.execPicker ?? true,
+      ...(o.initialExecChoice != null ? { initialExecChoice: o.initialExecChoice } : {}),
     },
     global: { plugins: [router], stubs: { EffectivePreviewDialog: true, QTip: true } },
   })
@@ -215,18 +217,21 @@ describe('RunConfigPanel · 预检入参、载荷、预览同一份', () => {
     expect(opts).not.toHaveProperty('execConfigMode')
   })
 
-  it('选「跟随项目默认」:入参、预览、确认三处都是 execConfigMode', async () => {
-    const { w } = mountPanel({ initialSchemeId: 'rs-1' })
+  it('批 2 清理:下拉不再有独立的「跟随项目默认」项;宿主持历史值仍走 execConfigMode(值不改写)', async () => {
+    const { w } = mountPanel({ initialSchemeId: 'rs-1', initialExecChoice: 'project_default' })
     await flushPromises()
-    // 批 2:「跟随项目默认」项不再依赖方案固定(没有固定行也直接可选)
-    await w.get('[data-testid="run-exec-config"]').setValue('project_default')
-    await flushPromises()
+    // 值是宿主给的(project_default):转换函数仍认(发 execConfigMode),选项
+    // 面上没有对应可选项 —— 只剩首项「跟随」
     expect(lastItem()).toMatchObject({ execConfigMode: 'project_default' })
     expect(lastItem()).not.toHaveProperty('execConfigId')
     await confirmBtn(w).trigger('click')
     const opts = w.emitted('confirm')!.at(-1)![1]
     expect(opts).toMatchObject({ execConfigMode: 'project_default' })
     expect(opts).not.toHaveProperty('execConfigId')
+    // 选项面:没有可选的 project_default 项(宿主持历史值时只有不可选的占位)
+    const opt = w.get('[data-testid="run-exec-config"]').findAll('option')
+      .find((o) => o.attributes('value') === 'project_default')
+    expect(opt?.attributes('disabled')).toBeDefined()
   })
 
   it('显式选一套(我的配置):入参、预览、确认三处同一个 execConfigId', async () => {

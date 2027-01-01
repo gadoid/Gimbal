@@ -298,7 +298,7 @@ import {
   getRoleImpact,
   approveJoinRequest, listProjectJoinRequests, rejectJoinRequest,
   type ProjectJoinRequestWithApplicant, type ProjectMember, type ProjectRole,
-  type RoleImpact,
+  type RoleImpact, type RoleImpactAction,
 } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 import { joinRequestActions } from '@/utils/rowCaps'
@@ -533,10 +533,15 @@ const canLeave = computed(() => myRow.value?.capabilities?.leave === true)
 const leaving = ref(false)
 
 /** 动线评审高#2 + 批 0:角色调整前的影响预览。预览接口失败不拦操作
- *  (紧急移除仍可直接执行,预览不是闸),空清单/失败都退回普通文案。 */
-async function impactText(m: ProjectMember): Promise<string> {
+ *  (紧急移除仍可直接执行,预览不是闸),空清单/失败都退回普通文案。
+ *  走 confirmWithImpact 的兜底文案:同一份 action 语境(见其注释)。 */
+async function impactText(
+  m: ProjectMember, impactQuery?: { action: RoleImpactAction; targetRole?: ProjectRole },
+): Promise<string> {
   try {
-    const impact = await getRoleImpact(props.projectId, m.userId)
+    const impact = await getRoleImpact(
+      props.projectId, m.userId,
+      impactQuery?.action, impactQuery?.targetRole)
     if (!impact.tokens.length && !impact.subscriptions.length) return ''
     const parts: string[] = []
     if (impact.tokens.length) {
@@ -570,14 +575,29 @@ const impactConfirm = ref<ImpactConfirm | null>(null)
 let impactCancel: (() => void) | null = null
 
 /** 有令牌受影响 → 自绘弹窗;否则普通确认(弹窗只在「有东西可指路」时
- *  才比纯文本多)。两个调用方共用;预览失败走普通确认。 */
-async function confirmWithImpact(
+ *  才比纯文本多)。两个调用方共用;预览失败走普通确认。impactQuery
+ *  (P2-01 复评修)把「将要执行的动作」带给预览接口,预览按动作算
+ *  (remove 才有订阅联动;change_role 只按 targetRole 判令牌失格)。 */
+function confirmWithImpact(
   m: ProjectMember, base: { title: string; question: string; danger?: boolean; confirmText: string },
   onOk: () => Promise<void>,
+  impactQuery?: { action: RoleImpactAction; targetRole?: ProjectRole },
+): Promise<boolean> {
+  return confirmWithImpactFor(m, base, onOk, impactQuery)
+}
+
+/** 有令牌受影响 → 自绘弹窗;否则普通确认(弹窗只在「有东西可指路」时
+ *  才比纯文本多)。两个调用方共用;预览失败走普通确认。 */
+async function confirmWithImpactFor(
+  m: ProjectMember, base: { title: string; question: string; danger?: boolean; confirmText: string },
+  onOk: () => Promise<void>,
+  impactQuery?: { action: RoleImpactAction; targetRole?: ProjectRole },
 ): Promise<boolean> {
   let impact: RoleImpact | null = null
   try {
-    impact = await getRoleImpact(props.projectId, m.userId)
+    impact = await getRoleImpact(
+      props.projectId, m.userId,
+      impactQuery?.action, impactQuery?.targetRole)
   } catch {
     impact = null                 // 预览读不到:不是闸
   }
@@ -610,7 +630,7 @@ async function confirmWithImpact(
     })
   }
   const ok = await confirmAction(
-    `${base.question}${await impactText(m)}`, base.title,
+    `${base.question}${await impactText(m, impactQuery)}`, base.title,
     { danger: base.danger, confirmButtonText: base.confirmText },
   )
   if (ok) await onOk()
@@ -647,6 +667,9 @@ async function changeRole(m: ProjectMember, ev: Event): Promise<void> {
         await load()
       }
     },
+    // P2-01 复评修:预览按「将要执行的动作」算 —— 改角色只按目标角色判
+    // 令牌失格(降出 admin),订阅不虚报(patch 写侧不动订阅)
+    { action: 'change_role', targetRole: role },
   )
   // 取消 / 关闭:回显原角色,不留在半改状态(行值未提交)
   if (!ok) {
@@ -673,6 +696,7 @@ async function rm(m: ProjectMember): Promise<void> {
         await load()
       }
     },
+    { action: 'remove' },
   )
   if (!ok) return
 }

@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-12-31(这一行自 §3.58 之后没再随节更新;最新进度见文末 §3.192～§3.196 的入库段、「状态对齐记一笔」、§3.197 ～ §3.201 的入库段、§3.202～§3.205(已随 050b4dd9/51217b25 入库并 12-31 两轮部署,节头由 §3.207 回翻)、§3.206(S15 按项目开放,补节)与 §3.207(评审修复批,已入库已推送、未部署)、§3.208(动线评审第二批,已推送)、§3.209(剥离兼容层批 0/1,已入库、已推送、未部署)、§3.210(剥离兼容层批 3:批 2 遗留红测收口,vitest 全量 324 文件全绿,已实现、未提交、未部署 —— 剥离兼容层批次至此收口)。以下为 2026-12-04 凌晨的原记:**§3.58 补记:残留清点** —— 仓库侧无未提交 / 未推送(工作区干净、远端头 == `dd14f2f6`;SSH fetch 通道被重置,经 HTTPS `ls-remote` 复核);清掉两遍全量测试写进真实 `data/runs/cases` 的 **299 个案卷目录 / 540 个文件** + 运维索引 `2026-12-03.jsonl` 2 行(测试写真实 `DATA_DIR` 的封闭性缺口,发现 5,未改代码),以及 `%TEMP%\gimbal-deploy` 临时目录;admin 当晚两条真实执行的案卷保留)。以下为 12-03 深夜口径 —— **M5 E2E 残留清除 + 迁移 0080 服务端默认值收敛,§3.58**:沙箱账号 `sb_c4e823cea3` 与其 989 次每分钟定时器执行经应用删除路径清除(dev 库 18,182 → 5,614 行);去口令 E2E 脚本入库 `scripts/m5_e2e_acceptance.py`;迁移 **0080_server_default_converge** = 52 列摘存量默认值 + `exec_configs` 两时间戳补 `now()`(downgrade 对称)—— 修掉存量库上新建执行配置必 409 的真缺陷;漂移门打开 `compare_server_default`(红 54 → 绿 0);本机 dev 库原地升 0080;已提交推送 `2ec48d47` `7d0d3fbd` `fee54f57`,文档 `18d28cd1`)。以下为同日晚口径 —— **DP-07 切换规则四项 + M7 纯清理落地,§3.57**:切换器「最近访问」分组 / 切换保留模块 / 文案统一 / `useLeaveGuard` 全站统一(顺带修掉 ProjectLayout 同记录换项目守卫失效、场景集 800ms 防抖窗口丢改动两处真缺陷);M7 = 演练库删除 + `D:/Gimbal/backups` 中间产物清运 + 漂移门 fixture 重转储 **0079**(门脚本比对步改 psycopg 3);纯前端 + 仓库清理,零迁移、零后端改动;已提交 `046077f6`(M7 门 / fixture `fee54f57`)。以下为 2026-12-02 晚口径 —— **项目模块轻量改造 P0 / P1 落地,§3.54**:寻址契约成文 + 守卫 `18da5ba4`、私有 Carry 开放 + 矩阵守卫 `7cb9bb96`、成员读面开放 `82204482`、recent-visits 一表两端点 + 迁移 **0078** `798d1e1e`;dev 库已随升 0078;回刷修正 recent-visits 一处时钟混用测试 + §3.42 遗留文字;下一批 P2 项目壳 v2。以下为同日早 M5 收官口径 —— **阶段 6 · M5 收官:切片 15 全部落位(§3.49 演练 → §3.50 E2E 承接 → §3.51/§3.52 两真缺陷收口 → §3.53 真实切换 0066→0077 + dev E2E 四腿全绿;验收 20 三腿全过)。遗留 = M7 纯清理(演练库 gimbal_m5_rehearsal/中间产物/漂移门 fixture 重转储)+ AC-18 真实后端贯通腿随 Integration Suite 订阅切片(立项前无排期)。当前主线已转入前端重设计(feat/project-first-nav-impl:UPC 交互稿/Proof 品牌/工作台卡片)。以下为 §3.49 演练段历史记录** —— ①准入:M3/M4 全部合入(§3.43–§3.48)、链 0066→…→0076 单父链无分叉、dev 库实测停 0066(计划/D15「0070」勘误,切换窗口 = 0067..0077)、零在飞连接、dev 全程零写入 ②回退备份 app-pg-20261129-231110-pre0067.dump(public 43 表对账无缺)③15432 另建 gimbal_m5_rehearsal 恢复转储逐位一致,演练 = 0067 → §20.6 整备(解除 6 行跨区 suite_members,私有套件引用公共原件,审计入账)→ head 十连过;断言脚本 scripts/m5_switch_assertions.py 三子命令,验收 20 两腿机械化:**PASS 11/11**(清零面/找平/逐列摘要/新增表,dev 6763 行资产逐列无损)④漂移门首喂 dev 真实 schema0066 快照拦下 **7 项真收敛缺陷**(fixture 停 0023 未随发版推进 = 欠账)→ 新迁移 **0077_m5_shape_converge** 收敛(fresh 守卫空转,downgrade 对称;PG 反射坑:约束底层索引同名 → 存在性检查移到删约束后),门复跑 0 拦截 + downgrade/upgrade 双向验证 ⑤案卷清理步演练:隔离副本 21552 目录 → 0 残留,真实 DATA_DIR 未动 ⑥E2E 前置:演练后端:8000 + plate:8890 双起、升级库过启动守卫、自举注册登录通;自举编排器契约漂移(url/alias 凭据 → system/envId + service_identities 条目)登记承接 ⑦后端变更出口:全量 15432 xdist 2576/3/0 与基线同数 (§3.49);⑧**E2E 承接段:自举编排器契约追赶完成,黄金链路 8/8 全绿(真实引擎端到端)= 场景执行腿 ✅;重新订阅 ✅、签发令牌 ✅;顺带修复真平台缺陷 integration-sweep 双重 import 错(该后台任务自 3B 注册以来从未成功运行)⑨Integration 调度腿:订阅/触发/派发闸全通、执行行进入 running 但派发管线长时间不收口 —— 3B 派发链专项排查登记(§3.50);真实切换待该腿收口,契约快照不动,Ruff 新文件零违例 changed ≤ 基线,diff-check 干净(§3.49);真实切换已完成(§3.53,2026-11-30:0066→0077 停机原地升级,dev E2E 四腿全绿);前轮:切片 14(§3.48)、切片 13(§3.47);实施计划 = docs/upc-m3-closeout-m4-plan.md)
+> 最后更新:2026-12-31(这一行自 §3.58 之后没再随节更新;最新进度见文末 §3.192～§3.196 的入库段、「状态对齐记一笔」、§3.197 ～ §3.201 的入库段、§3.202～§3.205(已随 050b4dd9/51217b25 入库并 12-31 两轮部署,节头由 §3.207 回翻)、§3.206(S15 按项目开放,补节)与 §3.207(评审修复批,已入库已推送、未部署)、§3.208(动线评审第二批,已推送)、§3.209(剥离兼容层批 0/1,已入库、已推送、未部署)、§3.210(剥离兼容层批 3:批 2 遗留红测收口,vitest 全量 324 文件全绿,已实现、未提交、未部署 —— 剥离兼容层批次至此收口)、§3.211(剥离兼容层评审修复批:四项 P1 + 两项 P2 + 顺手清理,已实现、未提交、未部署)、§3.212(复评收口:三项边界缺口 + 两项新增回归,已实现、未提交、未部署)、§3.213(第三轮收口:混合重跑独立留档 + 提交窗口 + 重试真修 + 副本摘引用 + 预览停用边界,已实现、未提交、未部署 —— 注意 tests/test_review_fixes_compat_strip.py 为未跟踪新文件,提交时须 git add)、§3.214(第四轮收口:前端异步状态一致性 —— execSynced 改条目真实状态 + syncSeq 序号 + namesSeq 先作废再判缓存,零后端改动,已实现、未提交、未部署)、§3.215(第五轮收口:跨层契约与入口一致性 —— 详情面补 projectId + 凭证资格/配置上下文分职 + 错误态锁提交,已实现、未提交、未部署)。以下为 2026-12-04 凌晨的原记:**§3.58 补记:残留清点** —— 仓库侧无未提交 / 未推送(工作区干净、远端头 == `dd14f2f6`;SSH fetch 通道被重置,经 HTTPS `ls-remote` 复核);清掉两遍全量测试写进真实 `data/runs/cases` 的 **299 个案卷目录 / 540 个文件** + 运维索引 `2026-12-03.jsonl` 2 行(测试写真实 `DATA_DIR` 的封闭性缺口,发现 5,未改代码),以及 `%TEMP%\gimbal-deploy` 临时目录;admin 当晚两条真实执行的案卷保留)。以下为 12-03 深夜口径 —— **M5 E2E 残留清除 + 迁移 0080 服务端默认值收敛,§3.58**:沙箱账号 `sb_c4e823cea3` 与其 989 次每分钟定时器执行经应用删除路径清除(dev 库 18,182 → 5,614 行);去口令 E2E 脚本入库 `scripts/m5_e2e_acceptance.py`;迁移 **0080_server_default_converge** = 52 列摘存量默认值 + `exec_configs` 两时间戳补 `now()`(downgrade 对称)—— 修掉存量库上新建执行配置必 409 的真缺陷;漂移门打开 `compare_server_default`(红 54 → 绿 0);本机 dev 库原地升 0080;已提交推送 `2ec48d47` `7d0d3fbd` `fee54f57`,文档 `18d28cd1`)。以下为同日晚口径 —— **DP-07 切换规则四项 + M7 纯清理落地,§3.57**:切换器「最近访问」分组 / 切换保留模块 / 文案统一 / `useLeaveGuard` 全站统一(顺带修掉 ProjectLayout 同记录换项目守卫失效、场景集 800ms 防抖窗口丢改动两处真缺陷);M7 = 演练库删除 + `D:/Gimbal/backups` 中间产物清运 + 漂移门 fixture 重转储 **0079**(门脚本比对步改 psycopg 3);纯前端 + 仓库清理,零迁移、零后端改动;已提交 `046077f6`(M7 门 / fixture `fee54f57`)。以下为 2026-12-02 晚口径 —— **项目模块轻量改造 P0 / P1 落地,§3.54**:寻址契约成文 + 守卫 `18da5ba4`、私有 Carry 开放 + 矩阵守卫 `7cb9bb96`、成员读面开放 `82204482`、recent-visits 一表两端点 + 迁移 **0078** `798d1e1e`;dev 库已随升 0078;回刷修正 recent-visits 一处时钟混用测试 + §3.42 遗留文字;下一批 P2 项目壳 v2。以下为同日早 M5 收官口径 —— **阶段 6 · M5 收官:切片 15 全部落位(§3.49 演练 → §3.50 E2E 承接 → §3.51/§3.52 两真缺陷收口 → §3.53 真实切换 0066→0077 + dev E2E 四腿全绿;验收 20 三腿全过)。遗留 = M7 纯清理(演练库 gimbal_m5_rehearsal/中间产物/漂移门 fixture 重转储)+ AC-18 真实后端贯通腿随 Integration Suite 订阅切片(立项前无排期)。当前主线已转入前端重设计(feat/project-first-nav-impl:UPC 交互稿/Proof 品牌/工作台卡片)。以下为 §3.49 演练段历史记录** —— ①准入:M3/M4 全部合入(§3.43–§3.48)、链 0066→…→0076 单父链无分叉、dev 库实测停 0066(计划/D15「0070」勘误,切换窗口 = 0067..0077)、零在飞连接、dev 全程零写入 ②回退备份 app-pg-20261129-231110-pre0067.dump(public 43 表对账无缺)③15432 另建 gimbal_m5_rehearsal 恢复转储逐位一致,演练 = 0067 → §20.6 整备(解除 6 行跨区 suite_members,私有套件引用公共原件,审计入账)→ head 十连过;断言脚本 scripts/m5_switch_assertions.py 三子命令,验收 20 两腿机械化:**PASS 11/11**(清零面/找平/逐列摘要/新增表,dev 6763 行资产逐列无损)④漂移门首喂 dev 真实 schema0066 快照拦下 **7 项真收敛缺陷**(fixture 停 0023 未随发版推进 = 欠账)→ 新迁移 **0077_m5_shape_converge** 收敛(fresh 守卫空转,downgrade 对称;PG 反射坑:约束底层索引同名 → 存在性检查移到删约束后),门复跑 0 拦截 + downgrade/upgrade 双向验证 ⑤案卷清理步演练:隔离副本 21552 目录 → 0 残留,真实 DATA_DIR 未动 ⑥E2E 前置:演练后端:8000 + plate:8890 双起、升级库过启动守卫、自举注册登录通;自举编排器契约漂移(url/alias 凭据 → system/envId + service_identities 条目)登记承接 ⑦后端变更出口:全量 15432 xdist 2576/3/0 与基线同数 (§3.49);⑧**E2E 承接段:自举编排器契约追赶完成,黄金链路 8/8 全绿(真实引擎端到端)= 场景执行腿 ✅;重新订阅 ✅、签发令牌 ✅;顺带修复真平台缺陷 integration-sweep 双重 import 错(该后台任务自 3B 注册以来从未成功运行)⑨Integration 调度腿:订阅/触发/派发闸全通、执行行进入 running 但派发管线长时间不收口 —— 3B 派发链专项排查登记(§3.50);真实切换待该腿收口,契约快照不动,Ruff 新文件零违例 changed ≤ 基线,diff-check 干净(§3.49);真实切换已完成(§3.53,2026-11-30:0066→0077 停机原地升级,dev E2E 四腿全绿);前轮:切片 14(§3.48)、切片 13(§3.47);实施计划 = docs/upc-m3-closeout-m4-plan.md)
 
 ---
 
@@ -11540,3 +11540,87 @@ P05 的第二刀:项目执行配置的深度编辑不另做一份 —— 个人�
 **验证。** 全量门:vue-tsc 0 / eslint 0 / vitest 全量 **324 文件全绿、3992 通过 + 3 跳过(3995 例)**,较批 2 的 3983 过补齐 9 红并新增 CaseComposer.run 断言形状修正(node v22.23.3)。产品代码零改动(本笔 diff 全部在 ``__tests__`` 下,10 个文件 +32/-31 行),后端无需复跑。变异不另跑:本笔不改实现,翻的都是批 2 已跑过变异的那批实现的断言口径。
 
 **遗留。** 无 —— 剥离兼容层批次(批 0~3)至此全部收口。:8188 仍跑 ``51217b25``,批 0~3 均未部署;批 1 的换用行为变化与批 2 的 0086 剥列迁移上 :8188 时按 §3.209 部署提示公告与对账(audit_scheme_writes.py 前置)。
+
+### 3.211 剥离兼容层批 0~3 的评审修复批:四项 P1 + 两项 P2 + 顺手清理(2026-12-31 深夜;已实现、未提交、未部署)
+
+**缘起。** 全仓能力评审(第四份,覆盖 ``2c245dd0..9ae68fe1`` 共 186 文件)给 72/100,点名六项经临时测试实际复现的问题,建议修复后再上共享开发机。六项全部核实属实,本批逐一修复 + 先红后绿用例 + 顺手清理三项。
+
+**P1-01 场景集执行配置没有贯通(suites.py)。** 修前 ``execConfigId`` 只在编排模式生效:聚合模式的 ``_plain_entries`` 没传、validate 的聚合段 ``PrecheckItem`` 没带(评审实测:``/validate`` 422 拒、``/run`` 201 用错身份启动)。修:①聚合 run 的 ``_req_from_scheme``/裸基线请求都带 ``exec_config_id``(含无默认方案成员);②validate 聚合段 ``PrecheckItem`` 带 ``_req_exec_cfg``(校验与发起同一份解析 —— 修后 ``configError`` 如实点名);③validate 编排段与发起同款「单元未显式选定时并进」;④前端 ``SuiteRunControl``/``validateSuite`` 加 ``execConfigId``,预检弹窗出执行配置选择器(初值 = 本项目工作选择,惰性取 store 免测试强依赖 Pinia;输入指纹把选择加一维,变了结论作废),run 事件带第三个参数,三个宿主(SuiteCompose / useSuiteActions / SuitesModule / SuiteManage)贯通。本机已在 0086,重跑失败演示场景由后端用例钉住。
+
+**P1-02 失败重跑丢失首发执行配置(suites.py)。** 修前 ``_rerun_inputs`` 只恢复凭证来源与临时调整,显式执行配置恒 None(评审实测:两单元首发配置 1、重跑空)。修:新 ``_launch_exec_cfg`` 从留档 graphSpec 读回**全图一致**的那一份(单元各自显式的留在各单元随重跑生效,无单一值可回放 → None;形状不对 409 不悄悄换回默认链),rerun-failed 与 validate 重跑预检都带回。评审实测场景由 ``test_rerun_failed_replays_launch_exec_config`` 钉住。
+
+**P1-03 预览与实际执行不一致(RunConfigPanel.vue)。** 修前 ``previewBindings`` 独立拼装(``assembleExplicitBindings`` 不看所选方案),默认方案上临时换绑后切到自建方案,预览残留换绑、预检与发起实际 ``{}``。修:``previewBindings`` 与 ``currentPayload`` 同源 —— 默认方案态 = 右栏显式改绑,自建方案 = 空(两条消费方:``previewBody`` 与 ``EffectivePreviewDialog`` 的 ``:service-bindings`` 一并修)。先红后绿用例钉在 participants 测试(切换方案后预览与发起同口径)。
+
+**P1-04 角色影响预览跨项目误报(projects.py)。** 修前预览按 ``holder_id`` 全局读 ``idle`` 订阅,实际移除联动(``pause_instances_of_removed_member``)只暂停**本项目模板**上的 ``idle+running``(评审实测:个人空间 idle 被列实际不动、本项目 running 反而漏)。修:预览与写侧同一谓词 —— 本项目未移除模板上、该成员的 ``idle+running``;``RoleImpactOut`` 文档串同步。既有 ``test_role_impact_preview.py`` 随口径翻正(模板从私有空间挪进本项目,idle+running 两条都点名)。
+
+**P2-01 0086 迁移自动解除历史阻塞(0086 迁移)。** 修前升级把 ``blocked`` 行无条件清 ``ready``、不递增修订、降级恢复不了 —— 不可逆状态变化。修:存量防护加第四道 —— ``blocked`` 非零即 ``RuntimeError`` 中止(处置指引:先在应用里解绑组合,修复链路自愈为 ready);保留的清零步只兜底竞态窗口的理论残行。新增迁移用例 ``test_0086_blocked_rows_guard``(blocked 行 → 拒;自愈 → 过)。本机库 80 方案全 ready(§3.210 部署轮已核),不受影响。
+
+**P2-02 旧绑定字段 snake_case 静默接受(scenario_composer.py)。** 修前 ``RunScheme`` 的 ``_reject_retired_bindings`` 只拒 camelCase;snake_case(``exec_config_id``/``account_combo_id``/``service_bindings``)经 ``populate_by_name`` 吃进再静默丢,旧客户端误以为保存成功。修:两种命名形态同列拒绝清单,同样 422 ``binding_field_retired``。新增用例钉三种 snake_case 字段。
+
+**顺手清理(评审「值得顺手清理」三项)。** ①Runner.vue 启动条注释与 QTip 仍说「方案固定…不自动换用条目」(与批 1 统一换用语义相反)→ 翻成新口径(方案不再固定;默认行同样按显式语义换用);②ExecConfigPicker 的「跟随项目默认」独立项(``project_default``)与首项「跟随」在批 2 后语义重合 → 只留首项;宿主持历史值时给不可选占位(值不改写,``execChoiceKeys`` 仍认);③恒定返回的兼容函数(``scheme_pinned_exec_config`` 恒 None、``release_scheme_pins`` 恒 0、``mixedCompatCount`` 恒 0)—— 本笔未删:它们各有存续理由(调用链形态保留、downgrade 对称、启动计数算式),删了要动三处调用方,收益小于扰动,留给下一批。
+
+**验证。** 先红后绿:六项各至少一测(后端新文件 ``test_review_fixes_compat_strip.py`` 6 条 + 迁移 ``test_0086_blocked_rows_guard`` 1 条 + 前端 preflight 执行配置 2 条 + participants 预览一致性 1 条);既有用例随口径翻正(role_impact 3 条翻项目域语义;validateSuite 全调用断言加第 5 参;run 事件断言加第 3 参)。门:契约三道重生后全绿(validate 请求体多 execConfigId,快照 325 端点不变)+ ruff 基线 2777 持平(新增发现的 import 排序/未用变量当场清掉)+ 前端 vue-tsc 0 / eslint 0 / vitest 全量 324 文件 3995 过 + 3 跳过(新增 3 条)+ 后端全量(一次性库 ``gimbal_dep_20270101``)4926 过 + 2 跳过 / 0 失败(迁移串行 27 过含新护栏;上批基线 4919 过,加本批 7 条新测对上),一次性库已删。
+
+**部署提示。** :8188 上本批与批 0~3 一起上时,0086 前置盘点除三类绑定外**还要看 blocked 行**(``SELECT count(*) FROM composer_run_schemes WHERE repair_status='blocked'``,非零先处置);批 1 的换用行为公告照 §3.209。本机三服务跑 ``5ffa18b5``、库 0086,本批未部署本机(用户未指示;上时按 runbook 同款门)。
+
+## 3.212 剥离兼容层评审修复批 · 复评收口(第五份评审,2027-01-01)
+
+§3.211 的复评(82/100)给了五项:上次六项里三项收口(P1-03 / P2-01 存量防护 / P2-02 旧字段),三项边界缺口 + 两项新增回归。逐项核实后全修:
+
+**P1-01 边界(前端首次加载丢工作选择)。** SuiteRunPreflight 开窗时 ``ensureReady()`` fire-and-forget,下一行立刻 ``workingChoiceOf`` —— 条目没就绪读不到缓存,取空值;加载完成后也不再同步(已保存的工作选择静默丢)。既有新增测试提前 ``ensureReadyAsync`` 恰好绕过。修:``syncExecChoice`` 等那一次 ``ensureReadyAsync`` 落地后再取一次、按新选择重检;``userTouched`` 守卫 —— 用户在就绪前已改选时不覆盖(异步结果不覆盖用户刚做的临时改选,ExecConfigPicker 的 ``@update`` 走 ``onExecChanged`` 置位)。
+
+**P1-02 后半(单元级独立配置装配丢弃)。** ``_build_graph_spec`` 的单元键白名单(``schemeId/row/map/injectionEntryIds``)没有 ``execConfigId`` —— API 保存进 ``mode_config.units`` 的单元级配置在装配时被静默丢弃,预检/首发回落请求级或默认链(复评实测:保存 auth=1/order=2、请求级 1,预检和首发都成 1)。修:白名单加这个键(单元级优先,请求级只并进未显式选定的单元 —— 与注释声明一致);写入面同步加正整数校验(``_validate_composition``,repeat/nRuns 同款口径,垃圾值 422 挡在库外)。重跑侧语义不变:重跑按**当前**编排重建 graph_spec(与 schemeId/row 同语义,``_check_replay_units`` 核单元没被换),单元级配置随当前编排生效;请求级一致值照旧 ``_launch_exec_cfg`` 回放。
+
+**P2-01 复评(预览不知操作语义)。** 上批把订阅谓词修对了,但预览不知道操作者要干什么:降级/提升也提示「订阅将暂停」(写侧 patch 根本不走 ``_after_member_left``)。修:role-impact 加 ``action``(``change_role|remove|leave|disable``)与 ``targetRole`` 查询参数 —— 订阅联动只属于 remove/leave/disable;令牌失格 = 离场或降出 admin(change_role 带 targetRole 非 admin),提升/同级 = 空影响;不带参数(旧客户端)= 保守口径只提示令牌。前端 ProjectMembersPanel 改角色传 ``change_role + targetRole``、移除传 ``remove``(getRoleImpact 签名加两参,http params 透传)。
+
+**P2-02 新增(run 模型缺 ge=1)。** validate 的 ``_SuiteValidateIn.execConfigId`` 有 ``ge=1``、run 的 ``_SuiteRunIn`` 没有 → 0/-1 经内部 RunRequest 触发未处理校验异常 500。修:补 ``Field(default=None, ge=1)``。
+
+**P2-03 新增(配置列表首次加载失败后无法恢复)。** ``loadNames`` 在请求成功前就置 ``namesLoadedFor`` —— 首次失败后同项目重开不再请求,选择器永远只有「跟随」。修:成功才置位(失败不缓存 = 下次开窗重试);期间换项目的守卫改判「已取到别的一份」。
+
+**验证。** 先红后绿:后端 +5(单元级装配贯通 + 写入面拒垃圾值 + run 拒非正整数 + 预览按动作算 3 条:降级不虚报订阅 / 提升空影响 / 移除照列);前端 +2(首次加载场景 —— getProjectContext 挂起、就绪后同步工作选择并按它重检;既有 readyStore 用例不动);既有用例随口径翻正(role_impact 参数化三条翻 action 传参 + scoped_to_project 传 ``action=remove``;ProjectMembersPanel 两处断言加 action 参数)。
+
+**验证(门禁)。** 契约三道重生后全绿(role-impact 多 action/targetRole 查询参、run 的 execConfigId 快照多 minimum:1,端点 325 不变)+ ruff 基线 2777 持平(新文件的未用解包变量当场清掉)+ 前端 vue-tsc 0 / eslint 0 / vitest 全量 324 文件 3996 过 + 3 跳过(§3.211 的 3995 过 + 新增首次加载 1 条)+ 后端全量(一次性库 ``gimbal_dep_20270101b``):4932 过 + 2 跳过 / 1 失败—— 失败是角色字面量守卫 ``test_no_new_role_literal_comparisons``(抓到 role-impact 新代码写 ``targetRole != "admin"`` 字面量,守卫本职),换 ``ProjectMember.ROLE_ADMIN`` 常量后复验全绿(本节门禁数字 = §3.213 重跑后的那一轮)。
+
+## 3.213 第三轮评审收口(2027-01-01,第五份评审的复评)
+
+§3.212 的第三轮复评(85/100)给了五项:混合配置重跑换身份(P1)、等待期提交窗口(P1)、配置列表重试未生效 + 跨项目竞态(P2)、跨域副本保留不可用配置引用(P2)、预览停用等边界(P2)。核心判断与本批修法一致:**配置来源没有完整留档、异步状态没有完全纳入运行条件** —— 集中补这两根柱子。
+
+**P1-01 混合配置重跑换身份(最重)。** 根因:``_launch_exec_cfg`` 从**合并后**的 graph_spec 反推请求级选择 —— 合并已丢来源:「单元显式 1 + 其余跟随请求级 2」存成 [1, 2],反推得 1(把单元的当成请求级,重跑变 [1, 默认]);「单元显式 1 + 请求级 2」全图无一致值,反推 None(重跑 [1, 默认])。修:发起时请求级选择**独立留档** ``config_json.launchExecConfigId``(键恒在,None = 首发**明确**没带 —— 与无键的旧档区分开),重跑直读不再反推;无键的旧档走反推兜底(全图一致值凑巧是请求级的;不一致 → None 按当前编排解析,不再 409 —— 旧档本无可靠来源可核)。单元级留档与优先级不变:仍在 graph_spec、随当前编排解析、优先于请求级。新用例钉三形态:混合(留档 2 重跑收 2)/ 显式 null(首发没带 → 重跑不带)/ 全请求级(直读)。
+
+**P1-02 等待期提交窗口。** §3.212 修了「就绪后同步」,但等待期间第一发预检按「跟随」回来是绿的,发起键可点、事件带 undefined。修:``execSynced`` 状态进 ``canRun`` —— 同步未完成禁止提交(比锁按钮更重要的是不带着错的配置发起);新用例钉窗口内点击无效、就绪后才放行。
+
+**P2-01 重试未生效 + 竞态。** 上轮的「成功才置位」形同虚设:每个请求 ``.catch(() => [])`` 吞成空表,``Promise.all`` 恒成功。修:``loadNames`` 不再吞错(失败 = 异常上抛、不置缓存,调用方 ``.catch`` 只做「不拦预检」);``namesSeq`` 序号守换项目后晚到的旧请求(修前 ``namesLoadedFor === pid`` 在失败重试交错里错位,B 的晚回包盖掉 A 的清单)。
+
+**P2-02 跨域副本带不走配置引用(新增)。** 单元级 ``execConfigId`` 上了执行链,复制/发布链没跟:副本引用源项目配置行,目标域解不到 → 预检 ``exec_config_not_found``。修:``suite_copy.remap_config_references``(转副本/项目导入/提升共享共用)与发布副本的 ``_strip_unit_exec_configs`` 一律摘除该键 —— 副本单元回落跟随(批 1 语义的默认链),引用者在副本里重选;纯函数面新用例钉摘除 + 其余单元配置保留。
+
+**P2-03 预览三个边界。** ① 旧客户端(不带 action):改按**原角色**判 —— member/user 原角色不会新增失格,不虚报(修前列了,与文档保守口径不符;现在「保守」= 只在可能真降出时列)。② member→user:原角色非 admin,令牌本就已不可用,没有**新增**影响 —— 修前只看目标角色、虚报。判定改 ``demote = 原角色 admin ∧ 目标非 admin(或未带)``。③ 停用(disable):写侧 ``pause_subscriptions_of_deactivated`` 只动 **idle**(running 由认领闸兜底)—— 修前借了移除的 idle+running 谓词,虚报 running 暂停;预览按动作选状态域。
+
+**验证。** 先红后绿:后端 +3(混合三形态重跑 / 复制摘除纯函数 / 旧客户端 + member→user)+ 既有 2 条翻正(``test_rerun_launch_exec_cfg_from_graph_spec`` 翻新档直读语义、``[deactivate]`` 翻只-idle);前端 +1(提交窗口:等待期间点击无效、就绪后放行)。门禁:契约三道重生后全绿(端点 325 不变)+ ruff 2777 持平(测试文件 import 排序/未用导入 ``--fix`` 清掉)+ 前端 vue-tsc 0 / eslint 0 / vitest 全量 324 文件 3997 过 + 3 跳过(§3.212 的 3996 + 提交窗口 1 条;首轮 1 红测 = SuitesModule.test 没 mock getProjectContext,jsdom 里真实 axios 永不返回、execSynced 停 false 锁了按钮 —— 补全局 mock 后全绿)+ 后端全量(一次性库 ``gimbal_dep_20270101f``)4935 过 + 2 跳过 / 0 失败(§3.211 的 4926 + 本批后端 9 条新测对上;首轮 1 error = 已删测试 ``test_review_4273`` 的陈旧 pyc 残留,清掉重跑),一次性库已删。
+
+## 3.214 第四轮评审收口:前端异步状态一致性(2027-01-01)
+
+第四轮复评(88/100):后端五项里 3 项收口(混合重跑 / 跨域副本 / 角色预览),2 项前端仍有竞态 —— 结论与修法同向:**风险集中在前端异步状态管理**。后端 ``launchExecConfigId`` 独立留档方案被评审认可,本批零后端改动。
+
+**P1-01 在途加载由别人驱动时误放行。** ``ensureReadyAsync`` 遇到 ``resume()`` / Layout 驱动的在途加载会**立即返回**(条目仍 loading),修前的 ``finally`` 却无条件 ``execSynced = true`` —— 提交窗口敞开,评审实测:全局页恢复中开窗提交 → undefined;就绪后再提交**仍** undefined(重同步只在 ``ensureReadyAsync`` 落地那一拍,别人驱动的落地错过了)。修:``execSynced`` 从一次性 ref 改为**条目真实状态的 computed**(open ∧ 有项目 → 条目 ready/error 才真;条目经 ``watch`` 观察,不依赖 await 返回的时刻),就绪那一拍由 ``watch(execSynced)`` 收口 —— 补读工作选择 + 重检,别人驱动的落地也能接上。
+
+**P1-02 旧项目的晚到回包污染新弹窗。** ``syncExecChoice`` 无请求序号/归属校验:项目 A 的配置请求在途时关窗换 B,A 的回包落地后把 B 弹窗的 ``execChoice`` 改成 A 的 9(评审实测:B 上下文 loading、预检与发起事件都带 A 的 9)。修:``syncSeq`` 同步序号 —— 关窗 / 换项目时 ``syncSeq += 1`` 作废在途轮,落地回包 ``my !== syncSeq`` 直接丢;选择只从**当前** props 的 pid 读。
+
+**P2-01 配置列表缓存的跨项目覆盖。** 修前缓存判断(``namesLoadedFor === pid``)在 ``++namesSeq`` **之前** —— A → B → A 的最后一跳直接命中缓存返回,B 的在途请求没人作废,B 的晚回包盖掉 A 的清单。修:``loadNames`` 第一步先 ``++namesSeq``(作废一切在途,含上一项目的)再判缓存。环境名请求单独 ``catch``:读不到只是名字回退到 id,不再把已成功的配置行一起拖垮(``Promise.all`` 整体失败 = 选择器只剩「跟随」)。
+
+**P2-02 SuitesModule.test 夹具适配。** 复评的「执行先过预检用例失败」与我在 §3.213 全量里遇到的是同一条:夹具没 mock ``getProjectContext``,新守卫把按钮锁死。已在上一轮补全局 mock(``vi.mock('@/api/projects')`` 部分覆盖,ctxOf 同款形状),复评验证 253/254 里那 1 条即此。
+
+**回归测试(评审要求的三类场景)。** 前端 +2:①在途加载由别人驱动(``store.resume(5)`` 挂起 getProjectContext,验证立即返回也不放行、就绪后按 9 发起);②关闭重开 + 跨项目(A 请求挂起 → 关窗 → 换 B,A 的晚到回包不得改 B 的选择/不得解锁,B 落地后按 B 的 4 发起)。
+
+**验证。** 前端受影响面 86 文件 1162 条全过(含新 2 条);vue-tsc 0 / eslint 0;后端本批零改动,复评的定向 133/133 + 全量 4935 过(§3.213 那轮)沿用。前端全量 324 文件 3999 过 + 3 跳过(§3.213 的 3997 + 竞态 2 条)。
+
+## 3.215 第五轮评审收口:跨层契约与入口一致性(2027-01-01)
+
+第五轮复评(90/100):§3.214 的四项原始复现场景全部通过,但扩大到真实页面入口后出新 3 项 —— 核心判断:**组件自身测试全绿,真实详情响应却给不出组件需要的项目上下文**(跨层契约缺口)。
+
+**P1-01 三入口执行配置不贯通(最重)。** 后端 ``SuiteDetailOut`` 没下 ``projectId``(列表摘要面有、详情面漏);管理/编排页拿不到归属 → 预检弹窗的执行配置选择器不显(且两页即使拿到也会把私有空间滤成 null —— 一个 ``projectId`` 两用:既当凭证资格、又当配置上下文)。评审实测:同一套工作配置,列表入口带 9,管理/编排入口 undefined。修:①后端 ``SuiteDetailOut`` 补 ``projectId``(真实归属,私有空间 = 默认空间行 id;``_detail_out`` 单点下发);②前端 ``SuiteRunPreflight`` 拆 ``execProjectId``(执行配置上下文 = 真实归属,私有空间也算)与 ``projectId``(凭证资格 = 协作项目成员)两个 prop,缺省回落 ``projectId``(旧宿主兼容);③SuiteManage 传 ``exec-project-id = detail.projectId``、SuiteCompose 传 ``suiteProjectId``(真实归属),凭证资格照旧滤。新增后端用例(详情带归属)+ 前端用例:私有空间贯通 / 三入口(列表 vs 管理/编排形态)同配置同参数。
+
+**P2-01 上下文加载失败静默回退。** §3.214 的 ``execSynced`` 把 error 也当「同步完成」—— 上下文拉取失败时按「跟随」放行,已保存的工作选择被静默丢。修:错误态改**锁提交**,出「项目信息暂时读不到」横幅 + ``retryContext`` 重试键(重发 ``ensureReadyAsync``,成功后 ``watch(execSynced)`` 收口按工作选择重检)。新用例:失败锁提交 → 网络恢复重试 → 按 9 发起。
+
+**P2-02 切项目后旧清单残留。** 序号修复有效,但没清**已展示**的旧列表:A 成功加载后关窗换 B,B 的取数失败 → 下拉仍显 A 的行,选了会把 A 的配置 id 带进 B 的预检。修:``loadNames`` 取数起步(判缓存未命中后)先 ``execRows.value = []`` 清旧清单。
+
+**验证。** 后端 +1(详情带归属 id);前端 +3(私有空间贯通 / 三入口同配置 / 错误锁提交重试);契约三道重生后全绿(详情快照多 projectId,端点 325 不变)+ ruff 2777 持平 + vue-tsc 0 / eslint 0;前端全量与后端全量(一次性库 ``gimbal_dep_20270102``)随本批复跑(数字随结果回填)。

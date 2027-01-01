@@ -358,6 +358,10 @@ export interface SuiteRunControl {
   /** 串联只跑到某一步 */
   toNode?: string
   credentialSource?: 'personal' | 'project'
+  /** 请求级显式执行配置(评审 P1-01 修):编排并进全图、聚合随各成员请求
+   *  下发,预检同一个字段 —— 校验认了它,结论才是带着这份选择发起会得到的
+   *  那个。缺省 = 默认链(各单元/成员的项目默认行)。 */
+  execConfigId?: number
   /** 逐单元的请求级临时调整(第五步 5-3,Q08):键的约定与 only 相同 ——
    *  编排模式按单元 ref(before / main / after 都认)、聚合模式按 main 成员的
    *  scenarioId。与发起、校验同一份解析;不认识的键 422 点名。 */
@@ -393,17 +397,24 @@ export async function rerunFailedUnits(
 }
 
 /** 不入队的预检(第 3 步):服务端权威结论(执行器编译 + 逐成员
- * _precheck_one + 认证别名 + 在途)。``participantOverrides`` 与发起是同一个
+ *  _precheck_one + 认证别名 + 在途)。``participantOverrides`` 与发起是同一个
  *  字段(第五步 5-3):校验认了它,结论才是带着这份调整发起会得到的那个;
+ *  ``execConfigId`` 同款(评审 P1-01 修,聚合与编排都随预检下发/并进);
  *  编排模式的回包带逐单元的生效明细(``units``)。 */
 export async function validateSuite(
   suiteId: number, credentialSource?: 'personal' | 'project',
   participantOverrides?: Record<string, ParticipantOverride[]>,
   scope?: SuiteValidationScope,
+  execConfigId?: number,
 ): Promise<ValidateOut> {
+  const body = {
+    ...scope,
+    ...(participantOverrides ? { participantOverrides } : {}),
+    ...(execConfigId != null ? { execConfigId } : {}),
+  }
   const { data } = await http.post<ValidateOut>(
     `/suites/${suiteId}/validate`,
-    scope || participantOverrides ? { ...scope, ...(participantOverrides ? { participantOverrides } : {}) } : null,
+    Object.keys(body).length ? body : null,
     { params: credentialSource ? { credentialSource } : {} })
   return data
 }

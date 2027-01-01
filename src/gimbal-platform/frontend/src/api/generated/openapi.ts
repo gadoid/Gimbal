@@ -1998,9 +1998,9 @@ export interface RestoredEntity {
 // 动线评审高#2:角色调整(降级/移除/停用)前的只读影响预览。
 // 
 // 事实来源与写路径同源:令牌 = ``principal_id ∧ kind=project ∧ 未吊销``
-// (写侧 notify_holder_lost 同一集合);订阅 = ``holder_id ∧ state='idle'``
-// (写侧 pause_subscriptions_of_deactivated 同一谓词,running 不列 ——
-// 在飞由收口后下一拍认领闸兜底,写侧同口径)。效果语义在字段里
+// (写侧 notify_holder_lost 同一集合);订阅 = **本项目模板**上该成员的
+// ``idle ∧ running``(写侧 pause_instances_of_removed_member 同一谓词
+// —— 评审 P1-04 修:此前按用户全局读 idle,跨项目的订阅也被列进来
 export interface RoleImpactOut {
   subscriptionEffect?: unknown
   subscriptions?: Array<number>
@@ -2536,6 +2536,7 @@ export interface SuiteDetailOut {
   mode: unknown
   modeConfig?: Record<string, unknown> | null
   name: unknown
+  projectId?: number | null
   rev?: number
   suiteId: number
   updatedAt?: unknown | null
@@ -2847,7 +2848,10 @@ export interface _SuiteRunIn {
 // 5-3 起多一个可选的请求体,不带照旧):``participantOverrides`` 与发起是
 // 同一个字段、同一份键的约定 —— 校验认了它,结论才是带着这份调整发起会
 // 得到的那个;回包的 ``units`` 列出逐单元的生效明细。
+// 
+// ``execConfigId``(评审 P1-01 修):与发起同一个字段 —— 聚合模式随
 export interface _SuiteValidateIn {
+  execConfigId?: number | null
   only?: Array<unknown>
   participantOverrides?: Record<string, Array<ParticipantOverride>> | null
   rerunExecutionId?: number | null

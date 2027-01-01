@@ -120,15 +120,22 @@ class RoleImpactOut(BaseModel):
     """动线评审高#2:角色调整(降级/移除/停用)前的只读影响预览。
 
     事实来源与写路径同源:令牌 = ``principal_id ∧ kind=project ∧ 未吊销``
-    (写侧 notify_holder_lost 同一集合);订阅 = ``holder_id ∧ state='idle'``
-    (写侧 pause_subscriptions_of_deactivated 同一谓词,running 不列 ——
-    在飞由收口后下一拍认领闸兜底,写侧同口径)。效果语义在字段里
-    固定为提示语键,不在此重演写侧逻辑。"""
+    (写侧 notify_holder_lost 同一集合);订阅 = **本项目模板**上该成员的
+    ``idle ∧ running``(写侧 pause_instances_of_removed_member 同一谓词
+    —— 评审 P1-04 修:此前按用户全局读 idle,跨项目的订阅也被列进来
+    (实际不会动),本项目 running 的反而漏掉(移除联动会暂停)。效果按
+    ``action`` 算:只有移除才触发订阅联动暂停(评审 P2-01 复评修:修前
+    预览不知道操作者要干什么,降级/提升也提示「订阅将暂停」,与写侧
+    不符 —— patch 只在令牌负责人失格时提醒换绑,不动订阅);令牌失格
+    同理只在离开成员关系(移除)或降出 admin 时成立,提升/改同为
+    member 是空影响。效果语义在字段里固定为提示语键,不在此重演写侧
+    逻辑。"""
     userId: int
+    # 按 action 过滤后的受影响面(动作不触发的不列 —— 空清单 = 无影响)
     tokens: list[RoleImpactTokenOut] = []
     subscriptions: list[int] = []
     # 效果键(枚举留给前端文案):令牌 = 负责人失格,暂不可用,须换绑;
-    # 订阅 = holder 停用分支同款暂停(重新启用后本人可「启动」恢复)
+    # 订阅 = 移除/停用的联动暂停(重新加入/启用后本人可重新确认恢复)
     tokenEffect: str = "holder_ineligible"
     subscriptionEffect: str = "paused"
 
@@ -1484,12 +1491,24 @@ async def add_member(
              response_model=RoleImpactOut)
 async def get_role_impact(
     user: CurrentUser, db: DbSession, project_id: int, member_user_id: int,
+    action: Literal["change_role", "remove", "leave", "disable"]
+    = "change_role",
+    targetRole: Literal["admin", "member", "user"] | None = None,
 ) -> RoleImpactOut:
     """动线评审高#2:改角色 / 移除前的只读影响预览(降级/移除/停用共面)。
 
     权限同写面 member.manage(只提示操作者有权知道的明细);紧急移除仍可
     直接执行,预览不是闸。查询集与写侧同源(见 RoleImpactOut 文档串)。
-    """
+    ``action``(第三轮 P2-03)= 即将执行的动作,与对应写操作的影响判定
+    同口径:change_role 按 ``targetRole`` 对**原角色**算(降出 admin →
+    令牌失格;降入/同级 → 无新增影响 —— member→user 令牌本就不可用,
+    不重复提示;patch 写侧不动订阅);remove / leave → 令牌失格 + 本项目
+    idle+running 订阅联动暂停(写侧 ``_after_member_left`` 同一集合);
+    disable → 令牌失格 + **只 idle** 订阅暂停(写侧
+    pause_subscriptions_of_deactivated 只动 idle,running 由认领闸兜底
+    —— 修前借了移除的谓词,虚报 running 暂停)。旧客户端不带参数 =
+    change_role 不带 targetRole:按「原角色是 admin 才可能降出」判
+    (member/user 原角色不会新增失格,不虚报)。"""
     await require_project(
         db, user, project_id, "member.manage",
         closed=_no_members("私有/公共项目无成员概念,没有角色影响可看"))
@@ -1503,6 +1522,7 @@ async def get_role_impact(
                     "message": f"member not found: {member_user_id}"})
     from ..models.access_token import AccessToken
     from ..models.integration_subscription import IntegrationSubscription
+    from ..models.integration_task import IntegrationTask
     from ..services.access_token import PROJECT_KIND
 
     toks = (await db.execute(
@@ -1512,15 +1532,37 @@ async def get_role_impact(
             AccessToken.principal_id == member_user_id,
             AccessToken.revoked_at.is_(None)).order_by(
                 AccessToken.id))).all()
-    sub_ids = (await db.execute(
-        select(IntegrationSubscription.id).where(
-            IntegrationSubscription.holder_id == member_user_id,
-            IntegrationSubscription.state == "idle").order_by(
-                IntegrationSubscription.id))).scalars().all()
+    # 评审 P1-04 修:与写侧 pause_instances_of_removed_member 同一谓词 ——
+    # 本项目未移除模板上、该成员的订阅;此前按 holder 全局读,跨项目信息
+    # 进预览、本项目的反而漏列。第三轮 P2-03:状态域按动作分 —— remove/
+    # leave 联动动 idle+running;disable(pause_subscriptions_of_deactivated)
+    # 只动 idle,running 不列(写侧在飞的由认领闸兜底,预览不虚报)
+    tpl_ids = (await db.execute(select(IntegrationTask.id).where(
+        IntegrationTask.project_id == project_id,
+        IntegrationTask.removed_at.is_(None)))).scalars().all()
+    sub_ids: list[int] = []
+    if tpl_ids and action in ("remove", "leave", "disable"):
+        sub_ids = list((await db.execute(
+            select(IntegrationSubscription.id).where(
+                IntegrationSubscription.template_id.in_(tpl_ids),
+                IntegrationSubscription.holder_id == member_user_id,
+                IntegrationSubscription.state.in_(
+                    ("idle",) if action == "disable" else ("idle", "running")),
+            ).order_by(IntegrationSubscription.id))).scalars().all())
+    # 令牌失格:离开成员关系(remove/leave/disable),或降出 admin
+    # (change_role:原角色 admin ∧ targetRole 非 admin —— 写侧
+    # notify_holder_lost 的调用条件 = demoted 或离场)。member→user 不列:
+    # 令牌本就不可用,没有**新增**影响(修前只看目标角色,虚报)。
+    # targetRole 未带(旧客户端)按原角色判:admin 才可能降出(保守但不
+    # 虚报 —— member/user 的令牌此刻就不可用,与本次操作无关)
+    demote = (action == "change_role"
+              and m.role == ProjectMember.ROLE_ADMIN
+              and (targetRole is None or targetRole != ProjectMember.ROLE_ADMIN))
+    tok_matters = action in ("remove", "leave", "disable") or demote
     return RoleImpactOut(
         userId=member_user_id,
         tokens=[RoleImpactTokenOut(id=tid, name=name, kind="project")
-                for tid, name in toks],
+                for tid, name in (toks if tok_matters else [])],
         subscriptions=sub_ids)
 
 

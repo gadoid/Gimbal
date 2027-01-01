@@ -211,7 +211,7 @@ describe('SuiteManage — 离开保护(DP-07 useLeaveGuard)', () => {
     vi.mocked(suitesApi.putSuiteComposition).mockResolvedValueOnce(detailOf({ rev: 4 }))
     await run.trigger('click')
     await flushPromises()
-    expect(suitesApi.validateSuite).toHaveBeenCalledWith(9)
+    expect(suitesApi.validateSuite).toHaveBeenCalledWith(9, undefined, undefined, undefined, undefined)
     host.unmount()
   })
 

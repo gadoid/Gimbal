@@ -32,6 +32,20 @@ vi.mock('@/api/suites', () => ({
     return (resp?.data as Record<string, unknown> | undefined) ?? null
   }),
 }))
+// 预检弹窗开窗会拉项目上下文(执行配置的工作选择同步,第三轮 P1-01):
+// jsdom 里没有服务端,不 mock 这一条 axios 请求会永不返回 —— execSynced
+// 停在 false、发起按钮禁用。ctxOf 的上下文按项目 id 回给同款形状。
+vi.mock('@/api/projects', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/projects')>()
+  return {
+    ...actual,
+    getProjectContext: vi.fn(async (id: number) => ({
+      id, uid: `pc-${id}`, kind: 'normal', name: '项目', isDefault: false,
+      status: 'active', capabilities: {}, effectivePermissions: {},
+      configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
+    }) as ProjectContext),
+  }
+})
 vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }))
@@ -235,7 +249,7 @@ describe('SuitesModule — 外显按钮与 ⋯ 菜单按能力位', () => {
     expect(await menuKeys(live.w)).not.toContain('run')
     await run.trigger('click')
     await flushPromises()
-    expect(suitesApi.validateSuite).toHaveBeenCalledWith(9)
+    expect(suitesApi.validateSuite).toHaveBeenCalledWith(9, undefined, undefined, undefined, undefined)
     expect(suitesApi.runSuite).not.toHaveBeenCalled()
     live.w.unmount()
 
@@ -350,14 +364,14 @@ describe('SuitesModule — 动作', () => {
     await w.find('[data-testid="prj-suite-run-9"]').trigger('click')
     await flushPromises()
     // 默认个人凭证:validate 不带参(与后端缺省同义)
-    expect(suitesApi.validateSuite).toHaveBeenCalledWith(9)
+    expect(suitesApi.validateSuite).toHaveBeenCalledWith(9, undefined, undefined, undefined, undefined)
     expect(suitesApi.runSuite).not.toHaveBeenCalled()
     expect(document.body.querySelector('[data-testid="suite-preflight-summary"]')?.textContent)
       .toContain('5 个单元')
 
     await body('[data-testid="pf-cred-source"]').setValue('project')
     await flushPromises()
-    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(9, 'project')
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(9, 'project', undefined, undefined, undefined)
     await body('[data-testid="suite-preflight-run"]').trigger('click')
     await flushPromises()
     expect(suitesApi.runSuite).toHaveBeenCalledWith(9, { credentialSource: 'project' })

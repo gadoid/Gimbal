@@ -214,9 +214,11 @@
       @dont-show-again="rememberGuideOff"
     />
 
-    <!-- 试跑/完成后的预检(原型 30,复用) -->
+    <!-- 试跑/完成后的预检(原型 30,复用);凭证看协作资格(runProjectId),
+         执行配置看真实归属(suiteProjectId,第五轮 P1-01:私有空间也贯通) -->
     <SuiteRunPreflight
       :open="preflightOpen" :suite-id="suiteId ?? 0" :project-id="runProjectId"
+      :exec-project-id="suiteProjectId"
       :scope="runScope" :running="running"
       @update:open="preflightOpen = $event"
       @close="preflightOpen = false"
@@ -343,7 +345,10 @@ const runScope = ref<{ only: string[] }>()
  *  没有(旧回包/解析失败)才落默认私有空间(运行时解析,解析不到回落
  *  项目列表)。与 SuiteManage 的 suitesBackTo 同口径。 */
 const suitesListTo = ref('/projects')
-/** S8 收口:suite 所属普通项目(运行面板的凭证来源上下文) */
+/** S8 收口:suite 真实归属项目 —— 凭证来源的资格上下文(runProjectId
+ *  再滤普通项目成员),**也是执行配置的工作选择上下文**(第五轮 P1-01:
+ *  直接传给预检的 exec-project-id,私有空间也贯通 —— 修前被 runProjectId
+ *  一并滤掉,配置选择器不显,同一套工作配置从不同入口得到不同参数) */
 const suiteProjectId = ref<number | null>(null)
 const authStore = useAuthStore()
 /** 我是其成员的普通项目才显「项目凭证」选项(与编排器运行面板同口径) */
@@ -1100,15 +1105,17 @@ async function saveFinish(): Promise<void> {
 async function onPreflightRun(
   credentialSource: 'personal' | 'project' = 'personal',
   participantOverrides: Record<string, ParticipantOverride[]> = {},
+  execConfigId?: number,
 ): Promise<void> {
   const id = suiteId.value
   if (!id || running.value || !preflightOpen.value || saveState.value !== 'clean') return
   running.value = true
   try {
-    // 预检里的逐单元临时调整随发起(第五步 5-4);空表不带键
+    // 预检里的逐单元临时调整与执行配置随发起(第五步 5-4;评审 P1-01);空表不带键
     const r = await runSuite(id, {
       ...runScope.value,
       credentialSource,
+      ...(execConfigId != null ? { execConfigId } : {}),
       ...(Object.keys(participantOverrides).length ? { participantOverrides } : {}),
     })
     preflightOpen.value = false

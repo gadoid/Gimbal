@@ -137,13 +137,15 @@
       </TabsContent>
     </Tabs>
 
-    <!-- 运行预检(30);协作项目可选项目凭证 -->
+    <!-- 运行预检(30);凭证来源看协作资格,执行配置看真实归属(第五轮
+         P1-01:私有空间也有工作选择,与列表入口同一套) -->
     <SuiteRunPreflight
       v-model:open="preflightOpen"
       :suite-id="detail.suiteId"
       :running="running"
       :scope="runScope"
       :project-id="projectCredentialScope"
+      :exec-project-id="execConfigScope"
       @run="onRun"
       @locate="locateFromPreflight"
     />
@@ -272,6 +274,12 @@ const kind = computed<ProjectKind>(() => {
 /** 协作项目(我为其成员)运行前可选项目凭证;其余 null = 只显个人 */
 const projectCredentialScope = computed<number | null>(() =>
   kind.value === 'normal' ? (detail.value?.projectId ?? null) : null)
+/** 执行配置的工作选择上下文(第五轮 P1-01):真实归属项目 —— 私有空间
+ *  也算(它同样有工作选择与私人行),与项目场景集列表入口同一套;修前
+ *  没传,弹窗拿不到上下文、选择器不显,同一套工作配置从不同入口运行
+ *  得到不同的执行参数。detail.projectId 由后端详情面下发(S7.1 补齐)。 */
+const execConfigScope = computed<number | null>(() =>
+  detail.value?.projectId ?? null)
 /** ⋯ 菜单 = 全部动作减去本页已经外显的:详情页自身即「查看 / 管理」;可运行
  *  时运行在头部外显;不可运行而可复制时复制在头部外显。一项不剩不渲染 ⋯。 */
 const menuGroups = computed<RowActionGroup[]>(() => {
@@ -506,15 +514,18 @@ async function openPreflight(): Promise<void> {
   preflightOpen.value = true
 }
 
-/** 运行预检交回的凭证来源与逐单元临时调整(第五步 5-4)→ 发起 */
+/** 运行预检交回的凭证来源、逐单元临时调整与执行配置(第五步 5-4、评审
+ *  P1-01)→ 发起 */
 function onRun(
   credentialSource: 'personal' | 'project',
   participantOverrides: Record<string, ParticipantOverride[]> = {},
+  execConfigId?: number,
 ): void {
   if (!preflightOpen.value || detail.value?.suiteId !== preflightId.value || saveState.value !== 'clean') return
   void onPreflightRun(credentialSource, {
     control: runScope.value,
     participantOverrides,
+    execConfigId,
   })
 }
 

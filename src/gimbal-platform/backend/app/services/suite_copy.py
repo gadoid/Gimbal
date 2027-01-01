@@ -48,14 +48,21 @@ def remap_config_references(
     cfg: dict, mapping: dict[str, str], removed: set[str],
 ) -> dict:
     """约束 8 重映射:配置里的 scenarioId 键与引用换成副本 id;
-    ``removed``(拷贝被跳过的原成员)按约束 6 摘除;草稿标记不随副本。"""
+    ``removed``(拷贝被跳过的原成员)按约束 6 摘除;草稿标记不随副本。
+
+    单元级 ``execConfigId``(第三轮评审 P2-02):执行配置的行是项目/
+    私人域资产,跨域副本(转赠 / 项目导入 / 提升为共享)带不走 —— 指到
+    目标域解不到的行只会让副本预检 ``exec_config_not_found``。一律摘除:
+    副本单元回落跟随(默认链按批 1 语义解析),引用者在副本里重新选。"""
     cfg = dict(cfg or {})
     cfg.pop("draft", None)
     units = cfg.get("units") or {}
     units = {mapping[k]: v for k, v in units.items() if k in mapping}
     for v in units.values():
-        if isinstance(v, dict) and isinstance(v.get("needs"), list):
-            v["needs"] = [mapping[n] for n in v["needs"] if n in mapping]
+        if isinstance(v, dict):
+            if isinstance(v.get("needs"), list):
+                v["needs"] = [mapping[n] for n in v["needs"] if n in mapping]
+            v.pop("execConfigId", None)   # 跨域不可迁移,副本回落跟随
     cfg["units"] = units
     # checks 选择器里的字符串引用同步处理(结构开放,逐串换名/摘除)
     checks = cfg.get("checks")

@@ -131,6 +131,12 @@ class SuiteDetailOut(BaseModel):
     name: str
     description: str
     visibility: str
+    # S7.1:所属项目 id(第五轮评审 P1-01 补齐详情面 —— 列表面已有、
+    # 详情漏了;私有空间 = 真实容器行 id,null 仅理论上存在(套件恒挂
+    # 归属行)。前端管理 / 编排页据此确定执行配置的工作选择上下文:
+    # 修前拿不到 → 弹窗不显选择器,同一套工作配置从不同入口运行得到
+    # 不同的执行参数)
+    projectId: int | None = None
     mode: str
     memberCount: int
     rev: int = 0

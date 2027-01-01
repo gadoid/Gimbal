@@ -68,24 +68,24 @@ describe('Runner 执行配置选择器(分层②)', () => {
     vi.clearAllMocks()
   })
 
-  it('选择器列出本人配置(默认行带「默认」标)+「跟随项目默认」;不选 = 默认链', async () => {
+  it('选择器列出本人配置(默认行带「默认」标);不选 = 默认链(批 2 清理:不再有独立的「跟随项目默认」项)', async () => {
     const w = await mountAndQueueStubbedPanel(pc())
     const sel = w.get('[data-testid="runner-exec-config"]')
     const options = sel.findAll('option').map((o) => o.text())
-    expect(options).toEqual(['(默认链)', '跟随项目默认', '商户B视角(默认)', '审计视角'])
+    expect(options).toEqual(['(默认链)', '商户B视角(默认)', '审计视角'])
     w.unmount()
   })
 
-  it('帮助提示说清默认链(方案固定 > 项目默认),不再说「不选 = 项目的默认配置生效」', async () => {
+  it('帮助提示说清默认链(批 1 起默认行一律按显式语义换用),不再说「不自动换用」', async () => {
     const w = await mountAndQueueStubbedPanel(pc())
     // 夹具把 QTip 桩掉:说明文字在桩元素的 text 属性上
     const tip = w.findAll('q-tip-stub')
       .map((el) => el.attributes('text') ?? '')
       .find((t) => t.startsWith('执行配置 ='))
     expect(tip).toBeDefined()
-    expect(tip).toContain('不选 = 默认链')
     expect(tip).toContain('这里选的(或不选)就是每一条的生效配置')
-    expect(tip).not.toContain('不选 = 项目的默认配置生效')
+    expect(tip).toContain('默认行同样按显式语义换用条目')
+    expect(tip).not.toContain('不自动换用条目')
     w.unmount()
   })
 

@@ -3,12 +3,15 @@
   执行器启动条与编排页运行弹窗共用,台账 §3.141)。
 
   纯展示组件:选项与值都由宿主给,自己不取数、不拼请求。
- * 值 = ''(跟随):请求不带两个键,后端按「请求显式 > 项目默认」解析;
- * 「跟随项目默认」(值 project_default)= 明确按项目默认行解析(批 2/0086:
- * 方案固定退役后与「跟随」的差别只在显式语义与回传来源);
-  * 值 = 配置行 id:请求带 execConfigId(显式选定 —— 那一行的换用、圈定、
-    carry 都生效)。项目配置与我的配置分组列出;项目配置的清单由宿主按
-    场景所属项目取(执行器此前只列个人配置,页面稿 P07 的口径是两类都列)。
+ * 值 = ''(跟随):请求不带两个键,后端按项目默认行解析(批 1 起默认行
+   一律按显式语义换用 —— 评审顺手清理:此前另有「跟随项目默认」独立项
+   (project_default,压过方案固定),批 2 方案固定退役后两者语义重合,
+   只留首项,值 '' 一个口径);
+ * 值 = 配置行 id:请求带 execConfigId(显式选定 —— 那一行的换用、圈定、
+   carry 都生效)。项目配置与我的配置分组列出;项目配置的清单由宿主按
+   场景所属项目取(执行器此前只列个人配置,页面稿 P07 的口径是两类都列)。
+ * 兼容:宿主仍可能持有 project_default 值(历史工作选择 / 旧请求)——
+   选中它时归到首项显示(值不改写,转换函数 execChoiceKeys 认得它)。
   原生 select:执行器启动条的 testid / id 与样式类沿用,外部用法不变。
 -->
 <template>
@@ -21,9 +24,9 @@
     @change="resyncLater"
   >
     <option value="">{{ followText }}</option>
-    <!-- 「跟随项目默认」项:批 2(0086)起方案固定已退役,恒可选 ——
-         显式要求按项目默认行解析(与「跟随」的差别:回传来源与语义) -->
-    <option :value="EXEC_CHOICE_PROJECT_DEFAULT">跟随项目默认</option>
+    <option v-if="model === EXEC_CHOICE_PROJECT_DEFAULT" :value="EXEC_CHOICE_PROJECT_DEFAULT" disabled>
+      跟随项目默认
+    </option>
     <option v-if="missing" :value="model" disabled>
       配置 #{{ model }}(不在清单里,可能已删除或无权查看)
     </option>

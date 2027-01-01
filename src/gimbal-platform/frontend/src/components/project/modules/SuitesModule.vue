@@ -303,12 +303,14 @@ const {
   openPreflight, onPreflightRun, onMenuSelect: runAction, removeOne, removeErr,
 } = useSuiteActions({ onMutated: () => void reload() })
 
-/** 运行预检交回的凭证来源与逐单元临时调整 → 发起(第五步 5-4;空表不带键) */
+/** 运行预检交回的凭证来源、逐单元临时调整与执行配置 → 发起(第五步 5-4、
+ *  评审 P1-01;空表不带键) */
 function onPreflightRunWith(
   credentialSource: 'personal' | 'project',
   participantOverrides: Record<string, ParticipantOverride[]>,
+  execConfigId?: number,
 ): void {
-  void onPreflightRun(credentialSource, { participantOverrides })
+  void onPreflightRun(credentialSource, { participantOverrides, execConfigId })
 }
 
 // ── 批量删除(确认一次、逐条删;能否删只看行能力位 delete)────────────

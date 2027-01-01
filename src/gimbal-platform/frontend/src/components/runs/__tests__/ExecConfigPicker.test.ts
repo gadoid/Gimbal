@@ -57,13 +57,13 @@ function firstOptionText(w: PickerWrapper): string {
 }
 
 describe('ExecConfigPicker · 跟随项', () => {
-  it('批 2:「跟随项目默认」项恒在(不依赖方案固定);首项 = followLabel', () => {
+  it('批 2 清理:不再有独立的「跟随项目默认」项(与「跟随」语义重合,只留首项)', () => {
     const w = mountPicker({ personal: PERSONAL, project: PROJECT })
     const options = w.findAll('option')
     expect(options[0].attributes('value')).toBe('')
     expect(firstOptionText(w)).toBe('跟随项目默认')
     const opt = options.find((o) => o.attributes('value') === EXEC_CHOICE_PROJECT_DEFAULT)
-    expect(opt?.text()).toBe('跟随项目默认')
+    expect(opt).toBeUndefined()
     expect(w.get('select').element.value).toBe('')
   })
 
@@ -72,20 +72,16 @@ describe('ExecConfigPicker · 跟随项', () => {
     expect(firstOptionText(w)).toBe('(默认链)')
   })
 
-  it('pinned prop(批 2:方案固定退役,恒 null):首项仍按 followLabel,「跟随项目默认」文案不随 pinned 变', () => {
+  it('pinned prop(批 2:方案固定退役,恒 null):首项仍按 followLabel', () => {
     const w = mountPicker({ pinned: { id: 2, name: '压测' }, personal: PERSONAL, project: PROJECT })
     expect(firstOptionText(w)).toBe('跟随项目默认')
-    const opt = w.findAll('option').find((o) => o.attributes('value') === EXEC_CHOICE_PROJECT_DEFAULT)
-    expect(opt?.text()).toBe('跟随项目默认')
   })
 
-  it('选了「跟随项目默认」之后换到没固定的方案:这一项还在,下拉不空白', async () => {
-    const w = mountPicker({ modelValue: EXEC_CHOICE_PROJECT_DEFAULT, pinned: { id: 2, name: '压测' } })
+  it('宿主持有历史 project_default 值:占位项兜底显示(不可选),值不被静默改写', () => {
+    const w = mountPicker({ modelValue: EXEC_CHOICE_PROJECT_DEFAULT })
     expect(w.get('select').element.value).toBe(EXEC_CHOICE_PROJECT_DEFAULT)
-    await w.setProps({ pinned: null })
     const opt = w.findAll('option').find((o) => o.attributes('value') === EXEC_CHOICE_PROJECT_DEFAULT)
     expect(opt?.text()).toBe('跟随项目默认')
-    expect(w.get('select').element.value).toBe(EXEC_CHOICE_PROJECT_DEFAULT)
   })
 })
 
@@ -103,20 +99,18 @@ describe('ExecConfigPicker · 清单与分组', () => {
   it('哪一份为空就不渲染哪一组', () => {
     const w = mountPicker({ personal: PERSONAL })
     expect(w.findAll('optgroup').map((g) => g.attributes('label'))).toEqual(['我的配置'])
-    expect(w.findAll('option')).toHaveLength(4)   // 跟随 + 跟随项目默认 + 我的配置两行
+    expect(w.findAll('option')).toHaveLength(3)   // 跟随 + 我的配置两行(批 2 清理:不再有独立的「跟随项目默认」项)
   })
 })
 
 describe('ExecConfigPicker · 选值', () => {
-  it('选某一行 → 发该行 id 的串;选「跟随项目默认」→ project_default;选首项 → ""', async () => {
+  it('选某一行 → 发该行 id 的串;选首项 → ""', async () => {
     const w = mountPicker({ personal: PERSONAL, project: PROJECT, pinned: { id: 1, name: '常设' } })
     await w.get('select').setValue('6')
     expect(w.emitted('update:modelValue')?.[0]).toEqual(['6'])
     expect(w.props('modelValue')).toBe('6')
-    await w.get('select').setValue(EXEC_CHOICE_PROJECT_DEFAULT)
-    expect(w.emitted('update:modelValue')?.[1]).toEqual([EXEC_CHOICE_PROJECT_DEFAULT])
     await w.get('select').setValue('')
-    expect(w.emitted('update:modelValue')?.[2]).toEqual([''])
+    expect(w.emitted('update:modelValue')?.[1]).toEqual([''])
     expect(w.props('modelValue')).toBe('')
   })
 

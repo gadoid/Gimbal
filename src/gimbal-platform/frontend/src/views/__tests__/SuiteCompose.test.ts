@@ -399,7 +399,7 @@ describe('SuiteCompose — 完成编排与非属主(13)', () => {
     await flushPromises()
     await w.find('[data-testid="suite-compose-tryrun"]').trigger('click')
     await flushPromises()
-    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(5, undefined, undefined, { only: ['buy'] })
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(5, undefined, undefined, { only: ['buy'] }, undefined)
     expect(suitesApi.runSuite).not.toHaveBeenCalled()
     expect(dq('[data-testid="suite-preflight-run"]')!.attributes('disabled')).toBeDefined()
     await dq('[data-testid="suite-preflight-retry"]')!.trigger('click')

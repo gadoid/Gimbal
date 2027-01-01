@@ -2885,3 +2885,74 @@ def test_0086_drop_scheme_legacy_bindings():
                     _eng.commit()
         finally:
             _eng.dispose()
+
+
+def test_0086_blocked_rows_guard():
+    """评审 P2-01:历史 blocked 行是状态变化(升级清 ready、降级恢复
+    不了)—— 非零即中止,人工先解绑组合让修复链路自愈;不在迁移里
+    代改状态。本测:清掉三类绑定但留一行 blocked → 升级 RuntimeError
+    点名;再把 blocked 行自愈为 ready → 升级过。"""
+    from alembic import command as _command
+    from sqlalchemy import create_engine as _create_engine
+    from sqlalchemy import text as _text
+
+    with temp_schema() as (_schema, sync_url):
+        _upgrade_to(sync_url, "0085_integration_consent_blocks")
+        _eng = _create_engine(sync_url)
+        try:
+            with _eng.begin() as c:
+                c.execute(_text(
+                    "INSERT INTO users (username, display_name,"
+                    " password_hash, role, is_active, is_system)"
+                    " VALUES ('u86b', 'U86B', 'x', 'user', true, false)"
+                    " RETURNING id"))
+                uid = c.execute(_text(
+                    "SELECT id FROM users WHERE username = 'u86b'")).scalar_one()
+                c.execute(_text(
+                    "INSERT INTO projects (name, kind, description,"
+                    " status, created_at)"
+                    " VALUES ('p86b', 'normal', '', 'active', now())"
+                    " RETURNING id"))
+                pid = c.execute(_text(
+                    "SELECT id FROM projects WHERE name = 'p86b'")).scalar_one()
+                c.execute(_text(
+                    "INSERT INTO projects (name, kind, is_default,"
+                    " owner_id, status, created_at)"
+                    " VALUES ('p86b-home', 'private', true, :uid,"
+                    " 'active', now())"),
+                    {"uid": uid})
+                c.execute(_text(
+                    "INSERT INTO project_members (project_id, user_id,"
+                    " role) VALUES (:pid, :uid, 'admin')"),
+                    {"pid": pid, "uid": uid})
+                c.execute(_text(
+                    "INSERT INTO composer_scenarios (scenario_id, project_id,"
+                    " owner_name, payload, created_at)"
+                    " VALUES ('sc-86b', :pid, 'S86B',"
+                    " '{\"meta\":{\"name\":\"S86B\"}}'::jsonb, now())"),
+                    {"pid": pid})
+                # blocked 行:无三类绑定,但修复状态是 blocked(组合绑定受阻
+                # 的历史残留)—— 升级必须拒
+                c.execute(_text(
+                    "INSERT INTO composer_run_schemes"
+                    " (scheme_id, project_id, scenario_id, name, is_default,"
+                    "  payload, repair_status, repair_reason)"
+                    " VALUES ('rs-86b', :pid, 'sc-86b', 'n', false,"
+                    "  '{}'::jsonb, 'blocked', 'combo_missing')"),
+                    {"pid": pid})
+        finally:
+            _eng.dispose()
+
+        with pytest.raises(RuntimeError, match="blocked"):
+            _command.upgrade(_cfg(sync_url), "head")
+
+        # 人工处置(应用面解绑后修复链路自愈)→ 升级过
+        _eng = _create_engine(sync_url)
+        try:
+            with _eng.begin() as c:
+                c.execute(_text(
+                    "UPDATE composer_run_schemes SET repair_status = 'ready',"
+                    " repair_reason = NULL WHERE scheme_id = 'rs-86b'"))
+        finally:
+            _eng.dispose()
+        _command.upgrade(_cfg(sync_url), "head")

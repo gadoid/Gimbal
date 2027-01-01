@@ -343,7 +343,7 @@ describe('SuiteManage — 管理页(20/21/30)', () => {
     await flushPromises()
     // Dialog teleport 到 body;reka 的 attr fallthrough 不落容器 testid,
     // 以摘要行为准(AddToSuiteDialog.test 同款 body 检索惯例)
-    expect(suitesApi.validateSuite).toHaveBeenCalledWith(9)
+    expect(suitesApi.validateSuite).toHaveBeenCalledWith(9, undefined, undefined, undefined, undefined)
     const summary = document.querySelector('[data-testid="suite-preflight-summary"]')
     expect(summary?.textContent).toContain('2 个单元')
     expect(summary?.textContent).toContain('判定门 1 条')

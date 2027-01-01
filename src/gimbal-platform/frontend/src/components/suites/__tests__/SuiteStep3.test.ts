@@ -40,7 +40,7 @@ describe('SuiteRunsTab — 判定门实测值(21 页)', () => {
     await flushPromises()
     await w.get('[data-testid="suite-rerun-failed-77"]').trigger('click')
     await flushPromises()
-    expect(suitesApi.validateSuite).toHaveBeenCalledWith(2, undefined, undefined, { rerunExecutionId: 77 })
+    expect(suitesApi.validateSuite).toHaveBeenCalledWith(2, undefined, undefined, { rerunExecutionId: 77 }, undefined)
     expect(suitesApi.rerunFailedUnits).not.toHaveBeenCalled()
     expect(document.body.textContent).toContain('原凭证池为项目凭证，本次凭证池为项目凭证')
     document.querySelector<HTMLButtonElement>('[data-testid="suite-preflight-run"]')!.click()

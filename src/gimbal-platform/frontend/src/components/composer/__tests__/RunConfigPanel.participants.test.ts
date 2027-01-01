@@ -376,6 +376,24 @@ describe('RunConfigPanel · 参与者一节', () => {
     expect(confirmOpts(w).participantOverrides).toEqual(over)
   })
 
+  it('评审 P1-03:预览绑定与发起同一份拼装 —— 默认方案上临时换绑后切到自建方案,预览不再残留换绑(与确认载荷同口径)', async () => {
+    // 默认方案态临时换绑 → 切到自建方案:预览的 serviceBindings 必须与
+    // currentPayload(自建方案不带绑定)一致,不残留默认方案上的临时换绑
+    const { w } = mountPanel({ schemes: [DEFAULT_SCHEME, CUSTOM] })
+    await flushPromises()
+    // 默认方案态:换绑 qa-checker 进右栏
+    await w.get('[data-testid="binding-alias"]').setValue('qa-checker')
+    await flushPromises()
+    expect(lastPreview().schemeId).toBe('rs-def')
+    expect(lastPreview().serviceBindings).toEqual({ [SVC]: { alias: 'qa-checker' } })
+    // 切到自建方案:预览与发起同口径 —— 自建方案不带绑定、右栏改绑
+    // 只属于默认方案态(修前 previewBindings 独立拼装,qa-checker 残留)
+    await w.get('[data-testid="scheme-chip-rs-1"]').trigger('click')
+    await flushPromises()
+    expect(lastPreview().schemeId).toBe('rs-1')
+    expect(lastPreview().serviceBindings).toEqual({})
+  })
+
   it('匹配到了条目、但所选池里没有它引用的账户:账户一栏写「取不到账户」,不是「—」', async () => {
     mocks.preview.mockImplementation(async (body: PreviewRequest) => previewOf(body, { checkerNoAccount: true }))
     mountPanel()
