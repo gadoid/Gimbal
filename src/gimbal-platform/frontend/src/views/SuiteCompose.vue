@@ -495,8 +495,12 @@ function nodeIdExists(id: string): boolean {
 // ── 加载(/suites/:id/compose)───────────────────────────────────
 onMounted(async () => {
   // 兜底先算(详情带归属项目时会被 applyDetail 覆盖 —— 项目优先,中#4);
-  // 新建对象没有归属,恒用私有空间落点。
-  void privateSpaceModuleUrl('suites').then((to) => { suitesListTo.value = to })
+  // 新建对象没有归属,恒用私有空间落点。晚到不覆盖(第七轮 P3-01):私有
+  // 空间的异步解析慢于详情时,已确定的真实归属链接会被兜底盖回去 ——
+  // 兜底只在尚未拿到归属时应用(suitesListTo 仍是初始 /projects)。
+  void privateSpaceModuleUrl('suites').then((to) => {
+    if (suiteProjectId.value == null) suitesListTo.value = to
+  })
   const routeId = routeSuiteId()
   if (routeId === null) {
     // 新建对象:首次落库成功前不可编辑(ensureSuite 建草稿后翻开)

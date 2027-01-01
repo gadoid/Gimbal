@@ -314,6 +314,17 @@ watch(() => [props.open, props.execProjectId, props.projectId] as const, ([open]
   userTouched = false
   void syncExecChoice(execCtxPid.value)
 })
+/** 配置清单随归属项目切换立即清空并作废在途(第七轮 P2-01):修前
+ *  清理只在 ``loadNames()`` 里做,而它只有预检返回 units/memberSources
+ *  才被调 —— 预检没带明细的路径(编排配置错误、单元明细解析失败)下,
+ *  B 弹窗还挂着 A 的配置行,选了会把 A 的 id 带进 B 的发起。现在清理
+ *  独立于预检明细:execCtxPid 一变,清单与缓存标记立刻失效;取数仍由
+ *  loadNames 按缓存惰性做(下次需要名字映射时重取)。 */
+watch(execCtxPid, () => {
+  execRows.value = []
+  namesLoadedFor = undefined
+  namesSeq += 1   // 在途的旧取数作废(晚到不落地)
+})
 const replayId = computed(() => props.scope?.rerunExecutionId)
 function poolLabel(pool: string): string {
   return pool === 'project' ? '项目凭证' : pool === 'personal' ? '个人凭证' : '未知'

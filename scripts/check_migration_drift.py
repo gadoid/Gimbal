@@ -130,6 +130,30 @@ def main() -> int:
         if tgt_db == admin_db:
             _fail(f"恢复目标 {tgt_db!r} 与管理连接是同一个库 —— "
                   "快照恢复不得指向管理/业务库")
+
+        # DROP 前归属确认(第七轮 P1-02):已存在同名库时,先确认它是残留的
+        # 临时库(无业务表)才删 —— 同名业务库被一把 DROP 掉同样是事故。
+        # 判据:public 里除 alembic_version 外没有任何表;库不存在 = 正常
+        # 首跑,直接过。
+        try:
+            _probe = psycopg.connect(target_sync, autocommit=True)
+        except psycopg.OperationalError:
+            _probe = None
+        if _probe is not None:
+            try:
+                with _probe.cursor() as cur:
+                    cur.execute(
+                        "select count(*) from information_schema.tables "
+                        "where table_schema='public' "
+                        "and table_type='BASE TABLE' "
+                        "and table_name <> 'alembic_version'")
+                    n_biz = cur.fetchone()[0]
+            finally:
+                _probe.close()
+            if n_biz:
+                _fail(f"临时库 {args.scratch!r} 已存在且含 {n_biz} 张非版本表"
+                      " —— 名字撞上业务库,拒绝 DROP;换 --scratch 名或"
+                      "先人工核查")
     target_async = _to_asyncpg(target_sync)
 
     conn = psycopg.connect(args.url, autocommit=True)
@@ -168,22 +192,46 @@ def main() -> int:
             # 管理库指纹(2027-01-01 事故教训):psql 垫片可能忽略连接串、
             # 把恢复写进管理库(= 业务库)。恢复前取管理库的版本+public 表数,
             # 恢复后复核 —— 被覆写必现「版本=快照版、表数=快照表数」。
+            # 空管理库合法(第七轮 P1-01:CI 用独立空 PG 服务,alembic_version
+            # 不存在 = 空指纹 (None, 0),不算错 —— 指纹只用来比对「变了没」)。
             def _admin_fingerprint() -> tuple[str | None, int]:
                 ac = psycopg.connect(args.url.split("?")[0], autocommit=True)
                 try:
                     with ac.cursor() as cur:
-                        cur.execute("select version_num from alembic_version")
-                        rev = cur.fetchone()
+                        cur.execute(
+                            "select exists (select 1 from information_schema"
+                            ".tables where table_schema='public' "
+                            "and table_name='alembic_version')")
+                        has_rev = cur.fetchone()[0]
+                        if has_rev:
+                            cur.execute("select version_num from alembic_version")
+                            row = cur.fetchone()
+                            rev = row[0] if row else None
+                        else:
+                            rev = None
                         cur.execute(
                             "select count(*) from information_schema.tables "
                             "where table_schema='public' "
                             "and table_type='BASE TABLE'")
-                        n = cur.fetchone()[0]
-                    return (rev[0] if rev else None, int(n))
+                        n = int(cur.fetchone()[0])
+                    return (rev, n)
                 finally:
                     ac.close()
 
             pre_fp = _admin_fingerprint()
+
+            # 管理库指纹守卫必须在**一切早退路径**上执行(第七轮 P1-02:修前
+            # psql 失败/快照未落库直接 _fail,指纹比对被跳过 —— 恢复已经把
+            # 管理库写坏了,脚本却带着「恢复失败」的假因退出)。
+            def _fail_with_fp_check(msg: str) -> None:
+                post_fp = _admin_fingerprint()
+                if post_fp != pre_fp:
+                    _fail(f"管理库指纹在恢复步发生变化({pre_fp} → {post_fp})"
+                          " —— psql/垫片把快照写进了管理库(业务库);"
+                          "立即停手,按 runbook 从备份恢复"
+                          f"(原始错误:{msg})")
+                _fail(msg)
+
             # 选项必须排在连接串**之前**:GNU getopt 会把选项重排到位置参数前,
             # 不重排的 psql 构建(Windows)则把其后的 -v/-f 当多余位置参数忽略且
             # 退 0 —— 空库继续跑链,报出与真因无关的迁移错误(下方守卫兜底)。
@@ -192,7 +240,7 @@ def main() -> int:
                  "-f", args.snapshot_sql, target_sync],
                 stdout=subprocess.DEVNULL)
             if r.returncode != 0:
-                _fail(f"快照转储恢复失败: {args.snapshot_sql}")
+                _fail_with_fp_check(f"快照转储恢复失败: {args.snapshot_sql}")
             # 恢复生效守卫:alembic_version 有行才算快照落库
             chk = psycopg.connect(target_sync, autocommit=True)
             try:
@@ -200,14 +248,15 @@ def main() -> int:
                     cur.execute("select version_num from alembic_version")
                     snap_rev = cur.fetchone()
             except psycopg.Error as e:
-                _fail(f"快照未落库(alembic_version 不可读):{e}")
+                _fail_with_fp_check(f"快照未落库(alembic_version 不可读):{e}")
             finally:
                 chk.close()
             if not snap_rev:
-                _fail(f"快照未落库:{args.snapshot_sql}(alembic_version 空表)")
+                _fail_with_fp_check(
+                    f"快照未落库:{args.snapshot_sql}(alembic_version 空表)")
             # 管理库未被覆写守卫:指纹变了 = 恢复写错了地方,立即红并停手
             post_fp = _admin_fingerprint()
-            if pre_fp != post_fp:
+            if post_fp != pre_fp:
                 _fail(f"管理库指纹在恢复步发生变化({pre_fp} → {post_fp})"
                       " —— psql/垫片把快照写进了管理库(业务库);"
                       "立即停手,按 runbook 从备份恢复")

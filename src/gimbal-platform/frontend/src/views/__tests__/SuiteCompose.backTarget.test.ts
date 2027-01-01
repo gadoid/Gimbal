@@ -100,4 +100,22 @@ describe('SuiteCompose — 返回落点项目优先(动线评审中#4)', () => {
     expect(back.attributes("href")).toBe('/projects/900/suites')
     host.unmount()
   })
+
+  /** 第七轮 P3-01:兜底解析慢于详情时,晚到的私有空间链接不得覆盖已
+   *  确定的真实归属(onMounted 里兜底是 fire-and-forget,时序不受控)。 */
+  it('兜底晚到:已拿到真实归属的返回链接不被覆盖(第七轮 P3-01)', async () => {
+    // 兜底请求挂起 —— 详情先返回并确立归属(/projects/55)
+    let releaseFallback!: (v: string) => void
+    vi.mocked(projectsApi.privateSpaceModuleUrl).mockImplementation(
+      () => new Promise((r) => { releaseFallback = r }))
+    const { host } = await mountCompose('/suites/5/compose')
+    const back = host.find('[data-testid="suite-compose-back"]')
+    expect(back.attributes("href")).toBe('/projects/55/suites')
+    // 兜底此刻才回来(/projects/900):修前无条件赋值,把归属链接盖回
+    // 私有空间;修后仅 suiteProjectId 仍为空时才应用兜底
+    releaseFallback('/projects/900/suites')
+    await flushPromises()
+    expect(back.attributes("href")).toBe('/projects/55/suites')
+    host.unmount()
+  })
 })

@@ -639,4 +639,43 @@ describe('第六轮 P2-01 · 配置清单缓存标记与列表同生命周期', 
     expect(projectOptions().join('|')).not.toContain('B的工作配置')
     w.unmount()
   })
+
+  /** 第七轮 P2-01:预检**没有**成员明细(units/memberSources 皆空 →
+   *  loadNames 不被调)时,B 的弹窗也不能挂 A 的配置行 —— 清理独立于
+   *  预检明细:归属项目一变即清清单+失效缓存与在途。 */
+  it('A → B 预检未返回成员明细:B 不显示 A 的配置(清理独立于明细,第七轮 P2-01)', async () => {
+    // validateSuite 回包不带 units/memberSources → loadNames 不会被触发
+    vi.spyOn(suitesApi, 'validateSuite').mockResolvedValue({
+      ok: true, mode: 'aggregate', unitCount: 1, estimatedRuns: 1, runCap: 100,
+      gates: 0, degraded: false, items: [],
+    } as never)
+    const w = await mountDlg({ projectId: 5, execProjectId: 5 })
+    await flushPromises()
+    // A 的清单到位(有名字映射需求时 loadNames 正常取数;这里直接给 A 置上:
+    // 用例聚焦「切到 B 时清理不依赖明细」,先经有明细的回包把 A 的清单带出来)
+    vi.spyOn(suitesApi, 'validateSuite').mockResolvedValue({
+      ok: true, mode: 'aggregate', unitCount: 1, estimatedRuns: 1, runCap: 100,
+      gates: 0, degraded: false, items: [],
+      units: [{ ref: 'a', scenarioId: 'sc-a', envId: 3, pool: 'personal',
+                participants: [], circled: [], gaps: [] } as never],
+    } as never)
+    await w.setProps({ open: false })
+    await w.setProps({ open: true })
+    await flushPromises()
+    await flushPromises()
+    expect(projectOptions().join('|')).toContain('A的工作配置')
+    // 明细归零:此后预检回包不再触发 loadNames
+    vi.spyOn(suitesApi, 'validateSuite').mockResolvedValue({
+      ok: true, mode: 'aggregate', unitCount: 1, estimatedRuns: 1, runCap: 100,
+      gates: 0, degraded: false, items: [],
+    } as never)
+    await w.setProps({ open: false })
+    await w.setProps({ projectId: 6, execProjectId: 6, open: true })
+    await flushPromises()
+    await flushPromises()
+    // 修前:B 弹窗仍挂 A 的清单(loadNames 没被调、没人清它);
+    // 修后:execCtxPid 一变清单即被清空,下拉没有 A 的行
+    expect(projectOptions()).toEqual([])
+    w.unmount()
+  })
 })
