@@ -105,6 +105,41 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2027-01-01 10:0x～10:5x — 本机三服务换包 d8a0d36d(评审修复批五轮收口;库零迁移但含一次库恢复事故;Plate 重启:Plate 源码零变化;
+  后端全量在部署前跑的;本机 Windows 开发机部署轮,非 :8188 部署契约)**
+  (Windows 开发机会话,用户指示「使用最新代码部署平台前后端和 Plate 服务」。**版本**:工作树里的未提交批次 = 剥离兼容层评审修复批
+  §3.211～§3.215(五轮收口,38 文件 +1993/-269;含 0086 迁移文件的 blocked 行防护强化 —— 算法实质未变,只把「升级清 ready」的不可逆
+  状态变化改为非零即中止)—— 按 12-31 轮惯例先提交推送为 `d8a0d36d`(9ae68fe1..d8a0d36d),工作树即部署树。**开工现状**:Docker 引擎
+  与三服务全不在(冷起);`docker desktop start` → `docker start gimbal-pg`,PG ready,库已停 0086(12-31 轮已升)。**本批无新迁移**
+  (0086 文件改动只是防护强化,无新 revision)。**部署前门槛**(干净树 `d8a0d36d`):契约三道全绿(gen_api_contract check /
+  gen_frontend_contract --check / check_api_doc 325 端点)+ ruff 基线门 **2777/2777 持平** + 迁移漂移门(`check_migration_drift.py`,
+  复用 `D:/Gimbal/backups/shim/psql_shim.py` 垫片,--url 走 127.0.0.1:15432):0079 快照 → head 0086 全链 **差异 0、白名单 0、拦截 0**
+  + 后端全量 —— 一次性库 `gimbal_dep_20270101`(建 → 跑 → 删):并行 `-n auto` **4936 过 / 2 跳过 / 0 败**(10:16;跳过 2 条 = wire
+  「需要真 gimbal CLI」+ import_roundtrip「真实 plate 不可达」,Plate 起后在 `gimbal_test` 上补跑 import_roundtrip **1 过**;wire 强开
+  GIMBAL_FORCE_REAL=1 会红 —— 它用旧 url 形态 serviceBindings,与本批剥离不兼容,属历史口径,非本轮回归)+ `test_migrations.py` 串行
+  **27 过** + 前端三门:vue-tsc 0 / eslint 0 / vitest 全量 **324 文件 4002 过 + 3 跳过**(4005 例;§3.215 记的 3999 + 3,数字以本轮
+  全量复跑为准)。
+  **事故与修复(必须留档)**:跑漂移门时我自写了有缺陷的 psql 垫片(忽略连接串、固定 `-d gimbal`),把 0079 快照恢复进了 **gimbal
+  本库**,覆掉了 0086 终态(backend 随之 `pg_schema_behind` 拒启 —— 守卫按设计拦住了)。修复:①事故现场先备份
+  `incident-20270101-gimbal-polluted.dump`;②从 12-31 轮的 `app-pg-20261231-2149-pre0086.dump` 恢复演练(createdb `gimbal_restore_drill`
+  → pg_restore → 版本 0085/55 表/80 方案逐项核对 → dropdb,实证可恢复);③gimbal 库 DROP public → pg_restore 同款 dump;
+  ④防护四道全 0(在途/三类绑定/blocked/非 public schema)→ alembic 一笔过升回 0086;⑤升级后核对:13 列/80 行无损/payload 残留 0/55 表。
+  数据面回到 12-31 轮终态(本轮无新写入,零信息损失)。**教训**:漂移门的垫片必须复用 `D:/Gimbal/backups/shim/psql_shim.py`
+  (它正确吃 `-f` 参数并替换连接串),不要自造;垫片错误在「快照恢复」步的破坏面是整个目标库。
+  **起服**:8000 首起撞 Hyper-V 动态排除段 7910-8009(winerror 10013,与 plate 换 18890 同款坑;每开机重排)。处置:提权重启 winnat
+  (排除段清空)→ 立刻 `restart-services.ps1` 抢占 8000(端口一旦 LISTENING,后续段重排不再抢)。期间 plate 起了两实例(第二次
+  restart 撞 10048 被撞退,留下的实例代码同提交等价);为日志干净杀掉重起单实例时漏了 `PLATE_PORT` 环境变量(落到默认 8765,又撞
+  排除段风险)——补上 `PLATE_ARTIFACTS_PATH`/`PLATE_PORT` 重起,18890 单实例到位。**冒烟**:后端 `/api/health` 200
+  (database/execWorkers/cancelWorker 全 true);Plate `/healthz` 200(`m2_pool` pooled、`git_head` 实时读出 **`d8a0d36d`** —— 正是
+  本轮版本);vite `/login`/`/runner` 200,代理下 `/api/health` 与 `/plate/healthz` 均 200;未登录 401 在位(`/api/auth/me`、
+  `/api/executions`、`/api/projects/7/exec-configs`、`/api/service-aliases`);live `/openapi.json` 与契约快照 **full JSON 逐项相等**
+  (254 路径/311 schema 全同);三服务日志 0 ERROR/0 Traceback(后端 `Application startup complete`;plate-err2 只含启动信息;vite-err
+  0 字节);plate `/api/system/fin/lines` ok:true(fin 1.0 线 2 修订,构件根正常);两个只读审计:失效绑定 0、跨环境订阅 0。
+  **回滚**:代码 `git checkout 5ffa18b5`(或更早);库无需动作(本轮零迁移,库停 0086 不变)。注意**回代码到 0086 之前的提交会起不来**
+  (current != head 拒启动)。**没跑/没做**:登录后的页面没在浏览器里走(不往库里建数据);真实浏览器走查仍留 S15 联合验收。一次性库与
+  演练库已删(`gimbal%` 只剩 `gimbal`、`gimbal_test`);事故现场 dump 保留在 backend/ 目录备查。共享开发机 :8188 仍停 `51217b25`
+  (库 0085),评审修复批上 :8188 时按 §3.209 部署提示 + 本轮事故教训(垫片复用)同款前置。
+
 - **2026-12-31 22:4x～23:0x — 本机三服务 + 原地升级 0085→0086(0086 剥列;Plate 重启:Plate 源码零变化;后端全量在部署前跑的;
   本机 Windows 开发机部署轮,非 :8188 部署契约)**
   (Windows 开发机会话,用户指示「提交 推送,然后以这个版本在本地部署,平台前后端和 Plate 服务,注意数据库有变更」。目标即本机三服务;共享开发机 :8188
