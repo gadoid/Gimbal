@@ -129,6 +129,35 @@ describe('SuiteManage — 离开保护(DP-07 useLeaveGuard)', () => {
     await flushPromises()
   }
 
+  it('保存模式期间把并发改为 7，下一次保存必须包含新值', async () => {
+    const { host } = await mountGuarded()
+    let release!: (out: suitesApi.SuiteDetail) => void
+    const put = vi.mocked(suitesApi.putSuiteComposition)
+    put.mockImplementationOnce(() => new Promise<suitesApi.SuiteDetail>((resolve) => { release = resolve }))
+      .mockImplementationOnce(async (_, body) => detailOf({ rev: 5, mode: 'chain', modeConfig: body.modeConfig }))
+    try {
+      await host.get('[data-testid="suite-mode-chain"]').trigger('click')
+      await flushPromises()
+      vi.advanceTimersByTime(900)
+      await flushPromises()
+      expect(put).toHaveBeenCalledTimes(1)
+      const field = host.get('[data-testid="suite-parallel"]')
+      await field.setValue('7')
+      await flushPromises()
+      expect((field.element as HTMLInputElement).value).toBe('7')
+      release(detailOf({ rev: 4, mode: 'chain' }))
+      await flushPromises()
+      vi.advanceTimersByTime(4000)
+      await flushPromises()
+      expect(put).toHaveBeenCalledTimes(2)
+      expect(put.mock.calls[1][1].rev).toBe(4)
+      expect(put.mock.calls[1][1].modeConfig?.parallel).toBe(7)
+      expect((field.element as HTMLInputElement).value).toBe('7')
+    } finally {
+      host.unmount()
+    }
+  })
+
   it('review: 管理页保存模式期间调整顺序，必须用新版本再次保存', async () => {
     const { host } = await mountGuarded()
     let release!: (out: suitesApi.SuiteDetail) => void

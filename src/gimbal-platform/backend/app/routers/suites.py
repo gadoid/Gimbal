@@ -1472,6 +1472,25 @@ async def _run_orchestration_face(db: DbSession, user: CurrentUser,
         launch_proof=launch_proof)
 
 
+def _agg_launch_graph(scope: list[str] | None, *, exec_config_id: int | None,
+                      cred_src: str | None,
+                      overrides: dict[str, list[dict]] | None) -> dict:
+    """P1-07(复评三轮):聚合凭据的 graph —— 签发与核验同一实现,保证
+    两侧字节一致。绑定:运行范围(scope.only)+ **实际生效的执行配置
+    (execConfigId)+ 凭证来源 + 逐成员临时调整**(评审实测:修前只绑
+    成员/方案/范围,用配置 1 的凭据提交配置 2 → 201 且按配置 2 跑)。
+    overrides 用 ``_member_overrides`` 的产物(纯 dict、键已核),两侧
+    同一函数产出;None 与空 dict 在签名上不同,统一 None 化。"""
+    _norm = {k: v for k, v in (overrides or {}).items()} or None
+    return {
+        "mode": "aggregate",
+        "scope": sorted(scope or []) or None,
+        "execConfigId": exec_config_id,
+        "credSrc": cred_src,
+        "overrides": _norm,
+    }
+
+
 def _suite_launch_is_orch(launch_proof: str) -> bool:
     """P1-07(复评):凭据「署名」是编排还是聚合 —— 聚合凭据的 graph 恒
     形如 {"mode": "aggregate", "scope": ...}(validate 签发侧的固定形状);
@@ -1715,10 +1734,14 @@ async def run_suite(
                 "code": "suite_rev_conflict",
                 "message": "Suite 已被修改(预检凭据的版本已过期),请重新预检",
                 "currentRev": suite_rev_val})
-        if not _is_orch_mode and not _suite_launch_is_orch(launch_proof):
+        # 双向模式闸:凭据所属模式 ≠ suite 当前模式 = 预检结论失效。
+        # 编排模式下聚合凭据由下方编排分支拦;聚合模式下编排凭据在这里拦
+        # (P1-04-R1 的原始方向)。判不出的坏凭据不在这里抛 —— 放行进
+        # 后续同源重算比对兜底(必失配 409)。
+        if not _is_orch_mode and _suite_launch_is_orch(launch_proof):
             raise HTTPException(status_code=409, detail={
                 "code": "precheck_input_changed",
-                "message": "预检之后运行模式已变化(不再是聚合模式),"
+                "message": "预检之后运行模式已变化(凭据签发时不是聚合模式),"
                            "请重新预检并确认"})
 
     # ── 模式分流(重构方案):编排模式走一次编排执行,防重同口径 ──
@@ -1738,12 +1761,13 @@ async def run_suite(
 
     members = _aggregate_members(members, body)
     # ── P1-07(复评):聚合凭据核验 —— 与编排同一机制的重算比对 ──────
-    # 预检把「成员清单 + 各成员默认方案三元组 + 运行范围」签进凭据;
-    # 发起按同一套纯值现算签名比对 —— 预检后新增/删除成员、换默认方案、
-    # 方案修订、试跑范围变化,任一都会失配 → 409 重新预检(评审复现:
-    # 预检 2 成员、发起跑出 3 执行 + 201)。比对通过后消费同一份
-    # members/schemes 进 _aggregate_scen_rows(_combo_padded_scheme 的
-    # 垫底不动 schemeId/revision,签名口径不受影响)。
+    # 预检把「成员清单 + 各成员默认方案三元组 + 运行范围 + 生效执行配置 +
+    # 凭证来源 + 临时调整」签进凭据(_agg_launch_graph);发起按同一套
+    # 纯值现算签名比对 —— 预检后新增/删除成员、换默认方案、方案修订、
+    # 试跑范围/执行配置/凭证池/调整任一变化,都失配 → 409 重新预检
+    # (评审复现:预检 2 成员、发起跑出 3 执行 + 201;配置 1 的凭据提交
+    # 配置 2 → 201 按配置 2 跑)。比对通过后消费同一份 members 进
+    # _aggregate_scen_rows。
     if launch_proof is not None:
         _fresh_claims: dict[str, dict | None] = {}
         for m in members:
@@ -1762,19 +1786,23 @@ async def run_suite(
                     "id": str(scheme.get("schemeId")),
                     "uid": str(scheme.get("schemeUid") or ""),
                     "rev": int(scheme.get("revision") or 0)})
-        _agg_graph = {
-            "mode": "aggregate",
-            "scope": sorted(
-                (body.only if body else None) or []) or None}
+        _cred_src = body.credentialSource if body else None
+        _over = _member_overrides(
+            members, body.participantOverrides if body else None)
+        _agg_graph = _agg_launch_graph(
+            body.only if body else None,
+            exec_config_id=body.execConfigId if body else None,
+            cred_src=_cred_src, overrides=_over)
         _agg_snapshot = {
             "members": [m.scenario_id for m in members],
             "schemes": _fresh_claims}
         if not hmac.compare_digest(
-                suite_agg_proof_digest(launch_proof).encode(), suite_replay_proof(
+                suite_agg_proof_digest(launch_proof).encode(),
+                suite_agg_proof_digest(suite_replay_proof(
                     user_id=runner_id, suite_id=suite_id_val,
                     revision=suite_rev_val, execution_id=0,
                     graph=_agg_graph, snapshot=_agg_snapshot,
-                    kind="aggregate").encode()):
+                    kind="aggregate")).encode()):
             raise HTTPException(status_code=409, detail={
                 "code": "precheck_input_changed",
                 "message": "预检之后成员清单或方案已变化,请重新预检并确认"})
@@ -2107,6 +2135,17 @@ async def validate_suite(
             except Exception as e:  # noqa: BLE001 — 总量估算失败不拦预检
                 logger.warning("suites: 预检 fanout 总量估算失败,按 1 保守计:{}", e)
                 est += 1
+        # P2-02(复评历史项):全部成员的生效执行配置都失效时预检必须判
+        # 失败(ok=false、不签发凭据)—— 修前 configError 只进
+        # memberSources 明细,ok 仍 true,「预检通过、发起全部 skipped」
+        # 的契约失信(评审实测:两成员 configError=true → ok=true)。
+        # 有任一成员可执行 = 部分可跑,保持旧口径(逐成员跳过)。
+        if member_sources and all(
+                m["configError"] for m in member_sources):
+            items.append(_vitem(
+                "error", "exec_config_all_invalid",
+                "所有成员的生效执行配置均不可用,无法发起;"
+                "请修正执行配置后重新预检"))
     else:
         # ── 编排:逐单元可运行 + 物化 + 执行器编译 ─────────────────
         from ..services import graph_dispatch as gd
@@ -2421,16 +2460,16 @@ async def validate_suite(
         else:
             # 聚合:纯值快照(成员清单 + 方案三元组 + 运行范围)。None 成员
             # (场景已删/不可运行/无方案)照实进快照 —— 发起侧按同一口径
-            # 重算比对,成员变化即失配,不靠这里过滤。
-            _agg_graph = {
-                "mode": "aggregate",
-                "scope": sorted(control.get("only") or []) or None}
-            _agg_snapshot = {
-                "members": [m.scenario_id for m in members],
-                "schemes": _agg_scheme_claims}
+            # 重算比对,成员变化即失配,不靠这里过滤。graph 绑定执行配置/
+            # 凭证来源/临时调整(_agg_launch_graph 签发与核验同一实现)。
             launch_credential = suite_replay_proof(
                 user_id=user.id, suite_id=suite.id, revision=suite.rev,
-                execution_id=0, graph=_agg_graph, snapshot=_agg_snapshot,
+                execution_id=0,
+                graph=_agg_launch_graph(
+                    control.get("only"), exec_config_id=_req_exec_cfg,
+                    cred_src=credential_source, overrides=_over),
+                snapshot={"members": [m.scenario_id for m in members],
+                          "schemes": _agg_scheme_claims},
                 kind="aggregate")
     ok = not any(i["level"] == "error" for i in items)
     if ok and not any(i["level"] == "warn" for i in items):

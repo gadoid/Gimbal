@@ -43,8 +43,11 @@ export interface SuiteAutosaveOptions<Body, Out> {
   /** 实际的保存请求(宿主选择 API:两页同为 putSuiteComposition)。 */
   saveRequest: (body: Body) => Promise<Out>
   /** 成功回包应用(SuiteCompose:rev/projectId/能力位;SuiteManage:
-   *  detail 整包替换 + savedAt)。 */
-  onSaved: (out: Out) => void
+   *  detail 整包替换 + savedAt)。``pendingEdits``(P1-08):保存期间
+   *  本地又产生了新编辑 —— 此时只能应用安全元数据(rev / 能力位),
+   *  **不得整包回写内容**(旔回包会覆盖新编辑;本地配置保留,下一轮
+   *  防抖保存带新内容)。 */
+  onSaved: (out: Out, pendingEdits: boolean) => void
   /** 409 suite_rev_conflict 分支:det.latest 的应用由宿主定(返回后
    *  基线自动重置 —— 放弃的改动不再算未保存)。 */
   onConflict: (det: SuiteConflictDetail) => void
@@ -147,7 +150,12 @@ export function useSuiteAutosave<Body, Out>(
     saveState.value = 'saving'
     try {
       const out = await opts.saveRequest(opts.buildBody())
-      opts.onSaved(out)
+      // P1-08(复评三轮):保存期间是否有**新编辑**落在本地 —— 有则
+      // onSaved 只能应用「安全元数据」(rev 等),整包内容回写会把
+      // 请求发起后的编辑覆盖回旧值(评审复现:第二次保存的
+      // modeConfig.parallel 变 undefined)。
+      const hasPendingEdits = editVersion.value > savingVersion
+      opts.onSaved(out, hasPendingEdits)
       // 只认「保存发起那一刻」的编辑;之后的新编辑仍然未保存。
       // savedVersion 落后于 editVersion 时立即补一轮防抖(评审 §5.4 的
       // 「在途期间添加节点 → 第二次保存请求」必须发生)

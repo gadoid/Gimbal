@@ -11696,3 +11696,19 @@ P05 的第二刀:项目执行配置的深度编辑不另做一份 —— 个人�
 **C 统一场景删除锁序「场景行最后拿」(P2-03)。** 修前删除只锁 Suite 不锁场景行:删除进行中时并发保存的存在性检查(裸读)照常通过,把被删场景存进 ``modeConfig.units/needs``,删除提交后残留引用、重存 422 ``unknown_unit``(服务端下发自校验不过的编排)。约定「场景行锁最后拿」:删除侧 ``scenario_store.delete`` 改为 裸读(存在性)→ 查引用清单 → 锁 Suite(P1-02-R1 既有)→ **场景行 FOR UPDATE(锁内确认仍在,不在则 KeyError→404)** → 清理 → 删;写入侧(add_members / put_composition)的存在性检查改 ``get_row(for_share=True)`` —— FOR SHARE:并发保存互不阻塞、与删除的 FOR UPDATE 互斥 → 保存阻塞到删除收尾后查到 404。两侧同序无 AB-BA。红证据:``test_review_4b57.py`` 删除中途并发保存用例修前残留 ``sc-new-member`` 引用且重存 422;修后无残留、重存 200。
 
 **验证。** 复评交付的 ``Gimbal-4b57248a-tests.patch`` 原样入库(``test_review_4b57.py`` 2 条 + SuiteManage.leave 1 条 + SuiteRunPreflight.launch 2 条),加 P1-07 补充用例(聚合预检→新增成员→旧凭据 409)共 4 条,对修前代码(stash 后端三文件)全部取红后转绿。定向回归:后端 suites 全家 16 文件 **109 过**;前端 SuiteCompose / SuiteManage / SuiteRunPreflight / SuitesModule / Suites / Projects / useSuiteActions 全家 **169 过**(聚合回包 mock 随统一守卫翻正:OUT 夹具补 ``launch``、run 事件第 4 参 / runSuite 第 3 参带凭据对象)。门槛:契约三道全绿(零端点形状改动,error-codes 行号坐标重生)+ 迁移漂移门差异 0 项 + ruff **2776/2776 持平**(precheck_input 的 FURB188 removeprefix / 测试文件 I001 已修)+ vue-tsc 0 / eslint 0;后端全量(一次性库 ``gimbal_dep_1798876837``,建→跑→删)**4952 过 + 2 跳过 / 0 败**(与上轮持平;复评 4 条另在定向红→绿里跑);前端全量 **326 文件 4018 过 + 3 跳过**(上轮 4014,本批 +4 = 复评回归用例),一次性库已删。回滚:纯代码批零迁移,``git checkout 4b57248a``。
+
+## 3.221 三轮复评收口:发布阻塞两项 + 历史两项(2027-01-02;评审版本 271f1a36)
+
+三轮复评(对 ``271f1a36``):两项发布阻塞 —— P1-07 聚合模式**正常运行也被拒**(409 零入队,修前引入的回归:模式闸条件写反 + 比对两侧前缀不一致 + 凭据未绑定执行配置),P1-08 管理页**保存期间的新编辑被成功回调覆盖**(第二次保存的 ``modeConfig.parallel`` 变 undefined);另有 P2-03 反向竞态残留、两项历史 P2(P2-01 执行配置删除漏 Suite 单元引用、P2-02 聚合全成员失效仍 ok=true)。全部修复,复评交付的 8 例回归(后端 ``test_review_271f.py`` 7 + 前端 1)原样入库,先红(6 败 1 过)后绿:
+
+**P1-07 修 ①②③(发布阻塞)。** ①模式闸条件反转:suites.py 模式闸在「聚合模式 + 聚合凭据」时误进拒绝分支 —— 改为「聚合模式 + **编排**凭据」才拒(双向闸的正确方向);②比对前缀不一致:核验侧左侧剥了 ``A.`` 头(``suite_agg_proof_digest``)、右侧重算结果仍带头 —— 两侧都过 ``suite_agg_proof_digest`` 再比;③凭据绑定输入:新增 ``_agg_launch_graph(scope, exec_config_id, cred_src, overrides)`` 签发/核验同一实现,graph 绑定生效执行配置、凭证来源、逐成员临时调整(修前只绑成员/方案/范围 —— 用配置 1 的凭据提交配置 2 会 201 并按配置 2 跑)。红证据:同输入全量/试跑修前 409 零执行,修后 201 + 2/1 个任务;配置 1 凭据提交配置 2 修前 201 按配置 2 跑,修后 409 零入队、两凭据不同。
+
+**P1-08(发布阻塞)。** composable ``onSaved`` 加第二参 ``pendingEdits``(保存期间是否有新编辑落本地):有则只应用安全元数据(rev —— 续存要带的新版本号),**不整包回写** —— 修前 SuiteManage 的 ``detail.value = out`` 把旧 ``modeConfig`` 盖回本地,下一发保存的运行参数变 undefined(评审复现:并发数 7 丢失)。SuiteCompose 本就只回写元数据,签名对齐。
+
+**P2-03 反向竞态。** 修前「删除读引用清单 → 保存持 FOR SHARE 未提交 → 删除等场景锁 → 保存提交(新引用落库)→ 删除按旧清单清理」漏掉新引用(残留 + 重存 422)。修:``scenario_store.delete`` 在拿到场景行 FOR UPDATE **之后复查引用集合** —— 场景锁在手,写入侧的存在性检查已不可能通过、集合不会再变;复查到新出现的 suite 补一轮锁清理(这些行的写入者已提交,无反向等待、无死锁)。
+
+**P2-01(历史)。** ``exec_config`` 删除闸新增 ``suite_unit_reference_count``:``units.*.execConfigId`` 是 JSON 内引用、无 FK 兜底,被 Suite 单元引用 → 409 ``exec_config_in_use``(先在编排里改选再删)。红证据:修前删除 204、随后预检 ``exec_config_not_found``;修后 409、预检仍 ok。
+
+**P2-02(历史)。** 聚合预检在成员循环后判:``member_sources`` 非空且全部 ``configError`` → error 条目 ``exec_config_all_invalid``、ok=false、不签发凭据(修前 ok=true)。部分成员可跑保持旧口径(逐成员跳过)。
+
+**验证。** 复评补丁 8 例原样入库,stash 修复后取红(后端 6 败 1 过、前端 1 败)再转绿。定向回归:后端 suites 全家 + exec_config 全家 **176 过**;前端 9 文件 **170 过**。门槛:契约三道全绿(行号坐标重生)+ 迁移漂移门差异 0 + ruff **2776/2776 持平**(复评测试文件 SIM102 已修)+ vue-tsc 0 / eslint 0;后端全量(一次性库 ``gimbal_dep_1798878735``,建→跑→删)**4963 过 + 2 跳过 / 0 败**(上轮 4952,本批 +11 = 复评 7 例);前端全量 **326 文件 4019 过 + 3 跳过**(上轮 4018,本批 +1 = 复评前端用例),一次性库已删。回滚:纯代码批零迁移,``git checkout 271f1a36``。

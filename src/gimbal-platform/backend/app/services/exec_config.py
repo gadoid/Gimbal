@@ -570,6 +570,25 @@ async def bound_subscription_count(db: AsyncSession, config_id: int) -> int:
         or 0)
 
 
+async def suite_unit_reference_count(db: AsyncSession, config_id: int) -> int:
+    """被多少 Suite 单元引用(删除闸,P2-01 复评):编排配置的
+    ``units.*.execConfigId`` 是 JSON 内的引用、无 FK 兜底 —— 删除后
+    预检直接报 exec_config_not_found、单元不可跑(评审实测)。引用即拒删,
+    与订阅绑定同口径:先在编排里改选其他配置再删。"""
+    from ..models.suite import Suite
+
+    rows = (await db.execute(
+        select(Suite.mode_config).where(Suite.mode_config.is_not(None)))
+    ).scalars().all()
+    count = 0
+    for cfg in rows:
+        units = (cfg or {}).get("units") or {}
+        if any(isinstance(u, dict) and u.get("execConfigId") == config_id
+               for u in units.values()):
+            count += 1
+    return count
+
+
 async def pinned_scheme_count(db: AsyncSession, config_id: int) -> int:
     """被多少运行方案固定(删除闸)。批 2(0086)起方案不再持有
     ``exec_config_id`` 固定列,本闸恒 0 —— 保留函数形:删除端点

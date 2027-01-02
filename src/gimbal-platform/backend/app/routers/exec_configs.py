@@ -795,6 +795,16 @@ async def delete_exec_config_core(
             detail={"code": "exec_config_in_use",
                     "message": "该执行配置已被运行方案固定:请先在这些方案的"
                                "设置里取消固定或改固定其他配置,再删除本行"})
+    # P2-01(复评历史项):被 Suite 编排单元引用的行不可删 —— JSON 内
+    # 引用无 FK 兜底,删了单元直接预检报 exec_config_not_found(评审
+    # 实测:删除 204、随后预检失败)。先在编排里改选其他配置再删。
+    from ..services.exec_config import suite_unit_reference_count
+    if await suite_unit_reference_count(db, config_id) > 0:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={"code": "exec_config_in_use",
+                    "message": "该执行配置已被场景集编排单元引用:请先在"
+                               "这些单元的设置里改选其他配置,再删除本行"})
     # 审计要的坐标删前取快照:删后提交,行已不在。删成了才留痕
     snapshot = SimpleNamespace(id=row.id, name=row.name,
                                principal_id=row.principal_id,

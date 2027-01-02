@@ -585,18 +585,25 @@ async def delete(db: AsyncSession, scenario_id: str,
     from ..models.suite import Suite
     from ..models.suite import SuiteMember as _SuiteMember
     from .suite_copy import scrub_config_references
-    _suite_ids = (await db.execute(
-        _select(_SuiteMember.suite_id).where(
-            _SuiteMember.scenario_id == scenario_id)
-        .order_by(_SuiteMember.suite_id))).scalars().all()
-    if _suite_ids:
+
+    async def _scrub_suites() -> list[int]:
+        """锁住全部引用 Suite 并清理(返回清理过的 suite id 清单)。"""
+        _ids = (await db.execute(
+            _select(_SuiteMember.suite_id).where(
+                _SuiteMember.scenario_id == scenario_id)
+            .order_by(_SuiteMember.suite_id))).scalars().all()
+        if not _ids:
+            return []
         _suites = (await db.execute(
-            _select(Suite).where(Suite.id.in_(_suite_ids))
+            _select(Suite).where(Suite.id.in_(_ids))
             .order_by(Suite.id).with_for_update())).scalars().all()
         for _s in _suites:
             _s.mode_config = scrub_config_references(
                 dict(_s.mode_config or {}), {scenario_id})
             _s.rev += 1
+        return _ids
+
+    _scrubbed_ids = await _scrub_suites()
     # P2-03:场景行 FOR UPDATE 最后拿 —— 之后任何写入侧的存在性检查
     # (FOR SHARE)都会阻塞到本事务收尾。行已不在(并发删除抢先)→
     # KeyError(调用方转 404)。
@@ -608,6 +615,27 @@ async def delete(db: AsyncSession, scenario_id: str,
         await db.rollback()
         raise KeyError(f"scenario_not_found: {scenario_id}")
     row = _row
+    # P2-03(复评三轮,反向竞态):拿场景行锁后**复查引用集合** ——
+    # 「删除读清单 → 保存持 Suite 锁/成员未提交 → 删除等场景锁 → 保存
+    # 提交(新引用落库)→ 删除继续按旧清单清理」会把刚保存的引用漏掉
+    # (评审复现:保存 200、删除 204,units/needs 残留、重存 422)。
+    # 此刻场景行锁在我们手里,写入侧的存在性检查(FOR SHARE)已不可能
+    # 通过 → 引用集合不可能再变,复查到新引用 = 上面清单读旧了。
+    # 处置:对新出现的 suite 补一轮锁清理(我们持场景行锁,这些行的
+    # 写入者已提交,不存在反向等待 → 无死锁)。
+    _fresh_ids = (await db.execute(
+        _select(_SuiteMember.suite_id).where(
+            _SuiteMember.scenario_id == scenario_id)
+        .order_by(_SuiteMember.suite_id))).scalars().all()
+    _new_ids = [i for i in _fresh_ids if i not in set(_scrubbed_ids)]
+    if _new_ids:
+        _suites = (await db.execute(
+            _select(Suite).where(Suite.id.in_(_new_ids))
+            .order_by(Suite.id).with_for_update())).scalars().all()
+        for _s in _suites:
+            _s.mode_config = scrub_config_references(
+                dict(_s.mode_config or {}), {scenario_id})
+            _s.rev += 1
     # Cascade order: data_sets → scenario (reverse FK).
     await endpoint_ref_index.drop_scenario(db, scenario_id)
     await db.execute(

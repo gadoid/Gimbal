@@ -637,8 +637,13 @@ function buildSaveBody(): Parameters<typeof putSuiteComposition>[1] {
 /** 保存回包应用(P1-08 从 _doSave 原样迁出):首次保存的回包即详情
  *  (带真实归属):与 applyDetail 同口径同步(第六轮 P1-01)—— 修前
  *  save() 只更新 rev/能力位,新建后经路由别名复用组件、不会再走
- *  applyDetail,suiteProjectId 一直空到刷新 */
-function applySaved(out: Awaited<ReturnType<typeof putSuiteComposition>>): void {
+ *  applyDetail,suiteProjectId 一直空到刷新。只应用安全元数据(rev /
+ *  归属 / 能力位),内容基线不整包回写 —— pendingEdits 时本地编辑得以
+ *  保留(P1-08 复评同口径;本页本来就不回写内容,签名对齐而已)。 */
+function applySaved(
+  out: Awaited<ReturnType<typeof putSuiteComposition>>,
+  _pendingEdits: boolean,
+): void {
   rev.value = out.rev
   if (out.projectId != null && suiteProjectId.value !== out.projectId) {
     suiteProjectId.value = out.projectId

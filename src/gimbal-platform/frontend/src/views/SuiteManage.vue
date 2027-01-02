@@ -269,11 +269,20 @@ const { saveState, isDirty, markDirty, save, resetBaseline } = useSuiteAutosave<
   }),
   saveRequest: (body) => putSuiteComposition(
     (detail.value as SuiteDetail).suiteId, body),
-  onSaved: (out) => {
-    detail.value = out
-    const cfg: SuiteModeConfig = { ...(out.modeConfig ?? {}) }
-    delete cfg.draft
-    config.value = cfg
+  onSaved: (out, pendingEdits) => {
+    // P1-08(复评三轮):保存期间有新编辑(pendingEdits)时只更新安全
+    // 元数据(rev —— 续存要带的新版本号),**不整包回写** —— 修前
+    // detail.value = out 会把旧 modeConfig 盖回本地,下一次保存请求的
+    // 运行参数变 undefined(评审复现:并发数 7 丢失)。本地成员/配置
+    // 保持不动,防抖续存时由 buildBody 现取最新值。
+    detail.value = pendingEdits
+      ? { ...detail.value!, rev: out.rev } as SuiteDetail
+      : out
+    if (!pendingEdits) {
+      const cfg: SuiteModeConfig = { ...(out.modeConfig ?? {}) }
+      delete cfg.draft
+      config.value = cfg
+    }
     savedAt.value = new Date().toLocaleTimeString('zh-CN', {
       hour: '2-digit', minute: '2-digit' })
     conflictFlag.value = false
