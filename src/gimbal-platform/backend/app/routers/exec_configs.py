@@ -784,6 +784,14 @@ async def delete_exec_config_core(
     # 引用能落库(评审实测:保存 200、删除 204、预检 exec_config_not_found)。
     row = await db.get(
         type(row), config_id, with_for_update=True, populate_existing=True)
+    if row is None:
+        # P2(复评五轮):拿到锁后行已被并发删除 —— 修前对 None 取
+        # row.id 抛 AttributeError(500);按幂等口径 404(另一请求已删成)。
+        await db.rollback()
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail={"code": "not_found",
+                    "message": "执行配置已被删除"})
     # 0072(计划切片 2):被订阅绑定的行不可删 —— 先重绑或退订;
     # FK NO ACTION 在库层兜底(API 面 409 提示处置),未绑定行照删。
     from ..services.exec_config import bound_subscription_count

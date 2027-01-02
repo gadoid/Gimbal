@@ -11728,3 +11728,21 @@ P05 的第二刀:项目执行配置的深度编辑不另做一份 —— 个人�
 **P2-02(全成员不可跑 → 预检判败)。** 聚合预检在 memberSources 每成员记 ``blocked``(与派发阻断规则同源:``blocking_reasons`` + configError,含 address_missing);**全部 blocked** → error 条目 ``members_all_unrunnable``、ok=false、不签发(部分可跑保持旧口径逐成员跳过)。前端 ``useSuiteActions``:started 为空时不再弹「批次已发起:0 个执行」跳空批次,改报失败留弹窗。红证据:两成员缺服务地址,修前 201 + 0 任务;修后预检即失败(单成员可跑的对照用例保持 201 + 1 + skipped 明细)。
 
 **验证。** 复评 8 例原样入库(stash 修复取红 6 败 2 过后转绿)。定向回归:后端 suites + exec_config 全家 23 文件 **209 过**;前端 12 文件 **168 过**。门槛:契约三道全绿(行号坐标重生)+ 迁移漂移门差异 0 + ruff **2776/2776 持平**(复评测试文件 I001 已修)+ vue-tsc 0 / eslint 0;后端全量(一次性库 ``gimbal_dep_1798881068``,建→跑→删)**4969 过 + 2 跳过 / 2 败**:其一 ``test_review_fixes_compat_strip`` 的单元配置用例(夹具用虚构配置 id,随 P2-01 写入面收紧改真实行后过);其二 ``test_execution_context_snapshot::test_config_edited_between_load_and_freeze`` **时序敏感、非本批代码路径**(execution_context 快照,本批未触碰;单跑 3 次全过、仅满负载并行时抖动)—— 复跑该文件 30 全过。前端全量 **326 文件 4019 过 + 3 跳过**。回滚:纯代码批零迁移,``git checkout 9f294a92``。
+
+## 3.223 五轮复评收口:P1-07c/d 两项发布阻塞 + 四项 P2(2027-01-02;评审版本 9e3aebc2)
+
+五轮复评(对 ``9e3aebc2``):上轮 8 例验收通过;扩展测试再发现两项 P1,均影响聚合执行 —— P1-07c **凭据漏绑场景定义版本与参与者组合版本**(预检后改 ``customer_id`` 261→777、或组合换制单人 t40-a→t40-c,旧凭据照用,按新值跑)、P1-07d **核验后逐成员派发重读配置**(首派前改 → after/after;首派后二派前改 → before/after,同批混用新旧值)。另有 P2 四项(聚合无 main 成员 201 + 0 任务、并发删同配置 AttributeError、``units=null`` 保存 500、场景删除重试耗尽抛裸 RuntimeError)。全部修复,复评 9 例(后端 ``test_review_9e3a.py``)先红(8 败 1 过)后绿:
+
+**P1-07c(发布阻塞①)。** 成员 claims 在 ``cfg / cfgRev`` 之外再绑**组合版本清单 ``combos``**(``[[comboId, revision],…]``,``_resolve_member_config_pair`` 三元组返回;``exec_config.load_choice`` 解析出 ``choice.combo_versions``,按 id 排序去重纯值)与**场景行版本 ``scnRev``**。预检循环与发起重算(``_fresh_claims``)同调同口径 —— 组合更新(身份变化)或场景定义改参数(revision 推进)任一发生,重算失配 409。红证据:改 ``customer_id`` / 换制单人后旧凭据发起,修前 201 + 1 任务、快照 777 / slotMap t40-c;修后 409 零执行(未编辑对照用例 201 保持)。
+
+**P1-07d(发布阻塞②)。** 聚合核验循环内**冻结每个成员的执行配置终值快照**:新增 ``_freeze_member_exec``(与 ``_resolve_context_for_precheck`` 同参走 ``resolve_effective_context``:方案行 + scrub 后 base_bindings + 显式配置/凭证来源/临时调整),产出 ``exec_replay`` 形态 ``{execConfigId, slotMap, carryOverrides, carryRemovals, circledAliases}`` —— **与重跑回放同一机制**(``dispatch_run`` 的 ``exec_replay`` 分支不回查配置行)。快照随批进 ``_plain_entries``(逐成员 ``execReplay``)、派发时透传;第一笔入队前完成的解析即整批输入,冻结后配置再改,同批成员继续消费核验过的原值。红证据:两成员同配置,首派前改(修前 after/after)与首派后改(修前 before/after),修后均 201 + 整批 before(任务/快照全同值)。
+
+**P2-①(聚合无 main 成员)。** ``_aggregate_members`` 过滤 main 后为空(全部调成 before/after 辅助角色):预检判 error ``suite_empty_main``、ok=false、不签发;``run_suite`` 同码 422(不带凭据的直跑/旧客户端同拦)。修前 ok=true 照签发、运行 201 但 started/skipped 全空 0 任务。
+
+**P2-②(并发删同配置)。** ``delete_exec_config_core`` 升 FOR UPDATE 重取行后补 None 检查:行已被并发请求删掉 → 回滚 + 404(幂等口径;另一请求已 204)。修前对 None 取 ``row.id`` 抛 AttributeError(500)。
+
+**P2-③(units=null)。** ``put_composition`` 收集配置引用从 ``.get("units", {}).values()`` 改 ``(…).get("units") or {}``:显式 null 与缺省同口径按空对象处理(校验层本就按空处理,收集层与之一致)。
+
+**P2-④(删除重试耗尽码化)。** scenarios 路由把 ``scenario_store.delete`` 抛的 ``scenario_delete_retry_exhausted`` RuntimeError 转 **409 同码**(目标仍存在、可安全重试);其余 RuntimeError 照抛。修前裸异常直接 500。
+
+**验证。** 复评 9 例原样入库(stash 修复取红 8 败 1 过后转绿)。定向回归:后端 review 全家 7 文件 **49 过** + suites/exec_config/execution_context 全家 13 文件 **153 过**;前端 suite 全家 14 文件 **116 过**。门槛:契约三道全绿(新错误码 ``suite_empty_main`` / ``scenario_delete_retry_exhausted`` 随行号坐标重生,前端 ``errorCodes.ts`` 同步)+ 迁移漂移门差异 0 + ruff **2776/2776 持平** + vue-tsc 0 / eslint 0;后端全量(一次性库 ``gimbal_dep_1798885010``,建→跑→删)首轮 **4977 过 + 2 跳过 / 3 败**,三败全为本批收口件:①``test_grep_guard_wide_except`` 抓到 ``_resolve_member_config_pair`` 的宽捕获缺 logger(守卫正确,补 ``logger.warning`` —— 「降级必须可见」);②③``test_api_contract`` 两道 = 补 logger 后行号坐标再平移,契约快照 + 前端 ``errorCodes.ts`` 重生成即过 —— **非实现缺陷,是门槛执行顺序**;复跑全量 **4980 过 + 2 跳过、零失败**。前端全量 **4019 过 + 3 跳过**(与上轮持平)。回滚:纯代码批零迁移,``git checkout 9e3aebc2``。

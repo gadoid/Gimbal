@@ -933,7 +933,7 @@ async def put_composition(
     # 并发删除已提交,按 404 拒(不再把悬空引用写进 units)。
     _cfg_ids = sorted({
         u.get("execConfigId") for u in
-        (body.modeConfig or {}).get("units", {}).values()
+        ((body.modeConfig or {}).get("units") or {}).values()
         if isinstance(u, dict) and isinstance(u.get("execConfigId"), int)})
     if _cfg_ids:
         from ..models.exec_config import ExecConfig as _ExecConfig
@@ -1517,20 +1517,84 @@ def _agg_launch_graph(scope: list[str] | None, *, exec_config_id: int | None,
 
 async def _resolve_member_config_pair(
     db: DbSession, user_id: int, project_id: int | None,
-    exec_config_id: int | None) -> tuple[int, int] | None:
-    """聚合成员的**生效执行配置** (id, revision)(P1-07b 复评四轮)——
-    与派发同一解析入口(exec_config.load_choice:显式请求 > 项目默认行;
-    批 2 起方案固定不复存在)。预检与发起同调本函数,凭据绑定这一对:
-    同一配置行改内容(revision 推进)后旧凭据重算必失配 → 409。"""
+    exec_config_id: int | None,
+) -> tuple[int, int, list[list[int]]] | None:
+    """聚合成员的**生效执行配置** (id, revision, 组合版本清单)
+    (P1-07b/07c 复评)—— 与派发同一解析入口(exec_config.load_choice:
+    显式请求 > 项目默认行)。预检与发起同调本函数,凭据绑定这一组:
+    同一配置行改内容(revision 推进)、或行引用的参与者组合更新
+    (combo 版本推进 → 生效身份变化)后,旧凭据重算必失配 → 409。
+    combos = ``[[comboId, revision], ...]``(按 id 排序去重,纯值)。"""
     from ..services.exec_config import load_choice
     try:
         choice = await load_choice(db, user_id, project_id, exec_config_id)
-    except Exception:  # noqa: BLE001 — 解析失败按 None 记(该成员的
+    except Exception as e:  # noqa: BLE001 — 解析失败按 None 记(该成员的
         # configError/scheme_invalid 会以既有口径报,不在这里拦预检)
+        logger.warning(
+            "suites: 聚合成员生效配置解析失败,凭据按无配置记(不拦预检):{}", e)
         return None
     if choice is None:
         return None
-    return int(choice.config_id), int(choice.revision)
+    combos = [[cid, rev] for cid, rev in sorted(choice.combo_versions)]
+    return int(choice.config_id), int(choice.revision or 0), combos
+
+
+async def _freeze_member_exec(
+    db: DbSession, user_id: int, scen, scheme: dict | None, *,
+    exec_config_id: int | None, credential_source: str | None,
+    overrides: list[ParticipantOverride] | None,
+) -> dict:
+    """P1-07d(复评五轮):冻结一个聚合成员的执行配置**终值快照**
+    (``dispatch_run`` 的 ``exec_replay`` 形态 = 重跑回放的同一种):
+    核验通过那一刻解析生效上下文(execution_context 单源,预检/派发
+    同一入口),把 slotMap(换用 + 参与者映射后的最终身份)/ carry /
+    圈定 / 配置行 id 物化成纯值。之后逐成员派发消费这份快照
+    (dispatch 的 exec_replay 分支不回查配置行)—— 核验后配置被改,
+    同批成员继续按核验过的那份跑,不再同批混用新旧值。"""
+    from ..schemas.scenario_composer import scrub_retired_bindings
+    from ..services import scheme_store as _ss
+    from ..services.execution_context import (
+        CONTEXT_ERRORS,
+        resolve_effective_context,
+    )
+    _scheme_row = None
+    _base_bindings = None
+    if scheme is not None:
+        try:
+            _scheme_row = await _ss.get_row(
+                db, scen.scenario_id, scheme["schemeId"])
+        except KeyError:
+            _scheme_row = None
+        if _scheme_row is not None:
+            _payload = _ss.normalized(_scheme_row.payload)
+            _base_bindings = scrub_retired_bindings(
+                _payload.get("serviceBindings"))
+    try:
+        ctx = await resolve_effective_context(
+            db, user_id=user_id, scenario_payload=scen.payload or {},
+            project_id=scen.project_id, scheme=_scheme_row,
+            base_bindings=_base_bindings, request_bindings=None,
+            exec_config_id=exec_config_id, credential_source=credential_source,
+            participant_overrides=(
+                [o.model_dump() for o in overrides] if overrides else None))
+    except CONTEXT_ERRORS:
+        # 解析失败(配置行被并发删除等):记空快照;该成员的派发会按
+        # 既有口径报 404/409 并归 skipped
+        return {}
+    cfg = ctx.exec_cfg
+    if cfg is None:
+        return {}
+    from ..services.exec_config import (
+        carry_overrides_for,
+        carry_removals_for,
+    )
+    return {
+        "execConfigId": int(cfg.config_id),
+        "slotMap": dict(ctx.slot_map),
+        "carryOverrides": carry_overrides_for(cfg) or None,
+        "carryRemovals": carry_removals_for(cfg) or None,
+        "circledAliases": sorted(ctx.circled),
+    }
 
 
 def _suite_launch_is_orch(launch_proof: str) -> bool:
@@ -1585,7 +1649,8 @@ async def _aggregate_scen_rows(db: DbSession, members):
 def _plain_entries(scen_rows, default_schemes, stale_ids,
                    batch_id: str, _cred_src,
                    overrides: dict[str, list[dict]] | None = None,
-                   exec_config_id: int | None = None) -> list[dict]:
+                   exec_config_id: int | None = None,
+                   frozen_exec: dict[str, dict] | None = None) -> list[dict]:
     """逐成员的发起配方(纯值):被删的记 scenario_not_found、有默认方案
     的按方案原值拼请求。成员经 dispatch_run 走库场景同一条链 —— 参与者
     的缺口 / 撞名 / 映射失效在统一的生效执行上下文里判,校验类失败
@@ -1593,7 +1658,8 @@ def _plain_entries(scen_rows, default_schemes, stale_ids,
     ``overrides``:按成员 scenarioId 的请求级临时调整(第五步 5-3),拼进
     该成员的请求。``exec_config_id``:请求级显式执行配置(评审 P1-01 修)
     —— 聚合模式与编排模式同源的那一份,随各成员请求下发(含无默认方案
-    的裸基线成员)。"""
+    的裸基线成员)。``frozen_exec``(P1-07d):核验时冻结的执行配置终值
+    快照(按 scenarioId),派发消费它、不回查配置行(同批输入一致)。"""
     plain: list[dict] = [
         {"scenarioId": sid, "req": None, "skip_reason": "scenario_not_found"}
         for sid in stale_ids
@@ -1601,8 +1667,10 @@ def _plain_entries(scen_rows, default_schemes, stale_ids,
     for sid in scen_rows:
         _over = [ParticipantOverride.model_validate(o)
                  for o in (overrides or {}).get(sid) or []] or None
+        _replay = (frozen_exec or {}).get(sid) or None
         plain.append({
             "scenarioId": sid,
+            "execReplay": _replay,
             "req": (_req_from_scheme(sid, default_schemes[sid], batch_id,
                                      credential_source=_cred_src,
                                      participant_overrides=_over,
@@ -1691,8 +1759,13 @@ async def _dispatch_members(db: DbSession, user: CurrentUser, plain,
             # 不传 preloaded_scenario:except 分支的 rollback 会使 ORM
             # 实例过期(懒加载在 async 下抛 MissingGreenlet),让
             # dispatch_run 每成员自查一行(PK 查询,代价可忽略)。
+            # P1-07d(复评五轮):核验时冻结的执行配置终值快照随成员
+            # 派发下发(exec_replay 分支不回查配置行)—— 整批消费同一
+            # 份已核验输入,核验后配置被改不再造成同批新旧混用。
             resp = await run_dispatcher.dispatch_run(
-                db, user_id=runner_id, req=entry["req"])
+                db, user_id=runner_id, req=entry["req"],
+                **({"exec_replay": entry["execReplay"]}
+                   if entry.get("execReplay") else {}))
             started.append(resp.execution_id)
         except (run_dispatcher.NotFound, run_dispatcher.Conflict) as e:
             skipped.append({"scenarioId": sid, "reason": e.code})
@@ -1802,15 +1875,24 @@ async def run_suite(
             db, user, suite, members, body, launch_proof=launch_proof)
 
     members = _aggregate_members(members, body)
+    # P2(复评五轮):聚合模式 main 成员为空 —— 预检判 suite_empty_main,
+    # 不签发凭据;不带凭据的旧客户端/直接调用同样在这里 422(与预检
+    # 同码),不再「201 + 0 任务」。
+    if not members:
+        raise HTTPException(status_code=422, detail={
+            "code": "suite_empty_main",
+            "message": "场景集没有可发起的 main 成员(全部为 before/after "
+                       "辅助角色),无法发起;请调整成员角色后重新预检"})
     # ── P1-07(复评):聚合凭据核验 —— 与编排同一机制的重算比对 ──────
-    # 预检把「成员清单 + 各成员默认方案三元组 + 运行范围 + 生效执行配置 +
-    # 凭证来源 + 临时调整」签进凭据(_agg_launch_graph);发起按同一套
-    # 纯值现算签名比对 —— 预检后新增/删除成员、换默认方案、方案修订、
-    # 试跑范围/执行配置/凭证池/调整任一变化,都失配 → 409 重新预检
-    # (评审复现:预检 2 成员、发起跑出 3 执行 + 201;配置 1 的凭据提交
-    # 配置 2 → 201 按配置 2 跑)。比对通过后消费同一份 members 进
-    # _aggregate_scen_rows。
+    # 预检把「成员清单 + 各成员默认方案三元组 + 场景行版本 + 生效执行配置
+    # (id/revision/组合版本)+ 凭证来源 + 临时调整」签进凭据
+    # (_agg_launch_graph);发起按同一套纯值现算签名比对 —— 预检后
+    # 新增/删除成员、换默认方案、方案修订、场景定义改参数、配置行改
+    # 内容、参与者组合更新、试跑范围/凭证池/调整任一变化,都失配 →
+    # 409 重新预检。比对通过后消费同一份 members 进 _aggregate_scen_rows。
+    _frozen_exec_replay: dict[str, dict] | None = None
     if launch_proof is not None:
+        _frozen_exec_replay = {}
         _fresh_claims: dict[str, dict | None] = {}
         for m in members:
             scen = await scenario_store.get_row(db, m.scenario_id)
@@ -1823,7 +1905,8 @@ async def run_suite(
                 _fresh_claims[m.scenario_id] = None
                 continue
             scheme = await _default_scheme_of(db, m.scenario_id)
-            # P1-07b:生效执行配置 (id, revision) 同源重算(与预检同函数)
+            # P1-07b/c:生效执行配置 (id, revision, 组合版本) 同源重算
+            # (与预检同函数);场景行版本同样进 claims
             _cfg = await _resolve_member_config_pair(
                 db, runner_id, scen.project_id,
                 body.execConfigId if body else None)
@@ -1833,7 +1916,21 @@ async def run_suite(
                     "uid": str(scheme.get("schemeUid") or ""),
                     "rev": int(scheme.get("revision") or 0),
                     "cfg": None if _cfg is None else str(_cfg[0]),
-                    "cfgRev": None if _cfg is None else int(_cfg[1])})
+                    "cfgRev": None if _cfg is None else int(_cfg[1]),
+                    "combos": None if _cfg is None else _cfg[2],
+                    "scnRev": int(getattr(scen, "revision", 0) or 0)})
+            # P1-07d(复评五轮):核验通过后**冻结**该成员的执行配置终值
+            # 快照(exec_replay 形态,重跑回放的同一种)—— 修前核验只比
+            # 版本号、逐成员派发仍各自回查配置行:第一笔派发后配置被改,
+            # 后续成员按新值跑,同批混用新旧。冻结后派发消费这份快照
+            # (dispatch_run 的 exec_replay 分支不回查行),整批输入一致。
+            _frozen_exec_replay[m.scenario_id] = await _freeze_member_exec(
+                db, runner_id, scen, scheme,
+                exec_config_id=body.execConfigId if body else None,
+                credential_source=body.credentialSource if body else None,
+                overrides=_member_overrides(
+                    members, body.participantOverrides if body else None
+                ).get(m.scenario_id))
         _cred_src = body.credentialSource if body else None
         _over = _member_overrides(
             members, body.participantOverrides if body else None)
@@ -1870,7 +1967,8 @@ async def run_suite(
     batch_id = f"suite-{suite_id}-{runner_id}-{uuid4().hex[:12]}"
     plain = _plain_entries(scen_rows, default_schemes, stale_ids,
                            batch_id, _cred_src, _over,
-                           exec_config_id=(body.execConfigId if body else None))
+                           exec_config_id=(body.execConfigId if body else None),
+                           frozen_exec=_frozen_exec_replay)
     total_runs = await _suite_fanout_precheck(db, plain, scen_rows)
     started, skipped, dispatch_warnings = await _dispatch_members(
         db, user, plain, scen_rows, batch_id, runner_id)
@@ -2120,10 +2218,13 @@ async def validate_suite(
                 _agg_scheme_claims[m.scenario_id] = None
                 continue
             scheme = await _default_scheme_of(db, m.scenario_id)
-            # P1-07b(复评四轮):各成员**生效执行配置**的 (id, revision) 进
-            # 凭据 —— 修前只绑请求里的配置 ID,同一行改内容(revision 推进)
-            # 旧凭据照用、按新内容跑。解析与派发同一入口(exec_config.
-            # load_choice:显式 > 项目默认),发起侧同源重算比对。
+            # P1-07b/c(复评四/五轮):各成员**生效执行配置**的
+            # (id, revision, 组合版本清单)与**场景行版本**进凭据 ——
+            # 修前只绑请求里的配置 ID:同一行改内容(revision 推进)、行引用
+            # 的参与者组合更新(生效身份变化)、场景定义改参数(场景
+            # revision 推进),旧凭据都照用、按新内容跑。解析与派发同一
+            # 入口(exec_config.load_choice:显式 > 项目默认),发起侧
+            # 同源重算比对。
             _cfg = await _resolve_member_config_pair(
                 db, user.id, scen.project_id, _req_exec_cfg)
             _agg_scheme_claims[m.scenario_id] = (
@@ -2132,7 +2233,9 @@ async def validate_suite(
                     "uid": str(scheme.get("schemeUid") or ""),
                     "rev": int(scheme.get("revision") or 0),
                     "cfg": None if _cfg is None else str(_cfg[0]),
-                    "cfgRev": None if _cfg is None else int(_cfg[1])})
+                    "cfgRev": None if _cfg is None else int(_cfg[1]),
+                    "combos": None if _cfg is None else _cfg[2],
+                    "scnRev": int(getattr(scen, "revision", 0) or 0)})
             if scheme is None:
                 if (sh := await _shadowed_item(
                         user.id, scen, _name_of(m.scenario_id, scen))):
@@ -2211,6 +2314,15 @@ async def validate_suite(
                 "error", "members_all_unrunnable",
                 "所有成员按派发口径均不可执行(配置失效 / 方案不可跑 / "
                 "服务未落点),无法发起;请按逐成员明细修正后重新预检"))
+        # P2(复评五轮):聚合模式 main 成员为空(全部被调成 before/after 等
+        # 辅助角色)= 没有任何可发起单元 —— 修前 ok=true 照样签发凭据,
+        # 运行 201 但 0 任务(started/skipped 全空,契约失信)。判 error、
+        # 不签发(签发块被 error 项拦下);直接运行在 run_suite 同款 422。
+        if not members:
+            items.append(_vitem(
+                "error", "suite_empty_main",
+                "场景集没有可发起的 main 成员(全部为 before/after 辅助角色),"
+                "无法发起;请调整成员角色后重新预检"))
     else:
         # ── 编排:逐单元可运行 + 物化 + 执行器编译 ─────────────────
         from ..services import graph_dispatch as gd

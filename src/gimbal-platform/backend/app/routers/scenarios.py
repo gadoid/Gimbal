@@ -1507,6 +1507,18 @@ async def delete_scenario(
             await scenario_store.delete(db, scenario_id)
         except KeyError as e:
             raise key_error_404(e)
+        except RuntimeError as e:
+            # P2(复评五轮):删除重试耗尽(每轮拿锁前都有新的 Suite 引用
+            # 提交)—— 修前裸 RuntimeError 直接 500。转 409(目标仍在、
+            # 操作可安全重试),用户端可重试删除或先处置引用。
+            if "scenario_delete_retry_exhausted" not in str(e):
+                raise
+            raise HTTPException(
+                409, detail={
+                    "code": "scenario_delete_retry_exhausted",
+                    "message": "删除期间持续有新的场景集引用加入,已重试多次"
+                               "仍未稳定;场景仍存在,请稍后重试或先移除"
+                               "引用它的场景集成员"})
     # 时间线:删除事件(既有条目从此变孤儿深链,补事件让消失可解释)
     from ..services import activity as activity_svc
 
