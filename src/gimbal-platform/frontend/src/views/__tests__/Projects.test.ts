@@ -1147,7 +1147,7 @@ describe('ProjectLayout — 模块内容行级形态(2026-11-18 stitch 迁移)',
     expect(start).toBeTruthy()
     start.click()
     await flushPromises()
-    expect(suitesApi.runSuite).toHaveBeenCalledWith(11, { credentialSource: 'personal' })
+    expect(suitesApi.runSuite).toHaveBeenCalledWith(11, { credentialSource: 'personal' }, undefined)
     w.unmount()
   })
 

@@ -291,7 +291,7 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     expect(text('[data-testid="suite-unit-adjust-count"]')).toContain('临时调整 1 项')
     // 结论跟着变:现在能发起,事件带同一份
     await q('[data-testid="suite-preflight-run"]').trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', OVER_CHECKER, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', OVER_CHECKER, undefined, undefined])
   })
 
   it('已匹配的行可临时调整;恢复回到执行配置的映射,重新校验不再带它', async () => {
@@ -457,7 +457,7 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     expect(has('[data-testid="suite-preflight-stale"]')).toBe(false)
     expect(run()).toBe(false)
     await q('[data-testid="suite-preflight-run"]').trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', both, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', both, undefined, undefined])
     w.unmount()
   })
 
@@ -486,7 +486,7 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     await click('suite-preflight-retry')
     expect(blocked()).toBe(false)
     await click('suite-preflight-run')
-    expect(w.emitted('run')).toEqual([['personal', {}, undefined]])
+    expect(w.emitted('run')).toEqual([['personal', {}, undefined, undefined]])
     w.unmount()
   })
 

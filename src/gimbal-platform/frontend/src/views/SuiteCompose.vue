@@ -364,6 +364,14 @@ let suppressSave = false
 let disposed = false
 let sessionConfirmed = false
 let firstEditBanner: string | null = null
+// P1-03(第八轮评审):编辑代次双计数 —— saveState 三态表达不了「上一份
+// 修改正在保存 + 用户又产生了新修改」;在途请求的成功回调无条件把
+// saveState 置 clean,会把新编辑吞掉(画布与库不一致,刷新即丢)。
+// editVersion = 本地最新编辑序号;savedVersion = 服务端已确认保存的序号。
+// dirty 由两数比较得出,保存成功只把 savedVersion 推到「本次保存发起时
+// 的那份」—— 之后的新编辑仍 dirty,防抖再存(评审 §5.6 的状态模型)。
+const editVersion = ref(0)
+const savedVersion = ref(0)
 
 const beforeIds = computed(() =>
   members.value.filter((m) => m.role === 'before').map((m) => m.scenarioId))
@@ -561,6 +569,8 @@ function applyDetail(d: {
     positions.value[sid] ??= computeAutoPos(sid)
   }
   saveState.value = 'clean'
+  // P1-03:整包替换 = 服务端内容成为本地基线,两计数对齐
+  editVersion.value = savedVersion.value = 0
   // 抑制标志要撑到 watch 回调真正执行的那一刻:回调是异步刷新的,同步
   // 复位会让上面的加载赋值被当成用户改动 —— 打开页面即触发一次自动
   // 保存(推进 rev),立刻离开时已卸载的实例照样保存。nextTick 的回调
@@ -593,7 +603,8 @@ watch([members, units, edges, positions], () => markDirty(), { deep: true })
 
 function markDirty(): void {
   if (disposed || suppressSave || !suiteId.value || !editable.value) return
-  saveState.value = 'dirty'
+  editVersion.value += 1
+  if (saveState.value !== 'saving') saveState.value = 'dirty'
   if (saveTimer !== null) window.clearTimeout(saveTimer)
   saveTimer = window.setTimeout(() => { saveTimer = null; void save() }, AUTOSAVE_MS)
 }
@@ -605,14 +616,18 @@ onBeforeUnmount(() => {
   if (saveTimer !== null) {
     window.clearTimeout(saveTimer)
     saveTimer = null
-    if (saveState.value === 'dirty') void save()
+    if (editVersion.value > savedVersion.value) void save()
   }
 })
 
 async function save(): Promise<boolean> {
   const id = suiteId.value
-  // 兜底:不可编辑态一律不落库(所有保存入口最终经此)
-  if (!id || !editable.value || saveState.value !== 'dirty') return !editable.value ? false : true
+  // 兜底:不可编辑态一律不落库(所有保存入口最终经此)。P1-03:脏判定
+  // 走「本地编辑序号 > 服务端已确认序号」,saving 期间的新编辑不会因
+  // saveState 占着 'saving' 而被入口守卫吞掉(修前三态在这里丢编辑)
+  if (!id || !editable.value || editVersion.value <= savedVersion.value) {
+    return !editable.value ? false : true
+  }
   if (!sessionConfirmed && firstEditBanner) {
     const banner = firstEditBanner
     const ok = await confirmAction(
@@ -621,6 +636,9 @@ async function save(): Promise<boolean> {
     if (!ok) return false
     sessionConfirmed = true
   }
+  // P1-03:记下「本次保存覆盖到哪一份编辑」—— 成功回调只把 savedVersion
+  // 推到这里;期间 markDirty 又推的 editVersion 仍然领先,继续 dirty
+  const savingVersion = editVersion.value
   saveState.value = 'saving'
   const inf = inference.value
   const ordered = orderByStructure(inf, mainIds.value)
@@ -653,7 +671,18 @@ async function save(): Promise<boolean> {
       suitesListTo.value = `/projects/${out.projectId}/suites`
     }
     if (out.capabilities) editable.value = suiteCaps(out.capabilities).edit
-    saveState.value = 'clean'
+    // P1-03:只认「保存发起那一刻」的编辑;之后的新编辑仍然未保存。
+    // savedVersion 落后于 editVersion 时立即补一轮防抖(评审 §5.4 的
+    // 「在途期间添加节点 → 第二次保存请求」必须发生)
+    savedVersion.value = savingVersion
+    if (editVersion.value > savedVersion.value) {
+      saveState.value = 'dirty'
+      if (saveTimer === null && !disposed) {
+        saveTimer = window.setTimeout(() => { saveTimer = null; void save() }, AUTOSAVE_MS)
+      }
+    } else {
+      saveState.value = 'clean'
+    }
     return true
   } catch (e) {
     const det = suiteErrDetail(e) ?? {}
@@ -661,6 +690,8 @@ async function save(): Promise<boolean> {
       toast.error('Suite 已被修改,已拉取最新编排(你的未保存改动被放弃)')
       applyDetail((det.latest ?? {}) as Parameters<typeof applyDetail>[0])
       saveState.value = 'clean'
+      // 版本核对齐:applyDetail 重置了编辑面,放弃的改动不再算未保存
+      savedVersion.value = editVersion.value
       return false
     }
     saveState.value = 'dirty'
@@ -677,14 +708,14 @@ async function save(): Promise<boolean> {
 //    落盘再走,保存失败留在页面。recordKey 取库内 id:同记录换场景集(A→B)
 //    同样是离开;/suites/new 首次落库换 URL(new → id)发生在标脏之前,不拦。
 useLeaveGuard({
-  dirty: () => saveState.value === 'dirty',
+  dirty: () => editVersion.value > savedVersion.value,
   recordKey: (r) => r.params.id,
   title: '未保存的修改',
   message: '当前场景集有尚未保存的改动,离开将丢失这些改动。',
   confirmOptions: { type: 'warning', confirmButtonText: '保存并离开', cancelButtonText: '留在本页' },
   onConfirm: async () => {
     await save()
-    return saveState.value !== 'dirty'
+    return editVersion.value <= savedVersion.value
   },
 })
 
@@ -1041,8 +1072,10 @@ async function tryRunSelected(): Promise<void> {
   const sel = selection.value
   const id = suiteId.value
   if (!id || locked() || !canTryRun.value || sel?.kind !== 'unit' || running.value) return
-  if (saveState.value === 'dirty' && !await save()) return
-  if (saveState.value !== 'clean' || id !== suiteId.value || locked()) return
+  // P1-03:运行前等最新编辑真正落库(不认 saveState 的 clean —— 在途
+  // 保存成功回调置 clean 的那一刻可能又有新编辑)
+  if (editVersion.value > savedVersion.value && !await save()) return
+  if (editVersion.value > savedVersion.value || id !== suiteId.value || locked()) return
   const key = inference.value.mode === 'aggregate' ? sel.id : refOf(sel.id)
   runScope.value = { only: [key] }
   preflightOpen.value = true
@@ -1061,7 +1094,7 @@ const finishing = ref(false)
 
 async function openFinish(): Promise<void> {
   if (!suiteId.value || locked()) return
-  if (saveState.value === 'dirty') await save()
+  if (editVersion.value > savedVersion.value) await save()
   finishName.value = name.value
   finishDesc.value = description.value
   finishNameErr.value = ''
@@ -1099,7 +1132,7 @@ async function saveFinish(): Promise<void> {
   finishNameErr.value = ''
   finishing.value = true
   try {
-    if (saveState.value === 'dirty') {
+    if (editVersion.value > savedVersion.value) {
       const ok = await save()
       if (!ok) return
     }
@@ -1125,18 +1158,21 @@ async function onPreflightRun(
   credentialSource: 'personal' | 'project' = 'personal',
   participantOverrides: Record<string, ParticipantOverride[]> = {},
   execConfigId?: number,
+  precheck?: { suiteRev: number; inputCredential: string },
 ): Promise<void> {
   const id = suiteId.value
-  if (!id || running.value || !preflightOpen.value || saveState.value !== 'clean') return
+  if (!id || running.value || !preflightOpen.value || editVersion.value > savedVersion.value) return
   running.value = true
   try {
     // 预检里的逐单元临时调整与执行配置随发起(第五步 5-4;评审 P1-01);空表不带键
+    // P1-04:预检凭据随发起(X-Suite-Precheck + expectedRev)—— 预检之后
+    // 编排/配置变了 → 409 precheck_input_changed,留在弹窗重新预检
     const r = await runSuite(id, {
       ...runScope.value,
       credentialSource,
       ...(execConfigId != null ? { execConfigId } : {}),
       ...(Object.keys(participantOverrides).length ? { participantOverrides } : {}),
-    })
+    }, precheck)
     preflightOpen.value = false
     if ('executionId' in r) {
       toast.success(`编排执行已发起(#${r.executionId},${r.units} 个单元)`)

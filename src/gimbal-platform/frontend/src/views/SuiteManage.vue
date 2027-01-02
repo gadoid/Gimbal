@@ -520,12 +520,14 @@ function onRun(
   credentialSource: 'personal' | 'project',
   participantOverrides: Record<string, ParticipantOverride[]> = {},
   execConfigId?: number,
+  precheck?: { suiteRev: number; inputCredential: string },
 ): void {
   if (!preflightOpen.value || detail.value?.suiteId !== preflightId.value || saveState.value !== 'clean') return
   void onPreflightRun(credentialSource, {
     control: runScope.value,
     participantOverrides,
     execConfigId,
+    ...(precheck ? { precheck } : {}),
   })
 }
 

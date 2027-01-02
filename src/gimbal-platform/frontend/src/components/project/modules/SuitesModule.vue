@@ -320,8 +320,12 @@ function onPreflightRunWith(
   credentialSource: 'personal' | 'project',
   participantOverrides: Record<string, ParticipantOverride[]>,
   execConfigId?: number,
+  precheck?: { suiteRev: number; inputCredential: string },
 ): void {
-  void onPreflightRun(credentialSource, { participantOverrides, execConfigId })
+  void onPreflightRun(credentialSource, {
+    participantOverrides, execConfigId,
+    ...(precheck ? { precheck } : {}),
+  })
 }
 
 // ── 批量删除(确认一次、逐条删;能否删只看行能力位 delete)────────────

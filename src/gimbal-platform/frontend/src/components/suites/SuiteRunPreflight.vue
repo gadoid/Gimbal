@@ -187,10 +187,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:open', v: boolean): void
   /** 开始运行:凭证来源 + 这次的逐单元临时调整(键 = 单元 ref;没有 = 空表)
-   *  + 显式执行配置(评审 P1-01:选中行 id;跟随 = 不带键) */
+   *  + 显式执行配置(评审 P1-01:选中行 id;跟随 = 不带键)
+   *  + 预检凭据(P1-04:首发同样绑定预检输入 —— 服务端核对不一致 409
+   *  precheck_input_changed;编排模式回包才有 launch,聚合恒 undefined) */
   (e: 'run', credentialSource: 'personal' | 'project',
     participantOverrides: Record<string, ParticipantOverride[]>,
-    execConfigId?: number): void
+    execConfigId?: number,
+    precheck?: { suiteRev: number; inputCredential: string }): void
   (e: 'rerun', suiteRev: number, inputCredential: string): void
   (e: 'locate', scenarioId: string): void
 }>()
@@ -377,7 +380,11 @@ function submit(): void {
     if (replay?.inputCredential) emit('rerun', replay.suiteRev, replay.inputCredential)
     return
   }
-  emit('run', credentialSource.value, overrides.value, chosenExecId.value)
+  // P1-04:首发带预检凭据(编排模式回包的 launch;聚合/旧回包无 →
+  // undefined,服务端走兼容路径)。屏上结论与这份凭据同一份输入算出。
+  const launch = (out.value as { launch?: { suiteRev: number; inputCredential: string } } | undefined)?.launch
+  emit('run', credentialSource.value, overrides.value, chosenExecId.value,
+    launch && launch.inputCredential ? launch : undefined)
 }
 
 /** 用户改选执行配置:标记之后,就绪回调不再覆盖(userTouched),重检 */

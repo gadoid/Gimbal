@@ -32009,7 +32009,7 @@
     },
     "/api/suites/{suite_id}/composition": {
       "put": {
-        "description": "整体保存:模式、成员及顺序、编排配置一次落库(重构方案,\n替代 members/order)。rev 乐观锁 —— 冲突 409 附最新内容;任何改\n成员或编排的路径(本端点、加/移成员、场景删除清理)都推进 rev。",
+        "description": "整体保存:模式、成员及顺序、编排配置一次落库(重构方案,\n替代 members/order)。rev 乐观锁 —— 冲突 409 附最新内容;任何改\n成员或编排的路径(本端点、加/移成员、场景删除清理)都推进 rev。\n\nP1-02(第八轮评审,方案 B 行锁):修前 ``_load_suite`` 裸读 + Python\n层比 rev —— 两个并发请求都能通过比较、各自 rev+1 提交(经典 lost\nupdate,后提交者覆盖前者、rev 撞号)。现在读取即取行锁\n(``with_for_update + populate_existing``,与 rerun_failed / scheme\nstore 的既有范式同款):锁内 rev 比较与写入串行化,第二个请求等到\n锁时 rev 已推进 → 409 附最新内容。",
         "operationId": "put_composition_api_suites__suite_id__composition_put",
         "parameters": [
           {
@@ -32134,7 +32134,7 @@
     },
     "/api/suites/{suite_id}/members": {
       "post": {
-        "description": "批量加入。安全边界(§6.3):成员必须是 **suite 属主自己的**\n场景 —— 他人场景(含不存在的)一律 404,不泄露存在性;admin 也\n无豁免。库层组合外键兜底直写。",
+        "description": "批量加入。安全边界(§6.3):成员必须是 **suite 属主自己的**\n场景 —— 他人场景(含不存在的)一律 404,不泄露存在性;admin 也\n无豁免。库层组合外键兜底直写。P1-02:rev 推进路径同款行锁。",
         "operationId": "add_members_api_suites__suite_id__members_post",
         "parameters": [
           {
@@ -32192,7 +32192,7 @@
     },
     "/api/suites/{suite_id}/members/order": {
       "patch": {
-        "description": "整表排序:列表顺序即 sort(0..n-1);清单必须恰为当前成员全集。",
+        "description": "整表排序:列表顺序即 sort(0..n-1);清单必须恰为当前成员全集。\nP1-02:rev 推进路径同款行锁。",
         "operationId": "reorder_members_api_suites__suite_id__members_order_patch",
         "parameters": [
           {
@@ -32403,6 +32403,39 @@
             "schema": {
               "title": "Suite Id",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedRev",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expectedrev"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Suite-Precheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Suite-Precheck"
             }
           }
         ],

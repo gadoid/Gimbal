@@ -228,7 +228,7 @@ describe('SuiteManage — 离开保护(DP-07 useLeaveGuard)', () => {
     host.findComponent(SuiteRunPreflight).vm.$emit('run', 'personal', ov)
     await flushPromises()
     expect(suitesApi.runSuite)
-      .toHaveBeenCalledWith(9, { credentialSource: 'personal', participantOverrides: ov })
+      .toHaveBeenCalledWith(9, { credentialSource: 'personal', participantOverrides: ov }, undefined)
     expect(push).toHaveBeenCalledWith('/executions/5')
     host.unmount()
   })

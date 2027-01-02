@@ -244,6 +244,12 @@ export interface ValidateOut {
     originalCredentialSource: 'personal' | 'project'
     currentCredentialSource: 'personal' | 'project' | null
   }
+  /** P1-04:首发预检凭据(编排模式、通过时回包)—— 发起原样带回
+   * (X-Suite-Precheck + expectedRev),服务端核对不一致 409。 */
+  launch?: {
+    inputCredential: string
+    suiteRev: number
+  }
   ok: boolean
   mode: string
   unitCount: number
@@ -368,13 +374,26 @@ export interface SuiteRunControl {
   participantOverrides?: Record<string, ParticipantOverride[]> | null
 }
 
+/** 运行控制:发起时带预检凭据(P1-04,编排模式)→ 服务端按实际输入
+ * 核对,变了 409 precheck_input_changed;不带 = 旧客户端兼容路径。 */
+export interface SuiteLaunchPrecheck {
+  suiteRev: number
+  inputCredential: string
+}
+
 /** 运行(模式分流):聚合 → SuiteRunResult(批次);编排 → SuiteOrchRunResult。
- *  control:only = 试跑选中段(单元 ref);toNode = 串联只跑到某一步。 */
+ * control:only = 试跑选中段(单元 ref);toNode = 串联只跑到某一步;
+ * precheck = 首发预检凭据(P1-04:X-Suite-Precheck + expectedRev)。 */
 export async function runSuite(
-  suiteId: number, control?: SuiteRunControl,
+  suiteId: number, control?: SuiteRunControl, precheck?: SuiteLaunchPrecheck,
 ): Promise<SuiteRunResult | SuiteOrchRunResult> {
   const { data } = await http.post<SuiteRunResult | SuiteOrchRunResult>(
-    `/suites/${suiteId}/run`, control ?? {})
+    `/suites/${suiteId}/run`, control ?? {}, {
+      ...(precheck ? {
+        params: { expectedRev: precheck.suiteRev },
+        headers: { 'X-Suite-Precheck': precheck.inputCredential },
+      } : {}),
+    })
   return data
 }
 

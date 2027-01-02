@@ -50,6 +50,9 @@ export function useSuiteActions(opts: {
       participantOverrides?: Record<string, ParticipantOverride[]>
       /** 预检里选的执行配置(评审 P1-01):显式行 id;跟随 = 不带键 */
       execConfigId?: number
+      /** 首发预检凭据(P1-04):服务端核对不一致 409 precheck_input_changed;
+       *  编排模式回包才有,聚合恒 undefined(兼容路径) */
+      precheck?: { suiteRev: number; inputCredential: string }
     } = {},
   ): Promise<void> {
     if (!preflightId.value || running.value) return
@@ -61,7 +64,7 @@ export function useSuiteActions(opts: {
         ...(credentialSource ? { credentialSource } : {}),
         ...(hooks.execConfigId != null ? { execConfigId: hooks.execConfigId } : {}),
         ...(overrides && Object.keys(overrides).length ? { participantOverrides: overrides } : {}),
-      })
+      }, hooks.precheck)
       preflightOpen.value = false
       if ('started' in r) {
         if (r.skipped.length) toast.error(`${r.skipped.length} 个成员被跳过(原因见批次)`)
