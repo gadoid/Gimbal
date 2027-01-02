@@ -434,7 +434,11 @@ async def get_suite(user: CurrentUser, db: DbSession, suite_id: int) -> SuiteDet
 async def patch_suite(
     user: CurrentUser, db: DbSession, suite_id: int, body: SuitePatchIn,
 ) -> SuiteSummaryOut:
-    suite = await _load_suite(db, suite_id)
+    # P1-02:clearDraft 推进 rev 的路径同款行锁(见 put_composition 注)
+    suite = await db.get(Suite, suite_id, with_for_update=True,
+                         populate_existing=True)
+    if suite is None:
+        raise not_found_404("suite", str(suite_id))
     await _require_write(db, user, suite)
     if body.name is not None and body.name != suite.name:
         # M2 契约:suite 名称唯一轴 = (project_id, name) —— 与库层
@@ -574,8 +578,11 @@ async def add_members(
 ) -> SuiteDetailOut:
     """批量加入。安全边界(§6.3):成员必须是 **suite 属主自己的**
     场景 —— 他人场景(含不存在的)一律 404,不泄露存在性;admin 也
-    无豁免。库层组合外键兜底直写。"""
-    suite = await _load_suite(db, suite_id)
+    无豁免。库层组合外键兜底直写。P1-02:rev 推进路径同款行锁。"""
+    suite = await db.get(Suite, suite_id, with_for_update=True,
+                         populate_existing=True)
+    if suite is None:
+        raise not_found_404("suite", str(suite_id))
     await _require_write(db, user, suite)
 
     existing = {m.scenario_id for m in await _ordered_members(db, suite.id)}
@@ -644,8 +651,12 @@ async def add_members(
 async def reorder_members(
     user: CurrentUser, db: DbSession, suite_id: int, body: SuiteMembersOrderIn,
 ) -> SuiteDetailOut:
-    """整表排序:列表顺序即 sort(0..n-1);清单必须恰为当前成员全集。"""
-    suite = await _load_suite(db, suite_id)
+    """整表排序:列表顺序即 sort(0..n-1);清单必须恰为当前成员全集。
+    P1-02:rev 推进路径同款行锁。"""
+    suite = await db.get(Suite, suite_id, with_for_update=True,
+                         populate_existing=True)
+    if suite is None:
+        raise not_found_404("suite", str(suite_id))
     await _require_write(db, user, suite)
     members = {m.scenario_id: m for m in await _ordered_members(db, suite.id)}
     incoming = list(dict.fromkeys(body.scenarioIds))
@@ -665,7 +676,11 @@ async def reorder_members(
 async def remove_member(
     user: CurrentUser, db: DbSession, suite_id: int, scenario_id: str,
 ) -> Response:
-    suite = await _load_suite(db, suite_id)
+    # P1-02:rev 推进路径同款行锁
+    suite = await db.get(Suite, suite_id, with_for_update=True,
+                         populate_existing=True)
+    if suite is None:
+        raise not_found_404("suite", str(suite_id))
     await _require_write(db, user, suite)
     m = await db.get(SuiteMember, (suite_id, scenario_id))
     if m is not None:
@@ -837,8 +852,18 @@ async def put_composition(
 ) -> SuiteDetailOut:
     """整体保存:模式、成员及顺序、编排配置一次落库(重构方案,
     替代 members/order)。rev 乐观锁 —— 冲突 409 附最新内容;任何改
-    成员或编排的路径(本端点、加/移成员、场景删除清理)都推进 rev。"""
-    suite = await _load_suite(db, suite_id)
+    成员或编排的路径(本端点、加/移成员、场景删除清理)都推进 rev。
+
+    P1-02(第八轮评审,方案 B 行锁):修前 ``_load_suite`` 裸读 + Python
+    层比 rev —— 两个并发请求都能通过比较、各自 rev+1 提交(经典 lost
+    update,后提交者覆盖前者、rev 撞号)。现在读取即取行锁
+    (``with_for_update + populate_existing``,与 rerun_failed / scheme
+    store 的既有范式同款):锁内 rev 比较与写入串行化,第二个请求等到
+    锁时 rev 已推进 → 409 附最新内容。"""
+    suite = await db.get(Suite, suite_id, with_for_update=True,
+                         populate_existing=True)
+    if suite is None:
+        raise not_found_404("suite", str(suite_id))
     await _require_write(db, user, suite)
     if body.rev != suite.rev:
         # 先物化再 rollback:rollback 会过期 suite 实例,事后访问属性
@@ -1076,6 +1101,7 @@ async def _run_orchestration(
     exec_config_id: int | None = None,
     replay_id: int | None = None,
     replay_proof: str | None = None,
+    launch_proof: str | None = None,
 ) -> dict:
     """编排模式运行(重构方案):先过与 validate 同一份整图装配闸
     (_assembly_gate,任一单元不可运行整体 403 —— 图不能像聚合那样
@@ -1160,15 +1186,28 @@ async def _run_orchestration(
             "aliases": _missing,
             "credentialSource": ("project" if cred_project_id is not None
                                  else "personal")})
+    # ── 预检凭据核验(P1-04:首发与重跑同一机制)─────────────────────
+    # 重跑:replay_id 非 None,replay_proof 来自 X-Suite-Precheck;
+    # 首发:launch_proof 来自 X-Suite-Precheck(凭据 execution_id=0)。
+    # 两者的比对同源:与实际入队的同一份 graph_spec + 逐单元冻结快照
+    # 现算签名 —— 预检之后编排/配置/映射变了,签名对不上 → 409
+    # precheck_input_changed(比较后不再解析账户或重新装配)。
     if replay_id is not None and (
             not replay_proof or not _snapshot or not hmac.compare_digest(
                 replay_proof.encode(), suite_replay_proof(
                     user_id=user.id, suite_id=suite.id, revision=suite.rev,
                     execution_id=replay_id, graph=graph_spec, snapshot=_snapshot).encode())):
-        # 与实际入队的同一份快照比较，比较后不再解析账户或重新装配。
         raise HTTPException(status_code=409, detail={
             "code": "precheck_input_changed",
             "message": "重跑预检凭据缺失或执行条件已变化，请重新预检并核对各单元的账户与环境"})
+    if replay_id is None and launch_proof is not None and (
+            not _snapshot or not hmac.compare_digest(
+                launch_proof.encode(), suite_replay_proof(
+                    user_id=user.id, suite_id=suite.id, revision=suite.rev,
+                    execution_id=0, graph=graph_spec, snapshot=_snapshot).encode())):
+        raise HTTPException(status_code=409, detail={
+            "code": "precheck_input_changed",
+            "message": "预检之后执行条件已变化，请重新预检并核对各单元的账户与环境"})
     # 评审六轮 P2-2:est 与物化乘法同语义(图级 nRuns 计入)—— 图级
     # 乘法不再绕过总 cap
     try:
@@ -1216,7 +1255,7 @@ async def _run_orchestration(
                      # 请求级显式执行配置独立留档(第三轮评审 P1-01):
                      # 发起时请求体带没带、带的是哪一份,重跑从这里直读
                      # (值 None = 首发**明确**没带请求级,键恒在 —— 与
-                     # 无键的旧档区分,旧档走反推兜底)。不再从合并后的
+                     # 无键的旧档区分开,旧档走反推兜底)。不再从合并后的
                      # graphSpec 反推:合并结果丢来源,「单元显式 + 其余
                      # 跟随请求级」被反推出错的重跑会换身份。单元级的
                      # 留档仍在 graphSpec(随当前编排解析,优先级不变)
@@ -1229,8 +1268,12 @@ async def _run_orchestration(
         # S8:执行所属项目快照(S1.1 项目执行对成员可见;0073 起服务内
         # 同拍解析 project_uid_snapshot 双键)
         project_id=suite.project_id,
+        # P1-06(第八轮评审):commit=False —— 建行只 flush,与下面的
+        # enqueue 拼成同一事务,一次 commit 落定「执行+快照+任务」;
+        # enqueue 失败整体回滚,不再产生孤立的 queued Execution。
+        commit=False,
     )
-    await _eq.enqueue(db, execution.id, kind="graph", payload={
+    await _eq.enqueue(db, execution.id, kind="graph", commit=False, payload={
         "kind": "graph", "chain": chain,
         "args": {"execution_id": execution.id, "run_id": run_id,
                  "owner_id": user.id, "graph_spec": graph_spec,
@@ -1240,6 +1283,9 @@ async def _run_orchestration(
                  # 场景、不解析(与编排图入口同一份配方键)
                  "context": _snapshot},
     })
+    # P1-06(第八轮评审):建行与入队同款 flush 不提交,这里一次落定
+    # 「执行+快照+任务」;任一环节失败整体回滚,无孤立 queued Execution。
+    await db.commit()
     _eq.ensure_workers()
     n_units = (len(graph_spec["units"]) + len(graph_spec.get("before", []))
                + len(graph_spec.get("after", [])))
@@ -1398,12 +1444,14 @@ def _member_overrides(
 
 
 async def _run_orchestration_face(db: DbSession, user: CurrentUser,
-                                  suite, members, body):
+                                  suite, members, body,
+                                  launch_proof: str | None = None):
     """编排模式(chain/fanout/compose)走一次编排执行,防重同口径。引用
     了参与者的单元不再整体拒绝:逐单元走统一的生效执行上下文,缺口 /
     撞名 / 映射失效在 _run_orchestration 的缺槽清单那一步按派发面同码
     409(第三步开场,台账 §3.138)。请求体里按单元键的临时调整随发起并进
-    各单元(第五步 5-3)。"""
+    各单元(第五步 5-3)。``launch_proof``(P1-04):首发预检凭据
+    (X-Suite-Precheck),派发前与实际输入核对(见 _run_orchestration)。"""
     in_flight = await _in_flight_batch(db, user.id, suite.id)
     if in_flight is not None:
         raise _in_flight_409(in_flight)
@@ -1412,7 +1460,8 @@ async def _run_orchestration_face(db: DbSession, user: CurrentUser,
         db, user, suite, members, control=control,
         credential_source=body.credentialSource if body else None,
         participant_overrides=body.participantOverrides if body else None,
-        exec_config_id=body.execConfigId if body else None)
+        exec_config_id=body.execConfigId if body else None,
+        launch_proof=launch_proof)
 
 
 def _aggregate_members(members: list[SuiteMember], scope: _SuiteScope | None):
@@ -1516,10 +1565,32 @@ async def _dispatch_members(db: DbSession, user: CurrentUser, plain,
     """逐成员派发:校验类(NotFound/Conflict)进 skipped;基础设施异常先
     rollback,**再按落库事实归类** —— 该成员在本 batch_id 下已有执行行 →
     started 附警告(执行会照常跑,不能「显示跳过实际在跑」),没有才
-    skipped。返回 (started, skipped, dispatchWarnings)。"""
+    skipped。返回 (started, skipped, dispatchWarnings)。
+
+    P1-06(第八轮评审):``_can_run`` 用的属主/项目在**循环前**物化成纯值
+    —— 循环内 except 分支的 rollback 会过期 scen_rows 里的 ORM 实例
+    (``MissingGreenlet``,本仓已文档化),修前 1541 处在 try 块之外逐轮访问
+    ``_scen.owner_id``,一个成员基础设施异常会让后续成员连锁 500。"""
     started: list[int] = []
     skipped: list[dict] = []
     dispatch_warnings: list[dict] = []
+
+    # 循环前物化(纯值):can_run_scenario 的两参不依赖 ORM 实例
+    _zone = {
+        sid: (getattr(scen, "owner_id", None), getattr(scen, "project_id", None))
+        for sid, scen in scen_rows.items()
+    }
+    # 发起人同样物化:user 是请求级 Session 里的 ORM 行,循环内异常分支
+    # 的 rollback 会过期它 —— _can_run → run_relation 里访问 ``user.id``
+    # 触发异步懒加载(MissingGreenlet),后续成员连锁 500(评审场景 B)。
+    # 轻量纯值持有者只带 id(can_run_scenario 只读这一个属性)。
+    from dataclasses import dataclass
+
+    @dataclass
+    class _RunnerView:
+        id: int
+
+    runner = _RunnerView(id=runner_id)
 
     from ._ownership import can_run_scenario as _can_run
     for entry in plain:
@@ -1529,10 +1600,10 @@ async def _dispatch_members(db: DbSession, user: CurrentUser, plain,
             continue
         # §8.2:逐成员 can_run_scenario(属主 ∨ 引用;引用者
         # 经 suite 引用覆盖全部成员 —— 正常态全过,守边界)。
-        _scen = scen_rows.get(sid)
-        if _scen is not None and not await _can_run(
-                db, user, scenario_id=sid, owner_id=_scen.owner_id,
-                project_id=_scen.project_id):
+        _owner_id, _project_id = _zone.get(sid, (None, None))
+        if _owner_id is not None and not await _can_run(
+                db, runner, scenario_id=sid, owner_id=_owner_id,
+                project_id=_project_id):
             skipped.append({"scenarioId": sid, "reason": "not_runnable"})
             continue
         try:
@@ -1570,6 +1641,8 @@ async def _dispatch_members(db: DbSession, user: CurrentUser, plain,
 async def run_suite(
     user: CurrentUser, db: DbSession, suite_id: int,
     body: _SuiteRunIn | None = None,
+    expected_rev: Annotated[int | None, Query(alias="expectedRev", ge=0)] = None,
+    launch_proof: Annotated[str | None, Header(alias="X-Suite-Precheck")] = None,
 ) -> dict:
     """聚合模式 = 逐个跑成员、无执行策略(§6.6):服务端循环分发 +
     batch_id 归并,是聚合模式的完整实现,不依赖执行器侧 suite 能力。
@@ -1606,7 +1679,18 @@ async def run_suite(
 
     # ── 模式分流(重构方案):编排模式走一次编排执行,防重同口径 ──
     if (suite.mode or "aggregate") in ("chain", "fanout", "compose"):
-        return await _run_orchestration_face(db, user, suite, members, body)
+        # P1-04:首发预检凭据核验 —— expectedRev 与 X-Suite-Precheck 配对
+        # 出现(带凭据必带 rev,与 rerun-failed 的 expectedRev 同款;不带
+        # = 旧客户端,凭据核验不参与,兼容期与单场景 v2「不带标记不参与」
+        # 同哲学;凭据错误/过期一律 409 重新预检)
+        if launch_proof is not None and expected_rev is not None \
+                and suite.rev != expected_rev:
+            raise HTTPException(status_code=409, detail={
+                "code": "suite_rev_conflict",
+                "message": "Suite 已被修改(预检凭据的版本已过期),请重新预检",
+                "currentRev": suite.rev})
+        return await _run_orchestration_face(
+            db, user, suite, members, body, launch_proof=launch_proof)
 
     members = _aggregate_members(members, body)
     _cred_src = body.credentialSource if body else None
@@ -1810,6 +1894,10 @@ async def validate_suite(
     member_sources = []
     replay = None
     replay_snapshot = None
+    # P1-04:编排分支的解析产物提升到函数面(首发凭据冻结用;聚合分支
+    # 恒 None)
+    resolved: list[dict] | None = None
+    _ctxs: list | None = None
     if replay_id is not None:
         replay = {
             "executionId": replay_id, "only": control["only"], "suiteRev": suite.rev,
@@ -2038,8 +2126,7 @@ async def validate_suite(
                     f"{u['row'].get('rowIndex', 0)} 行"))
 
         # 物化 + 编译(plate convert / gimbal import 不可用 → 降级本地检查)
-        resolved: list[dict] | None = None
-        _ctxs: list | None = None
+        # (resolved / _ctxs 已在函数面声明 —— P1-04 首发凭据冻结提升作用域)
         _own_auths: list[list] | None = None
         _unit_errors: dict = {}
         try:
@@ -2187,6 +2274,33 @@ async def validate_suite(
             replay["inputCredential"] = suite_replay_proof(
                 user_id=user.id, suite_id=suite.id, revision=suite.rev,
                 execution_id=replay_id, graph=graph_spec, snapshot=replay_snapshot)
+    # P1-04(第八轮评审):首次执行同款签发 —— 预检通过(非降级、无 error)
+    # 且模式为编排(与 _run_orchestration 同一条发起链)时,把「这一次预检
+    # 实际核对的输入」(graph_spec + 逐单元冻结快照)签成 inputCredential
+    # 交回;发起原样带回(X-Suite-Precheck),派发前与实际拼装/冻结结果
+    # 现算比对 —— 预检到发起之间编排改了、配置换了,在这里 409
+    # (precheck_input_changed),不再「预检通过、发起跑成另一份」。
+    # replay_id=None = 首发;机制与重跑凭据完全同源(用户裁决:复用)。
+    launch_credential: str | None = None
+    if (replay is None and replay_id is None and mode in ("chain", "fanout", "compose")
+            and not degraded and not any(i["level"] == "error" for i in items)):
+        _launch_snapshot = None
+        if replay_snapshot is not None:
+            _launch_snapshot = replay_snapshot
+        else:
+            # 首发的快照与重跑同一来源:resolve_unit_contexts 走到了才冻结
+            if _ctxs is not None and resolved is not None:
+                try:
+                    _, _, _launch_snapshot = await _gc.freeze_checked_units(
+                        db, graph_spec, user.id, resolved, _ctxs,
+                        cred_project_id=cred_project_id)
+                except Exception as e:  # noqa: BLE001 — 辅助面,不拦预检
+                    logger.warning(
+                        "suite validate: 首发凭据快照冻结失败(不影响结论): {}", e)
+        if _launch_snapshot is not None:
+            launch_credential = suite_replay_proof(
+                user_id=user.id, suite_id=suite.id, revision=suite.rev,
+                execution_id=0, graph=graph_spec, snapshot=_launch_snapshot)
     ok = not any(i["level"] == "error" for i in items)
     if ok and not any(i["level"] == "warn" for i in items):
         items.append(_vitem(
@@ -2197,7 +2311,11 @@ async def validate_suite(
             "estimatedRuns": est, "runCap": settings.SUITE_RUN_TOTAL_CAP,
             "gates": gates_n, "degraded": degraded,
             "inFlight": in_flight, "units": unit_rows, "items": items,
-            "memberSources": member_sources, **({"rerun": replay} if replay else {})}
+            "memberSources": member_sources,
+            **({"rerun": replay} if replay else {}),
+            **({"launch": {"inputCredential": launch_credential,
+                           "suiteRev": suite.rev}}
+               if launch_credential is not None else {})}
 
 
 @router.get("/{suite_id}/runs")

@@ -725,12 +725,14 @@ async def test_job_without_snapshot_fails_undispatched(
 
     real_enqueue = eq.enqueue
 
-    async def _legacy_recipe(db, execution_id, *, kind, payload):
+    async def _legacy_recipe(db, execution_id, *, kind, payload, commit=True):
         """两个入口共用的入队口:入队的配方改成升级前的形状(没有快照、带
-        旧键 context_pin)。"""
+        旧键 context_pin)。``commit`` = P1-06 起两个发起面传 False(flush
+        不提交,与建行同一事务),透传给真实现。"""
         payload["args"]["context"] = None
         payload["args"]["context_pin"] = {"configs": {}, "units": {}}
-        return await real_enqueue(db, execution_id, kind=kind, payload=payload)
+        return await real_enqueue(db, execution_id, kind=kind, payload=payload,
+                                  commit=commit)
 
     monkeypatch.setattr(eq, "enqueue", _legacy_recipe)
     ex_id = await _launch(client, h, entry, {sid_a: "a", sid_b: "b"}, user)

@@ -81,12 +81,22 @@ def _utcnow() -> datetime:
 
 # ─── 入队 / 认领 / 终态 ────────────────────────────────────────
 
-async def enqueue(db, execution_id: int, *, kind: str, payload: dict) -> None:
-    """入队并提交(请求级 get_db 不代提交——与 _create_execution 同款
-    服务内自决 commit;失败整个请求 500,不留「有执行无任务」的半态)。"""
+async def enqueue(db, execution_id: int, *, kind: str, payload: dict,
+                  commit: bool = True) -> None:
+    """入队(默认自决提交 —— 与 _create_execution 的旧口径同款;失败整个
+    请求 500,不留「有执行无任务」的半态)。
+
+    P1-06(第八轮评审):dispatch_run / suite 编排发起传 ``commit=False``
+    —— 建行方(_create_execution)同款 flush 不提交,Execution+快照+Job
+    由调用方在 enqueue 之后一次 commit 拼成**同一事务**:Job 插入失败 /
+    序列化失败 / 提交失败时整体回滚,执行行不再孤立落库。聚合逐成员
+    派发保持每成员自决(一个成员失败不撤销已提交成员)。"""
     db.add(ExecutionJob(execution_id=execution_id, kind=kind,
                         status="queued", payload=payload))
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
 
 
 async def claim_next(db, kinds: Sequence[str] = TASK_KINDS) -> Optional[dict]:

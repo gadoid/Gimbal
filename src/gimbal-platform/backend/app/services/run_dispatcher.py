@@ -617,6 +617,43 @@ async def reconcile_stale_executions(
             grace = timedelta(seconds=settings.EXEC_RECONCILE_GRACE_S)
             q = q.where(Execution.created_at < _utcnow() - grace)
         rows = (await session.execute(q)).all()
+        # P1-05(第八轮评审):「running 由 sweep_stale 回收」的旧约定只对
+        # Integration 成立(周期 sweep 只扫它们;cases/graph 的写面尚未按
+        # attempt 围栏,源码三处注释自认)。这里补对账面的判定:running 且
+        # claimed_by 不是本进程 worker、心跳过期超过双倍租约 = 无人持有
+        # 的死任务 → 先把 job 回队/收失败(_reclaim_dead_job,同款条件
+        # UPDATE;有续租 / 新认领 / 已终态的条件失配不会改),执行行随后
+        # 按回队后的状态走:回队 → 留给新认领(continue);失败 → 下一遍
+        # 重读的 job_status=failed → 失败收口。正常心跳的任务 heartbeat_at
+        # 恒新,双倍租约的余量下不会误回收;claimed_by 是本进程的留在
+        # 本进程 worker 的域里。
+        dead_jobs: list[tuple[int, int, Any]] = []
+        if periodic:
+            from datetime import timedelta as _td
+
+            from . import execution_queue as _eq
+            cutoff = _utcnow() - _td(seconds=2 * _eq.LEASE_SEC)
+            stale_running = (await session.execute(
+                _select(ExecutionJob.id, ExecutionJob.execution_id,
+                        ExecutionJob.attempts, ExecutionJob.heartbeat_at)
+                .where(ExecutionJob.status == "running",
+                       ExecutionJob.kind.in_(_eq.TASK_KINDS),
+                       ExecutionJob.claimed_by.is_not(None),
+                       ExecutionJob.claimed_by != _eq.WORKER_ID,
+                       (ExecutionJob.heartbeat_at.is_(None)
+                        | (ExecutionJob.heartbeat_at < cutoff)))
+            )).all()
+            for jid, _eid, attempts, hb in stale_running:
+                await _reclaim_dead_job(session, jid, attempts, hb)
+                dead_jobs.append((jid, attempts, hb))
+            if dead_jobs:
+                await session.commit()
+                logger.warning(
+                    "run_dispatcher: periodic reconcile 回收 {} 个无人持有"
+                    "的 running job(P1-05)", len(dead_jobs))
+                # 重读:被收口为 failed 的执行要按失败收口;回队的留给
+                # 新认领(下面的 queued/running continue)
+                rows = (await session.execute(q)).all()
     prefix = "periodic reconcile: " if periodic else ""
     count = 0
     for ex_id, created_at, job_status in rows:
@@ -660,14 +697,111 @@ async def startup_recovery() -> tuple[int, int]:
 
     「平台重启后排队中的任务继续执行」由 job 留存 + worker 认领兑现;
     「已在运行的任务按对账结果收口」= 孤儿按 attempts 回队重跑或失败。
+
+    P1-05(第八轮评审,近期方案):启动时**仍在租约内**的旧 running 任务
+    (旧进程异常退出、新进程在租约到期前起来的形态)启动 sweep 扫不到,
+    周期 sweep 又只覆盖 Integration —— 修前它们会无人认领地卡到下一次
+    重启。现在启动时登记这批 job,挂一个延迟复查任务:等剩余租约到期
+    (再加一个心跳周期余量)后**只查这几个特定 job** —— 仍 running、
+    心跳没续、attempt 没变(= 没有新认领接管)才回收(回队或 attempts
+    耗尽失败,与 sweep 同款条件 UPDATE);有续租 / 新认领 / 已终态的一律
+    不动。单进程部署约束下这就是「旧 Worker 消失」的确定判定面。
     """
     from . import execution_queue as _eq
     async with _session_factory() as session:
         swept_jobs = await _eq.sweep_stale(session)
+        # 延迟复查登记:当前仍 running 的 cases/graph job(sweep 刚跑过,
+        # 留下的都是租约未过期的 —— 本进程刚起,它们的 claimed_by 都不是
+        # 本进程的 worker,即旧进程遗留)
+        from sqlalchemy import select as _sel
+        running = (await session.execute(
+            _sel(ExecutionJob.id, ExecutionJob.attempts,
+                 ExecutionJob.heartbeat_at).where(
+                ExecutionJob.status == "running",
+                ExecutionJob.kind.in_(_eq.TASK_KINDS)))
+        ).all()
         await session.commit()
+    for jid, attempts, heartbeat_at in running:
+        asyncio.get_running_loop().create_task(
+            _delayed_recheck_job(jid, attempts, heartbeat_at))
     stale = await reconcile_stale_executions(_session_factory)
     swept = sweep_stale_case_dirs()
     return stale, swept + swept_jobs
+
+
+def _hb_ne(a: Any, b: Any) -> bool:
+    """两个时刻不等(naive/aware 混比:统一剥 tz,naive 视为 UTC)。
+    延迟复查的「心跳还是观察值吗」判定用 —— PG 读回 aware、测试种子
+    两种都可能。"""
+    if a is None or b is None:
+        return a is not b
+    ta = a.replace(tzinfo=None) if a.tzinfo is not None else a
+    tb = b.replace(tzinfo=None) if b.tzinfo is not None else b
+    return ta != tb
+
+
+async def _delayed_recheck_job(
+    job_id: int, attempts: int, heartbeat_at: Any,
+    *, _sleep: Any = None,
+) -> None:
+    """P1-05:启动遗留任务的延迟复查(单发;``_sleep`` 测试注入用)。
+
+    睡到「观察到的最后心跳 + 租约 × 2」(双倍租约 = 保守余量:正常心跳
+    周期是租约/3,活着的主人早续过租了)再查这一个 job:仍 running 且
+    心跳仍是观察值且 attempt 没变 → 交给 :func:`_reclaim_dead_job`
+    回收;否则(续租 / 新 attempt / 终态)不动。"""
+    from . import execution_queue as _eq
+    hb = heartbeat_at if heartbeat_at is not None else _utcnow()
+    if hb.tzinfo is not None:   # 与 _utcnow 同口径:naive-UTC
+        hb = hb.replace(tzinfo=None)
+    wait = max(0.0, (hb - _utcnow()).total_seconds()
+               + 2 * _eq.LEASE_SEC)
+    await (_sleep or asyncio.sleep)(wait)
+    try:
+        async with _session_factory() as session:
+            from sqlalchemy import select as _sel
+            row = (await session.execute(
+                _sel(ExecutionJob.status, ExecutionJob.attempts,
+                     ExecutionJob.heartbeat_at).where(
+                    ExecutionJob.id == job_id))).first()
+            if row is None:
+                return
+            status, cur_attempts, cur_hb = row
+            if (status != "running" or cur_attempts != attempts
+                    or (cur_hb is not None and _hb_ne(cur_hb, hb))):
+                return   # 有新认领 / 续租 / 已终态:不碰
+            await _reclaim_dead_job(session, job_id, attempts, cur_hb)
+            await session.commit()
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 — 复查失败不阻塞启动,周期对账兜底
+        logger.exception(
+            "run_dispatcher: 延迟复查 job %s 失败(下轮周期对账兜底)", job_id)
+
+
+async def _reclaim_dead_job(
+    session: AsyncSession, job_id: int, attempts: int, observed_hb: Any,
+) -> None:
+    """无人持有且心跳过期的 running job 回收(P1-05):attempts 未达上限
+    回队、达上限失败收口 —— 条件 UPDATE(status 与观察到的 heartbeat_at
+    都要匹配),已续租 / 已终态的行不会被改。走 ORM update 让
+    ``UtcDateTime`` 负责绑定矫正(raw text 的 naive 绑定按客户端本地
+    时区编码,UTC+8 主机上会整体偏移 —— models/_types 的既有坑)。"""
+    from sqlalchemy import update as _upd
+
+    from . import execution_queue as _eq
+    stmt = _upd(ExecutionJob).where(
+        ExecutionJob.id == job_id,
+        ExecutionJob.status == "running",
+        ExecutionJob.heartbeat_at == observed_hb)
+    if attempts < _eq.MAX_ATTEMPTS:
+        stmt = stmt.values(
+            status="queued", claimed_by=None, claimed_at=None,
+            heartbeat_at=None, last_error="startup recheck; requeued")
+    else:
+        stmt = stmt.values(
+            status="failed", last_error="startup recheck; attempts exhausted")
+    await session.execute(stmt)
 
 
 # ─── fanout 计算(dispatch 与 suite 预检共用)────────────────────
@@ -1282,7 +1416,8 @@ async def dispatch_target(
     _validate_debug_request(req, total_runs=total_runs)
 
     # clientRef 幂等预查 + 建执行行(含 0056 唯一索引竞态兜底)→
-    # _persist_dispatch_execution
+    # _persist_dispatch_execution。P1-06:建行只 flush(不自决提交)——
+    # 与下面 enqueue 拼成同一事务,一次 commit 落定「执行+快照+任务」。
     execution = await _persist_dispatch_execution(
         db, user_id=user_id, req=req, target=target,
         scenario_payload=_stored_payload, run_id=run_id,
@@ -1303,13 +1438,18 @@ async def dispatch_target(
             chain=chain, trace=trace,
             participant_overrides=_over_rows,
             exec_combo_refs=_combo_refs_of(_exec_cfg)),
-        context_snapshot=_context)
+        context_snapshot=_context,
+        commit=False)
 
     # 执行配方入队,worker 认领驱动(spawn 进程内 fanout 不是执行路径)。
     # 配方是 dispatch 校验后的完整快照（worker 不回查请求上下文）；
     # chain（C13 台账）恒记 "server"（B6③ 后单链;键保留 = 存量行
     # legacy 值与新行同形可读,worker 不再消费该键）。配方装配 →
     # _dispatch_job_payload(执行上下文快照随 args 下发,与快照行同一份)。
+    # P1-06:enqueue 同款 flush 不提交 —— 与建行同一事务,失败整体回滚,
+    # 不再产生「有执行无任务」的孤立 queued Execution(修前 enqueue 失败
+    # 时执行行已在 _create_execution 的自决 commit 里落库,只能靠周期
+    # 对账事后收 failed)。
     from . import execution_queue as _eq
     payload = _dispatch_job_payload(
         req=req, chain=chain, execution_id=execution.id, run_id=run_id,
@@ -1321,7 +1461,9 @@ async def dispatch_target(
         exec_removals=_exec_removals,
         skip_carry=_skip_carry, env_choice=env_choice,
         context=_context)
-    await _eq.enqueue(db, execution.id, kind=payload["kind"], payload=payload)
+    await _eq.enqueue(db, execution.id, kind=payload["kind"],
+                      payload=payload, commit=False)
+    await db.commit()
     # 惰性 ensure:lifespan 未跑（测试 ASGITransport 直连）也能驱动队列
     _eq.ensure_workers()
     # RS3 plate_pins 不在此回填：job 经 DB 队列异步驱动，dispatch 返回时
@@ -2124,6 +2266,7 @@ async def _persist_dispatch_execution(
     scen_project_id: int | None, token: object | None,
     trace: dict | None, config_json: dict,
     context_snapshot: dict | None = None,
+    commit: bool = True,
 ) -> Execution:
     """建执行行(整单落库的单写点)+ clientRef 幂等(设计
     决策 8):预查 → 插入;并发竞态由 0056 部分唯一索引兜底(撞
@@ -2131,6 +2274,8 @@ async def _persist_dispatch_execution(
     (与本索引无关)→ 原样上抛,不编造 duplicate_client_ref。
     列级语义见各字段旁注。``context_snapshot``:库场景链派发时冻结的
     执行上下文(与任务配方里的同一份),落快照行供追溯与恢复。
+    ``commit=False``(P1-06):dispatch_run 传入 —— 建行只 flush,
+    与随后的 enqueue 由调用方一次 commit 拼成同一事务。
     """
     if req.client_ref:
         _dup_id = await _dup_client_ref_id(
@@ -2180,6 +2325,7 @@ async def _persist_dispatch_execution(
         # RS3：plate_pins 随 fanout 后回填（生效修订在 fanout 内解析）
         plate_pins=None,
         config_json=config_json,
+        commit=commit,
     )
     except IntegrityError:
         if not req.client_ref:
@@ -4776,6 +4922,7 @@ async def _create_execution(
     template_revision: int | None = None,
     exec_config_id: int | None = None,
     exec_config_revision: int | None = None,
+    commit: bool = True,
 ) -> Execution:
     """Insert an Execution row(+ 拆表后的快照行)—— executions 的唯一
     INSERT 入口(0073,计划切片 3A:单场景、批量、suite、ad_hoc 与后续
@@ -4873,8 +5020,15 @@ async def _create_execution(
         db.add(ExecutionSnapshot(
             execution_id=ex.id, source_snapshot=scenario_snapshot,
             execution_context_snapshot=context_snapshot))
-    await db.commit()
-    await db.refresh(ex)
+    if commit:
+        # 自决提交(旧口径):调用方自己不接 enqueue / 别的写入时用。
+        # P1-06(第八轮评审):dispatch_run / suite 编排发起传
+        # ``commit=False`` —— Execution+快照与随后的 enqueue 拼成
+        # **同一事务**(enqueue 同款 flush 不提交),任一失败整体
+        # 回滚,不再产生「有执行无任务」的半态(那此前要靠周期对账
+        # 事后收 failed)。
+        await db.commit()
+        await db.refresh(ex)
     return ex
 
 
