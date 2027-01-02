@@ -9,12 +9,12 @@
     "src/gimbal-platform/backend/alembic",
     "scripts"
   ],
-  "total": 2777,
+  "total": 2776,
   "files": {
     "scripts/audit_authored_services.py": 6,
     "scripts/audit_snapshot_users.py": 3,
     "scripts/audit_unregistered_identities.py": 7,
-    "scripts/check_migration_drift.py": 5,
+    "scripts/check_migration_drift.py": 4,
     "scripts/export_scenario_inventory.py": 2,
     "scripts/gen_api_contract.py": 1,
     "scripts/gen_m2.py": 6,

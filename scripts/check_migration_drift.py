@@ -37,6 +37,11 @@ SNAPSHOT_REF 之后的全部迁移,包括对它们的任何返工**。注意合�
 本地受限环境(gimbal 无建库权限的 dev PG)加 --schema 走独立 schema +
 search_path(仅 --from-ref 模式);--keep 保留临时对象排障。Windows 无
 psql 时可放一个 psql 垫片进 PATH(把 -f 文件经 stdin 喂给容器内 psql)。
+
+P1-01 防误删重排(第八轮评审):全部校验前置到任何 DDL 之前(参数 /
+psql / 快照文件);缺省临时名带随机后缀;同名已存在一律拒绝(存在性查
+pg_database / information_schema.schemata,不连目标库猜);CREATE 成功
+登记 created_by_us,清理只删本次创建的对象。
 """
 from __future__ import annotations
 
@@ -46,6 +51,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 import warnings
 from pathlib import Path
 
@@ -92,8 +98,10 @@ def main() -> int:
         description="增量升级门(快照交付点 → head → 模型比对)")
     ap.add_argument("--url", required=True,
                     help="管理连接(psycopg 形式;建库模式须有权建库)")
-    ap.add_argument("--scratch", default="gimbal_chain",
-                    help="临时库名(默认)或临时 schema 名(--schema)")
+    ap.add_argument("--scratch", default=None,
+                    help=("临时库名(缺省 = gimbal_chain_<随机后缀>,每跑唯一)"
+                          "或临时 schema 名(--schema);显式传名撞上已有对象"
+                          "直接拒绝执行"))
     ap.add_argument("--schema", action="store_true",
                     help="schema 模式:无建库权限环境用独立 schema + search_path")
     ap.add_argument("--snapshot-sql", default=str(SNAPSHOT_SQL),
@@ -107,63 +115,91 @@ def main() -> int:
 
     import psycopg
 
-    # 目标库防护(2027-01-01 事故教训:自写 psql 垫片忽略连接串,把 0079
-    # 快照恢复进了业务库 gimbal,覆掉 0086 终态):恢复步写入的库**只允许
-    # 是本脚本自己建的临时对象** —— 名字必须匹配 scratch 且不是管理连接
-    # 指向的库。垫片/连接串配错在这一步直接红,不进 psql。
+    # ── 前置校验层(P1-01 重排:一切检查先于任何 DDL)────────────────
+    # 第八轮评审 P1-01:修前 DROP/CREATE 发生在 psql 工具检查、快照文件
+    # 检查之前 —— 「参数不对/工具缺失,但 DROP 已经落了」的窗口。现在
+    # 全部前置:参数、依赖工具、快照文件全绿之后才碰数据库。
+    if not args.schema and not args.from_ref:
+        psql = shutil.which("psql")
+        if not psql:
+            _fail("需要 psql 恢复快照转储(apt install postgresql-client)"
+                  " —— 检查在任何 DDL 之前,数据库零变更")
+        if not Path(args.snapshot_sql).is_file():
+            _fail(f"快照转储不存在: {args.snapshot_sql}"
+                  " —— 检查在任何 DDL 之前,数据库零变更")
+    if args.schema and not args.from_ref:
+        _fail("--schema 模式不支持转储恢复(转储按 public 限定);"
+              "受限环境请用 --from-ref 或有建库权限的连接"
+              " —— 检查在任何 DDL 之前,数据库零变更")
+
+    # 缺省临时名带随机后缀(P1-01:固定名撞上同名对象的概率归零;显式
+    # 传名仍尊重 —— 但同名已存在时下方直接拒绝,不再先 DROP)
+    scratch = args.scratch or f"gimbal_chain_{uuid.uuid4().hex[:8]}"
+
+    # 目标对象防护(2027-01-01 事故教训:自写 psql 垫片忽略连接串,把 0079
+    # 快照恢复进了业务库 gimbal,覆掉 0086 终态):恢复步写入的对象**只允许
+    # 是本脚本自己建的临时对象** —— 名字必须不是管理连接指向的库;同名
+    # 对象已存在一律拒绝(存在性经管理连接查系统表判定,不连目标猜 ——
+    # 连接失败与「对象不存在」在系统表面前一目了然,不存在把网络/权限
+    # 异常误判成「可以继续」的面)。垫片/连接串配错在这层直接红,不进 psql。
     base = args.url.split("?")[0]
     tgt_db = None
-    if args.schema:
-        create_sql = f'CREATE SCHEMA "{args.scratch}"'
-        drop_sql = f'DROP SCHEMA IF EXISTS "{args.scratch}" CASCADE'
-        target_sync = f"{base}?options=-csearch_path%3D{args.scratch}"
-    else:
-        admin_head = base.rsplit("/", 1)[0]
-        create_sql = f'CREATE DATABASE "{args.scratch}"'
-        drop_sql = f'DROP DATABASE IF EXISTS "{args.scratch}" WITH (FORCE)'
-        target_sync = f"{admin_head}/{args.scratch}"
-        tgt_db = target_sync.rsplit("/", 1)[1]
-        admin_db = args.url.rsplit("/", 1)[1]
-        if tgt_db != args.scratch:
-            _fail(f"恢复目标 {tgt_db!r} 不是临时库名 {args.scratch!r} —— "
-                  "连接串/垫片配错,拒绝恢复")
-        if tgt_db == admin_db:
-            _fail(f"恢复目标 {tgt_db!r} 与管理连接是同一个库 —— "
-                  "快照恢复不得指向管理/业务库")
-
-        # DROP 前归属确认(第七轮 P1-02):已存在同名库时,先确认它是残留的
-        # 临时库(无业务表)才删 —— 同名业务库被一把 DROP 掉同样是事故。
-        # 判据:public 里除 alembic_version 外没有任何表;库不存在 = 正常
-        # 首跑,直接过。
-        try:
-            _probe = psycopg.connect(target_sync, autocommit=True)
-        except psycopg.OperationalError:
-            _probe = None
-        if _probe is not None:
-            try:
-                with _probe.cursor() as cur:
-                    cur.execute(
-                        "select count(*) from information_schema.tables "
-                        "where table_schema='public' "
-                        "and table_type='BASE TABLE' "
-                        "and table_name <> 'alembic_version'")
-                    n_biz = cur.fetchone()[0]
-            finally:
-                _probe.close()
-            if n_biz:
-                _fail(f"临时库 {args.scratch!r} 已存在且含 {n_biz} 张非版本表"
-                      " —— 名字撞上业务库,拒绝 DROP;换 --scratch 名或"
-                      "先人工核查")
+    admin_head = base.rsplit("/", 1)[0]
+    admin_db = base.rsplit("/", 1)[1]
+    conn = psycopg.connect(args.url, autocommit=True)
+    try:
+        if args.schema:
+            create_sql = f'CREATE SCHEMA "{scratch}"'
+            drop_sql = f'DROP SCHEMA IF EXISTS "{scratch}" CASCADE'
+            target_sync = f"{base}?options=-csearch_path%3D{scratch}"
+            # Schema 模式与库模式同等级防护(P1-01:修前 schema 分支零防护,
+            # DROP SCHEMA ... CASCADE 直接级联删同名业务 schema)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "select 1 from information_schema.schemata "
+                    f"where schema_name = '{scratch.replace(chr(39), '')}'")
+                if cur.fetchone() is not None:
+                    _fail(f"schema {scratch!r} 已存在 —— 拒绝执行"
+                          "(同名对象不 DROP;换 --scratch 名或先人工核查;"
+                          "缺省名带随机后缀,撞名基本意味着传名撞上业务对象)")
+        else:
+            create_sql = f'CREATE DATABASE "{scratch}"'
+            drop_sql = f'DROP DATABASE IF EXISTS "{scratch}" WITH (FORCE)'
+            target_sync = f"{admin_head}/{scratch}"
+            tgt_db = scratch
+            if tgt_db == admin_db:
+                _fail(f"恢复目标 {tgt_db!r} 与管理连接是同一个库 —— "
+                      "快照恢复不得指向管理/业务库")
+            # 同名已存在直接拒绝(P1-01:修前按「public 无非版本表」推断
+            # 归属 —— 业务表全在别的 schema / 只有视图函数 / 权限受限的
+            # 库都会被误判成可删的残留临时库。存在性查 pg_database,
+            # 不连目标库猜「连接失败 = 不存在」)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "select 1 from pg_database "
+                    f"where datname = '{scratch.replace(chr(39), '')}'")
+                if cur.fetchone() is not None:
+                    _fail(f"临时库 {scratch!r} 已存在 —— 拒绝执行"
+                          "(同名对象不 DROP;换 --scratch 名或先人工核查;"
+                          "缺省名带随机后缀,撞名基本意味着传名撞上业务库)")
+    except Exception as e:  # noqa: BLE001 — 防护层失败 = 零变更退出
+        _fail(f"目标对象防护检查失败: {e} —— 数据库零变更")
+    finally:
+        conn.close()
     target_async = _to_asyncpg(target_sync)
 
+    # created_by_us(P1-01:清理只删「本脚本本次成功创建」的对象)——
+    # CREATE 落定才置位;创建失败/链上任何失败走 finally 时,同名旧对象
+    # 不会被误删(修前 finally 无条件 DROP IF EXISTS)
+    created_by_us = False
     conn = psycopg.connect(args.url, autocommit=True)
     try:
         with conn.cursor() as cur:
-            cur.execute(drop_sql)
             cur.execute(create_sql)
+            created_by_us = True
     except Exception as e:  # noqa: BLE001 — 建不出来 = 环境问题,报因退出
         _fail(f"临时对象建不出来({'schema' if args.schema else 'database'} "
-              f"{args.scratch!r}): {e}")
+              f"{scratch!r}): {e}")
     finally:
         conn.close()
 
@@ -183,12 +219,8 @@ def main() -> int:
             label = args.from_ref
         else:
             # ① 快照(默认):psql 恢复 schema-only 转储(含 alembic_version)
-            if args.schema:
-                _fail("--schema 模式不支持转储恢复(转储按 public 限定);"
-                      "受限环境请用 --from-ref 或有建库权限的连接")
-            psql = shutil.which("psql")
-            if not psql:
-                _fail("需要 psql 恢复快照转储(apt install postgresql-client)")
+            # (psql 存在性与快照文件检查已前置到任何 DDL 之前;--schema
+            #  模式的拒绝同样前置)
             # 管理库指纹(2027-01-01 事故教训):psql 垫片可能忽略连接串、
             # 把恢复写进管理库(= 业务库)。恢复前取管理库的版本+public 表数,
             # 恢复后复核 —— 被覆写必现「版本=快照版、表数=快照表数」。
@@ -270,10 +302,9 @@ def main() -> int:
         os.environ["DATABASE_URL"] = target_async   # app 导入期校验用
         from alembic.autogenerate import compare_metadata
         from alembic.runtime.migration import MigrationContext
-        from sqlalchemy import create_engine
-
         from app import models  # noqa: F401 — 注册全部表
         from app.core.db import Base
+        from sqlalchemy import create_engine
 
         # 比对用同步引擎:显式走项目声明的 psycopg 3(backend/pyproject 只装
         # psycopg[binary] + asyncpg,没有 psycopg2 —— 裸 postgresql:// 会落到
@@ -328,7 +359,10 @@ def main() -> int:
             subprocess.run(["git", "worktree", "remove", "--force", str(prev)],
                            cwd=ROOT, capture_output=True)
         shutil.rmtree(workdir, ignore_errors=True)
-        if not args.keep:
+        # 只清「本脚本本次成功创建」的对象(P1-01:created_by_us 登记)——
+        # CREATE 没落定(含防护层直接拒绝、建库失败)的早退路径不再无条件
+        # DROP IF EXISTS,同名旧对象零触碰。--keep 排障保留。
+        if created_by_us and not args.keep:
             conn = psycopg.connect(args.url, autocommit=True)
             try:
                 with conn.cursor() as cur:
