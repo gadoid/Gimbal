@@ -185,7 +185,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import ModeBar from '@/components/suites/ModeBar.vue'
@@ -203,11 +203,10 @@ import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
 import TransferMaintenanceDialog from '@/components/project/TransferMaintenanceDialog.vue'
 import RowActionsMenu from '@/components/RowActionsMenu.vue'
 import {
-  getSuite, patchSuite, putSuiteComposition, suiteErrDetail,
+  getSuite, patchSuite, putSuiteComposition,
   type MemberRole, type SuiteDetail, type SuiteMode, type SuiteModeConfig,
   type SuiteUnitConfig,
 } from '@/api/suites'
-import { ApiError } from '@/api/http'
 import { privateSpaceModuleUrl } from '@/api/projects'
 import type { ParticipantOverride } from '@/api/runs'
 import { toast } from '@/utils/toast'
@@ -215,13 +214,13 @@ import { promptAction, confirmAction } from '@/utils/confirmAction'
 import { modeMeta } from '@/utils/suiteStructure'
 import { useSuiteActions } from '@/composables/useSuiteActions'
 import { useLeaveGuard } from '@/composables/useLeaveGuard'
+import { useSuiteAutosave } from '@/composables/useSuiteAutosave'
 import { useAuthStore } from '@/stores/auth'
 import {
   SUITE_COPY_LABEL, SUITE_EMPTY_HINT, SUITE_RUN_LABEL, suiteCaps, suiteRowActions,
   withoutExternal, type ProjectKind, type RowActionGroup,
 } from '@/utils/rowActions'
 
-const AUTOSAVE_MS = 800
 const RUN_CAP = 1000
 const runCap = RUN_CAP
 
@@ -250,11 +249,58 @@ const config = ref<SuiteModeConfig>({})
 const stepTo = ref<string | null>(null)
 const highlightId = ref<string | null>(null)
 
-const saveState = ref<'clean' | 'dirty' | 'saving'>('clean')
 const savedAt = ref('—')
 const conflictFlag = ref(false)
-let saveTimer: number | null = null
-let suppressSave = false
+// P1-08(复评):自动保存统一走 useSuiteAutosave(与画布 SuiteCompose 同
+// 一实现)—— 修前本页是第二套独立实现,仍是三态形态:保存中产生的
+// 新编辑被入口守卫(saveState !== 'dirty')吞掉、在途请求无串行化,
+// 「上一发还在途时第二发拿旧 rev 撞 409」走放弃本地修改,在途期间的
+// 新编辑被冲掉(评审复现:管理页保存在途排序第二发应带新 rev)。
+// dirty 判定一律 isDirty()(编辑代次双计数),不再读 saveState。
+const { saveState, isDirty, markDirty, save, resetBaseline } = useSuiteAutosave<
+  Parameters<typeof putSuiteComposition>[1],
+  Awaited<ReturnType<typeof putSuiteComposition>>
+>({
+  buildBody: () => ({
+    rev: detail.value?.rev ?? 0,
+    mode: mode.value,
+    members: members.value,
+    modeConfig: config.value,
+  }),
+  saveRequest: (body) => putSuiteComposition(
+    (detail.value as SuiteDetail).suiteId, body),
+  onSaved: (out) => {
+    detail.value = out
+    const cfg: SuiteModeConfig = { ...(out.modeConfig ?? {}) }
+    delete cfg.draft
+    config.value = cfg
+    savedAt.value = new Date().toLocaleTimeString('zh-CN', {
+      hour: '2-digit', minute: '2-digit' })
+    conflictFlag.value = false
+  },
+  onConflict: (det) => {
+    conflictFlag.value = true
+    toast.error('Suite 已被修改,已拉取最新编排(你的未保存改动被放弃)')
+    const latest = det.latest as SuiteDetail | undefined
+    if (latest) applyDetail(latest)
+    else void load()
+  },
+  canSave: () => !!detail.value && canEdit.value,
+  firstEditGuard: () => {
+    if (!liveBanner.value) return true   // 快路径:同步返回,不让出微任务
+    return confirmFirstEdit()
+  },
+  onErrorCodes: {
+    // 不再级联代发布:私有成员须先各自发布(pendingMembers 列表透出)
+    suite_member_not_public: (det) => {
+      const pending = (det.pendingMembers as string[]) ?? []
+      toast.error(
+        `成员场景尚未发布到公共项目,请先发布:${pending.join('、') || '（见后端消息）'}`)
+      return true
+    },
+  },
+  onError: (message) => { toast.error(`保存失败:${message}`) },
+})
 
 /** 行级能力位(后端下发)单源驱动:编辑 / 运行 / 复制 / 分享 / 发布 / 下架 /
  *  删除入口只看它;access / visibility 只用于说明性横幅文案。 */
@@ -330,72 +376,15 @@ async function load(): Promise<void> {
 }
 
 function applyDetail(d: SuiteDetail): void {
-  suppressSave = true
-  detail.value = d
-  mode.value = (d.mode as SuiteMode) || 'aggregate'
-  members.value = d.members.map((m) => ({ scenarioId: m.scenarioId, role: m.role }))
-  const cfg: SuiteModeConfig = { ...(d.modeConfig ?? {}) }
-  delete cfg.draft
-  config.value = cfg
-  suppressSave = false
-  saveState.value = 'clean'
-}
-
-function markDirty(): void {
-  if (suppressSave) return
-  saveState.value = 'dirty'
-  if (saveTimer !== null) window.clearTimeout(saveTimer)
-  saveTimer = window.setTimeout(() => { saveTimer = null; void save() }, AUTOSAVE_MS)
-}
-
-async function save(): Promise<void> {
-  const d = detail.value
-  if (!d || !canEdit.value || saveState.value !== 'dirty') return
-  saveState.value = 'saving'
-  try {
-    // 被引用 / 公共 Suite 首改提示(§7.11):第一次落盘前弹一次
-    if (!sessionConfirmed && liveBanner.value) {
-      const ok = await confirmFirstEdit()
-      if (!ok) {
-        saveState.value = 'dirty'
-        return
-      }
-    }
-    const out = await putSuiteComposition(d.suiteId, {
-      rev: d.rev, mode: mode.value, members: members.value,
-      modeConfig: config.value,
-    })
-    detail.value = out
-    const cfg: SuiteModeConfig = { ...(out.modeConfig ?? {}) }
+  // P1-08:整包替换走 composable 的基线重置(抑制 watch 面的误标脏)
+  void resetBaseline(() => {
+    detail.value = d
+    mode.value = (d.mode as SuiteMode) || 'aggregate'
+    members.value = d.members.map((m) => ({ scenarioId: m.scenarioId, role: m.role }))
+    const cfg: SuiteModeConfig = { ...(d.modeConfig ?? {}) }
     delete cfg.draft
     config.value = cfg
-    savedAt.value = new Date().toLocaleTimeString('zh-CN', {
-      hour: '2-digit', minute: '2-digit' })
-    saveState.value = 'clean'
-    conflictFlag.value = false
-  } catch (e) {
-    const det = suiteErrDetail(e) ?? {}
-    if (e instanceof ApiError && e.hasCode('suite_rev_conflict')) {
-      conflictFlag.value = true
-      toast.error('Suite 已被修改,已拉取最新编排(你的未保存改动被放弃)')
-      if (det.latest) applyDetail(det.latest as SuiteDetail)
-      else void load()
-      return
-    }
-    if (e instanceof ApiError && e.hasCode('suite_member_not_public')) {
-      // 不再级联代发布:私有成员须先各自发布(pendingMembers 列表透出)
-      const pending = (det.pendingMembers as string[]) ?? []
-      saveState.value = 'dirty'
-      toast.error(
-        `成员场景尚未发布到公共项目,请先发布:${pending.join('、') || '（见后端消息）'}`)
-      return
-    }
-    saveState.value = 'dirty'
-    toast.error(`保存失败:${(det?.message as string) || (e as Error).message}`)
-    if (saveTimer === null) {
-      saveTimer = window.setTimeout(() => { saveTimer = null; void save() }, 3000)
-    }
-  }
+  })
 }
 
 // ── 离开保护(DP-07 useLeaveGuard:全站同一口径):自动保存是 800ms 防抖,
@@ -403,14 +392,14 @@ async function save(): Promise<void> {
 //    dirty 时拦截,确认 = 立即落盘再走,保存失败留在页面。同记录换场景集
 //    (A→B)同样是离开;页签 ?tab= 变化不是。
 useLeaveGuard({
-  dirty: () => saveState.value === 'dirty',
+  dirty: isDirty,
   recordKey: (r) => r.params.id,
   title: '未保存的修改',
   message: '当前场景集有尚未保存的改动,离开将丢失这些改动。',
   confirmOptions: { type: 'warning', confirmButtonText: '保存并离开', cancelButtonText: '留在本页' },
   onConfirm: async () => {
     await save()
-    return saveState.value !== 'dirty'
+    return !isDirty()
   },
 })
 
@@ -505,11 +494,13 @@ const runScope = computed(() =>
 async function openPreflight(): Promise<void> {
   const id = detail.value?.suiteId
   if (!id || running.value || saveState.value === 'saving') return
-  if (saveState.value === 'dirty') {
+  if (isDirty()) {
     await save()
     if (conflictFlag.value) return
   }
-  if (detail.value?.suiteId !== id || saveState.value !== 'clean') return
+  // P1-08:保存链收尾后才算就绪 —— isDirty() 双计数口径,保存中产生的
+  // 新编辑同样拦住(修前 saveState !== 'clean' 的三态在这里吞编辑)
+  if (detail.value?.suiteId !== id || isDirty()) return
   preflightId.value = id
   preflightOpen.value = true
 }
@@ -522,7 +513,8 @@ function onRun(
   execConfigId?: number,
   precheck?: { suiteRev: number; inputCredential: string },
 ): void {
-  if (!preflightOpen.value || detail.value?.suiteId !== preflightId.value || saveState.value !== 'clean') return
+  // P1-08:运行闸同 isDirty() 口径(保存中产生的新编辑不得被发起越过)
+  if (!preflightOpen.value || detail.value?.suiteId !== preflightId.value || isDirty()) return
   void onPreflightRun(credentialSource, {
     control: runScope.value,
     participantOverrides,
@@ -569,8 +561,6 @@ function onReran(r: { executionId: number }): void {
 // ── 公共横幅与首改提示(§7.11;引用横幅不复存在,ADR-0003 #20)──
 // 门控一律读行级能力位(授权体系切片 1g:旧的 access / canEdit / canRun 投影
 // 退役;缺位 = 只读)。「改得动」与「只读」两种横幅互斥,都以 edit 位为准。
-let sessionConfirmed = false
-
 const liveBanner = computed<string | null>(() => {
   const d = detail.value
   // 能改公共 Suite 的人:改动立即对所有人可见(首改前另弹确认)
@@ -592,13 +582,12 @@ const readonlyBanner = computed<{ text: string; tone: string } | null>(() => {
 })
 
 async function confirmFirstEdit(): Promise<boolean> {
-  const ok = await confirmAction(
+  // P1-08:「本会话不再提示」由 composable 的 firstEditGuard 会话位接管
+  return confirmAction(
     `${liveBanner.value}。本次编辑会话此后不再提示,自动保存照常进行。继续?`,
     '首次改动提示',
     { type: 'warning', confirmButtonText: '继续编辑', cancelButtonText: '暂停保存' },
   )
-  if (ok) sessionConfirmed = true
-  return ok
 }
 
 // ── 草稿转正 ⋯ 菜单的其余动作在 useSuiteActions ────────────────
@@ -630,7 +619,6 @@ onMounted(() => {
   void load()
   void privateSpaceModuleUrl('suites').then((to) => { fallbackSuitesTo.value = to })
 })
-onBeforeUnmount(() => { if (saveTimer !== null) window.clearTimeout(saveTimer) })
 </script>
 
 <style scoped>

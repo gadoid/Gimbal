@@ -357,6 +357,9 @@ describe('SuitesModule — 动作', () => {
     vi.mocked(suitesApi.validateSuite).mockResolvedValue({
       ok: true, mode: 'aggregate', unitCount: 5, estimatedRuns: 5,
       runCap: 1000, gates: 0, degraded: false, inFlight: null, items: [],
+      // P1-07(复评):聚合与编排统一口径 —— 预检回包必须带 launch 凭据
+      // 才可发起(回包无 launch = 旧后端,新版前端禁用发起)
+      launch: { inputCredential: 'A.sig', suiteRev: 1 },
     })
     vi.mocked(suitesApi.runSuite).mockResolvedValue(
       { batchId: 3, started: [{ executionId: 1 }], skipped: [] } as never)
@@ -376,7 +379,7 @@ describe('SuitesModule — 动作', () => {
     expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(9, 'project', undefined, undefined, undefined)
     await body('[data-testid="suite-preflight-run"]').trigger('click')
     await flushPromises()
-    expect(suitesApi.runSuite).toHaveBeenCalledWith(9, { credentialSource: 'project' }, undefined)
+    expect(suitesApi.runSuite).toHaveBeenCalledWith(9, { credentialSource: 'project' }, { inputCredential: 'A.sig', suiteRev: 1 })
     expect(push).toHaveBeenCalledTimes(1)
     w.unmount()
   })
@@ -423,6 +426,9 @@ describe('SuitesModule — 动作', () => {
     vi.mocked(suitesApi.validateSuite).mockResolvedValue({
       ok: true, mode: 'aggregate', unitCount: 5, estimatedRuns: 5,
       runCap: 1000, gates: 0, degraded: false, inFlight: null, items: [],
+      // P1-07(复评):聚合与编排统一口径 —— 预检回包必须带 launch 凭据
+      // 才可发起(回包无 launch = 旧后端,新版前端禁用发起)
+      launch: { inputCredential: 'A.sig', suiteRev: 1 },
     })
     const { w } = await mountModule([suiteItem()], 'private')
     await w.find('[data-testid="prj-suite-run-9"]').trigger('click')
@@ -442,6 +448,9 @@ describe('SuitesModule — 动作', () => {
     vi.mocked(suitesApi.validateSuite).mockResolvedValue({
       ok: true, mode: 'aggregate', unitCount: 5, estimatedRuns: 5,
       runCap: 1000, gates: 0, degraded: false, inFlight: null, items: [],
+      // P1-07(复评):聚合与编排统一口径 —— 预检回包必须带 launch 凭据
+      // 才可发起(回包无 launch = 旧后端,新版前端禁用发起)
+      launch: { inputCredential: 'A.sig', suiteRev: 1 },
     })
     const { w } = await mountModule([suiteItem({}, CAPS.normalPadmin)], 'normal')
     await w.find('[data-testid="prj-suite-run-9"]').trigger('click')

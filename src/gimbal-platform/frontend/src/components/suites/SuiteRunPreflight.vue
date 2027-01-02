@@ -367,14 +367,13 @@ const poolVerified = computed(() => {
     && (r.originalCredentialSource === 'personal' || r.originalCredentialSource === 'project')
     && r.currentCredentialSource === r.originalCredentialSource
 })
-/** P1-04-R2(复评):编排模式的预检必须带回 launch 凭据才可发起 ——
- *  后端冻结失败时预检已判失败(ok=false / error 条目);这里守的是
- *  「回包形状不对」的残余面(旧后端缓存/代理剥键等),没有凭据的新版
- *  前端不走兼容路径照常发起。聚合模式无凭据(机制不覆盖,同旧口径)。 */
+/** P1-04-R2(复评)+ P1-07(复评统一口径):**非重跑的预检必须带回
+ *  launch 凭据才可发起** —— 编排与聚合同守(后端聚合模式自 P1-07 起
+ *  签发同款凭据;两模式机制已统一)。后端冻结/物化失败时预检已判
+ *  失败(ok=false / error 条目);这里守的是「回包形状不对」的残余面
+ *  (旧后端缓存/代理剥键等),没有凭据的新版前端不走兼容路径照常发起。 */
 const launchVerified = computed(() => {
   if (replayId.value) return true
-  const mode = out.value?.mode
-  if (mode !== 'chain' && mode !== 'fanout' && mode !== 'compose') return true
   const launch = (out.value as { launch?: { inputCredential?: string } } | undefined)?.launch
   return !!launch?.inputCredential
 })
@@ -391,8 +390,9 @@ function submit(): void {
     if (replay?.inputCredential) emit('rerun', replay.suiteRev, replay.inputCredential)
     return
   }
-  // P1-04:首发带预检凭据(编排模式回包的 launch;聚合/旧回包无 →
-  // undefined,服务端走兼容路径)。屏上结论与这份凭据同一份输入算出。
+  // P1-04 / P1-07:首发带预检凭据(两模式回包的 launch 统一形状;
+  // 旧回包无 → undefined,服务端走兼容路径)。屏上结论与这份凭据
+  // 同一份输入算出。
   const launch = (out.value as { launch?: { suiteRev: number; inputCredential: string } } | undefined)?.launch
   emit('run', credentialSource.value, overrides.value, chosenExecId.value,
     launch && launch.inputCredential ? launch : undefined)

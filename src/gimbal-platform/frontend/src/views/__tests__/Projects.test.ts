@@ -117,6 +117,8 @@ vi.mock('@/api/suites', () => ({
   validateSuite: vi.fn().mockResolvedValue({
     ok: true, mode: 'aggregate', unitCount: 5, estimatedRuns: 5, runCap: 1000,
     gates: 0, degraded: false, inFlight: null, items: [],
+    // P1-07(复评):聚合与编排统一口径 —— 预检回包带 launch 凭据才可发起
+    launch: { inputCredential: 'A.sig', suiteRev: 1 },
   }),
   // 行操作共享实现(useSuiteActions)的写面:本文件不触发,占位防缺导出
   patchSuite: vi.fn(), deleteSuite: vi.fn(), postSuitePublish: vi.fn(),
@@ -1147,7 +1149,7 @@ describe('ProjectLayout — 模块内容行级形态(2026-11-18 stitch 迁移)',
     expect(start).toBeTruthy()
     start.click()
     await flushPromises()
-    expect(suitesApi.runSuite).toHaveBeenCalledWith(11, { credentialSource: 'personal' }, undefined)
+    expect(suitesApi.runSuite).toHaveBeenCalledWith(11, { credentialSource: 'personal' }, { inputCredential: 'A.sig', suiteRev: 1 })
     w.unmount()
   })
 

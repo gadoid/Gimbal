@@ -129,6 +129,35 @@ describe('SuiteManage — 离开保护(DP-07 useLeaveGuard)', () => {
     await flushPromises()
   }
 
+  it('review: 管理页保存模式期间调整顺序，必须用新版本再次保存', async () => {
+    const { host } = await mountGuarded()
+    let release!: (out: suitesApi.SuiteDetail) => void
+    const put = vi.mocked(suitesApi.putSuiteComposition)
+    put.mockImplementationOnce(() => new Promise<suitesApi.SuiteDetail>((resolve) => { release = resolve }))
+      .mockResolvedValueOnce(detailOf({ rev: 5, mode: 'chain', members: detailOf().members.reverse() }))
+    try {
+      await host.find('[data-testid="suite-mode-chain"]').trigger('click')
+      await flushPromises()
+      vi.advanceTimersByTime(900)
+      await flushPromises()
+      expect(put).toHaveBeenCalledTimes(1)
+      expect(put.mock.calls[0][1].mode).toBe('chain')
+      expect(put.mock.calls[0][1].members[0].scenarioId).toBe('sc-login')
+      await host.find('[data-testid="suite-member-row-sc-order"] button[title="上移"]').trigger('click')
+      await flushPromises()
+      expect(host.find('.mrow-sid').text()).toBe('sc-order')
+      release(detailOf({ rev: 4, mode: 'chain' }))
+      await flushPromises()
+      vi.advanceTimersByTime(4000)
+      await flushPromises()
+      expect(put).toHaveBeenCalledTimes(2)
+      expect(put.mock.calls[1][1].rev).toBe(4)
+      expect(put.mock.calls[1][1].members.map(m => m.scenarioId)).toEqual(['sc-order', 'sc-login'])
+    } finally {
+      host.unmount()
+    }
+  })
+
   it('防抖窗口内离开(改动尚未落盘)→ 拦截;取消 = 留在页面且不落盘', async () => {
     const { host, router } = await mountGuarded()
     await edit(host)

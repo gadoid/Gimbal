@@ -25,6 +25,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import time
 from typing import Any
 
@@ -43,6 +44,10 @@ _CLAIM_KEYS: tuple[str, ...] = (
     "uid", "pid", "scn", "scnRev", "scheme", "configRow", "source", "rv",
     "pool", "ov", "iat")
 _PREFIX = b"gimbal.precheck-input.v1|"
+#: 聚合首发凭据的 HMAC 前缀(P1-07:与编排摘要不同前缀,互不可能相等)
+_AGG_PREFIX = b"gimbal.suite-agg-replay.v1|"
+#: base64url 串的形状(``A.`` 头之后的聚合摘要、无头的编排摘要都命中)
+_B64URL_RE = re.compile(r"^[A-Za-z0-9\-_]+$")
 
 
 class InputCredentialInvalid(ValueError):
@@ -69,8 +74,12 @@ def _canonical(obj: Any) -> bytes:
 
 
 def _sign(payload: bytes) -> str:
+    return _sign_with(_PREFIX, payload)
+
+
+def _sign_with(prefix: bytes, payload: bytes) -> str:
     digest = hmac.new(settings.JWT_SECRET.encode("utf-8"),
-                      _PREFIX + payload, hashlib.sha256).digest()
+                      prefix + payload, hashlib.sha256).digest()
     return _b64(digest)
 
 
@@ -190,7 +199,39 @@ def changed_message(changed: list[str]) -> str:
 
 
 def suite_replay_proof(*, user_id: int, suite_id: int, revision: int,
-                       execution_id: int, graph: dict, snapshot: dict) -> str:
-    """只返回摘要，不将编排快照、账户或地址放进浏览器。"""
+                       execution_id: int, graph: dict, snapshot: dict,
+                       kind: str = "orchestration") -> str:
+    """只返回摘要，不将编排快照、账户或地址放进浏览器。
+
+    ``kind``(P1-07 复评):``"orchestration"``(缺省)与历史字节完全一致;
+    ``"aggregate"`` 聚合首发凭据 —— 摘要用**不同 HMAC 前缀**签(编排
+    摘要不可能碰巧等于聚合摘要),外壳加 ``A.`` 头(``A`` 与 ``.`` 的组合
+    不会出现在 base64url 摘要串里)供路由层免重算地判凭据所属模式。
+    外壳只是模式闸的加速标记,真凭据核验仍按同源重算比对。"""
     payload = _canonical([user_id, suite_id, revision, execution_id, graph, snapshot])
-    return _sign(b"suite-replay-v1|" + payload)
+    if kind == "aggregate":
+        return "A." + _sign_with(_AGG_PREFIX, payload)
+    return _sign_with(_PREFIX, b"suite-replay-v1|" + payload)
+
+
+def suite_launch_mode(proof: str) -> str | None:
+    """P1-07(复评):判一个 X-Suite-Precheck 凭据签发时的模式 ——
+    ``"aggregate"`` / ``"orchestration"`` / ``None``(判不出的坏值)。
+    判不出不等于拒:调用方(routers/suites 的模式闸)把 None 当编排
+    侧放行,交给后续同源重算比对兜底(必失配 409)。重跑凭据不带
+    ``A.`` 头,判为编排侧 —— 与 P1-04-R1 既有行为一致(重跑只在编排
+    链上出现)。"""
+    if not proof:
+        return None
+    if proof.startswith("A."):
+        return "aggregate"
+    if _B64URL_RE.match(proof):
+        return "orchestration"
+    return None
+
+
+def suite_agg_proof_digest(proof: str) -> str:
+    """P1-07(复评):聚合凭据(带 ``A.`` 头)剥头后的裸摘要,供核验侧与
+    同源重算的摘要直接 ``hmac.compare_digest``。非聚合形状原样返回 ——
+    与重算摘要必不相等,比对自然 409。"""
+    return proof.removeprefix("A.")

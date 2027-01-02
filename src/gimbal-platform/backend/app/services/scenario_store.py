@@ -559,7 +559,19 @@ async def delete(db: AsyncSession, scenario_id: str,
     ``retire_templates=False`` 留给重发布(:func:`publish_copy`)——
     同 id 覆盖副本内容,引用它的模板仍然有效(订阅者经指纹闸在下次
     执行暂停待确认)。
+
+    P2-03(复评,锁序统一约定:**场景行锁最后拿**):修前的顺序是
+    「读场景行 → 查引用 Suite → 锁 Suite」,场景行不锁 —— 删除进行中
+    时并发保存/加成员仍能通过存在性检查(裸读未删),把被删场景存进
+    modeConfig.units/needs,删除提交后残留引用、服务端下发自校验不过
+    的编排(评审复现:保存 200、重存 422 unknown_unit)。现在场景行
+    FOR UPDATE 放在锁 Suite **之后**拿到(锁内确认行仍在,防「读到→
+    别人删→再锁」竞态)。写入侧(suites 的 add_members/put_composition)
+    的存在性检查同步改为 FOR SHARE:并发保存互不阻塞,删除的场景
+    FOR UPDATE 与之互斥 → 保存阻塞到删除收尾、查到已删 → 404。两侧
+    都遵守「场景行锁最后拿」,无 AB-BA。
     """
+    # 裸读(仅存在性;不加锁,60+ 只读调用面的 get_row 不动)
     row = await _get_row(db, scenario_id)
     # 重构方案约束 6(单点):场景删除 → 所有含它的 suite 清理编排配置
     # 引用并推进 rev,写在此处而非各调用方。成员行随后删除/级联。
@@ -585,6 +597,17 @@ async def delete(db: AsyncSession, scenario_id: str,
             _s.mode_config = scrub_config_references(
                 dict(_s.mode_config or {}), {scenario_id})
             _s.rev += 1
+    # P2-03:场景行 FOR UPDATE 最后拿 —— 之后任何写入侧的存在性检查
+    # (FOR SHARE)都会阻塞到本事务收尾。行已不在(并发删除抢先)→
+    # KeyError(调用方转 404)。
+    _row = (await db.execute(
+        _select(ComposerScenario).where(
+            ComposerScenario.scenario_id == scenario_id)
+        .with_for_update())).scalar_one_or_none()
+    if _row is None:
+        await db.rollback()
+        raise KeyError(f"scenario_not_found: {scenario_id}")
+    row = _row
     # Cascade order: data_sets → scenario (reverse FK).
     await endpoint_ref_index.drop_scenario(db, scenario_id)
     await db.execute(
@@ -1256,19 +1279,24 @@ async def unpublish_public_copy(db: AsyncSession, copy_sid: str) -> None:
 
 
 async def get_row(
-    db: AsyncSession, scenario_id: str
+    db: AsyncSession, scenario_id: str, *, for_share: bool = False,
 ) -> ComposerScenario | None:
     """单行查询(scenario_id 是 string PK)。
 
     全后端唯一实现 — scenarios/_load_row、data_sets/_load_scenario、
     run_dispatcher/_find_scenario_by_id、runs.post_run 的内联查询都
     收敛到这里,避免多份拷贝各自漂移。
-    """
-    res = await db.execute(
-        select(ComposerScenario).where(
-            ComposerScenario.scenario_id == scenario_id
-        )
-    )
+
+    ``for_share``(P2-03 复评):**仅写入 Suite 的存在性检查用** ——
+    FOR SHARE 读锁:并发保存互不阻塞;场景删除的场景行 FOR UPDATE
+    (锁序约定:场景行锁最后拿)与互斥 → 删除进行中时保存阻塞到删除
+    收尾、查到已删 → 404,不再把被删场景存进 modeConfig 留残留引用。
+    只读调用面(60+)不传,行为不变。"""
+    stmt = select(ComposerScenario).where(
+        ComposerScenario.scenario_id == scenario_id)
+    if for_share:
+        stmt = stmt.with_for_update(read=True)
+    res = await db.execute(stmt)
     return res.scalar_one_or_none()
 
 

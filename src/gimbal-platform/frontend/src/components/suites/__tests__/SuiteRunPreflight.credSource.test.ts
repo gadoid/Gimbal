@@ -16,6 +16,9 @@ vi.mock('@/utils/toast', () => ({
 const OUT = {
   ok: true, unitCount: 2, estimatedRuns: 2, runCap: 200, gates: 0,
   items: [], degraded: false,
+  // P1-07(复评):聚合与编排统一口径 —— 预检回包必须带 launch 凭据
+  // 才可发起(回包无 launch = 旧后端,新版前端禁用发起)
+  launch: { inputCredential: 'A.sig', suiteRev: 1 },
 }
 
 beforeEach(() => {
@@ -51,7 +54,7 @@ describe('S8 收口 · suite 预检凭证来源', () => {
     expect(suitesApi.validateSuite).toHaveBeenCalledWith(7, 'project', undefined, undefined, undefined)
     await q('[data-testid="suite-preflight-run"]').trigger('click')
     // 事件自 5-4 起带第二个参数:这次的逐单元临时调整(没做 = 空表)
-    expect(w.emitted('run')?.[0]).toEqual(['project', {}, undefined, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['project', {}, undefined, OUT.launch])
     w.unmount()
   })
 
@@ -60,7 +63,7 @@ describe('S8 收口 · suite 预检凭证来源', () => {
     expect(document.body.querySelector('[data-testid="pf-cred-source"]')).toBeNull()
     expect(suitesApi.validateSuite).toHaveBeenCalledWith(7, undefined, undefined, undefined, undefined)
     await q('[data-testid="suite-preflight-run"]').trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, undefined, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, undefined, OUT.launch])
     w.unmount()
   })
 })
@@ -100,7 +103,7 @@ describe('评审 P1-01 · suite 预检的执行配置贯通', () => {
       7, undefined, undefined, undefined, 9)
     // 开始运行:事件第三个参数 = 显式行 9
     await q('[data-testid="suite-preflight-run"]').trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 9, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 9, OUT.launch])
     w.unmount()
   })
 
@@ -110,7 +113,7 @@ describe('评审 P1-01 · suite 预检的执行配置贯通', () => {
     expect(suitesApi.validateSuite).toHaveBeenCalledWith(
       7, undefined, undefined, undefined, undefined)
     await q('[data-testid="suite-preflight-run"]').trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, undefined, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, undefined, OUT.launch])
     w.unmount()
   })
 
@@ -158,7 +161,7 @@ describe('评审 P1-01 · suite 预检的执行配置贯通', () => {
     expect(suitesApi.validateSuite).toHaveBeenCalledWith(
       7, undefined, undefined, undefined, 9)
     await q('[data-testid="suite-preflight-run"]').trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 9, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 9, OUT.launch])
     w.unmount()
   })
 
@@ -204,7 +207,7 @@ describe('评审 P1-01 · suite 预检的执行配置贯通', () => {
     const btn2 = q('[data-testid="suite-preflight-run"]')
     expect((btn2.element as HTMLButtonElement).disabled).toBe(false)
     await btn2.trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 9, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 9, OUT.launch])
     w.unmount()
   })
 
@@ -250,7 +253,7 @@ describe('评审 P1-01 · suite 预检的执行配置贯通', () => {
     const btn2 = q('[data-testid="suite-preflight-run"]')
     expect((btn2.element as HTMLButtonElement).disabled).toBe(false)
     await btn2.trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 9, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 9, OUT.launch])
     w.unmount()
   })
 
@@ -306,7 +309,7 @@ describe('评审 P1-01 · suite 预检的执行配置贯通', () => {
     const btn2 = q('[data-testid="suite-preflight-run"]')
     expect((btn2.element as HTMLButtonElement).disabled).toBe(false)
     await btn2.trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 4, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 4, OUT.launch])
     w.unmount()
   })
 
@@ -344,7 +347,7 @@ describe('评审 P1-01 · suite 预检的执行配置贯通', () => {
     expect(document.body.querySelector('[data-testid="pf-exec-config"]')).not.toBeNull()
     await q('[data-testid="suite-preflight-run"]').trigger('click')
     // 与列表入口同一套工作配置:带 9,不是 undefined
-    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 9, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 9, OUT.launch])
     w.unmount()
   })
 
@@ -383,7 +386,7 @@ describe('评审 P1-01 · suite 预检的执行配置贯通', () => {
       await flushPromises()
       await q('[data-testid="suite-preflight-run"]').trigger('click')
       expect(w.emitted('run')?.[0], `入口 ${JSON.stringify(props)}`)
-        .toEqual(['personal', {}, 9, undefined])
+        .toEqual(['personal', {}, 9, OUT.launch])
       w.unmount()
       document.body.innerHTML = ''
     }
@@ -435,7 +438,7 @@ describe('评审 P1-01 · suite 预检的执行配置贯通', () => {
     const btn2 = q('[data-testid="suite-preflight-run"]')
     expect((btn2.element as HTMLButtonElement).disabled).toBe(false)
     await btn2.trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 9, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', {}, 9, OUT.launch])
     w.unmount()
   })
 })

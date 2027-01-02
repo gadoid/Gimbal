@@ -46,7 +46,10 @@ from ..schemas.suite import (
     SuiteSummaryOut,
 )
 from ..services import row_caps, run_dispatcher, scenario_store, scheme_store, suite_copy
-from ..services.precheck_input import suite_replay_proof
+from ..services.precheck_input import (
+    suite_agg_proof_digest,
+    suite_replay_proof,
+)
 from ..services.run_semantics import (
     PIN,
     ref_category,
@@ -603,7 +606,10 @@ async def add_members(
     for sid in dict.fromkeys(body.scenarioIds):  # 去重保序
         if sid in existing:
             continue
-        scen = await scenario_store.get_row(db, sid)
+        # P2-03(复评):存在性检查走 FOR SHARE —— 与场景删除的场景行
+        # FOR UPDATE(锁序「场景行最后拿」)互斥,删除进行中时阻塞到
+        # 删除收尾后查到已删 → 404,不再把被删场景存进成员/编排留残留
+        scen = await scenario_store.get_row(db, sid, for_share=True)
         if scen is None:
             await db.rollback()
             raise not_found_404("scenario", sid)
@@ -886,7 +892,9 @@ async def put_composition(
     from ..services.zone import ensure_member_same_zone
 
     for m in body.members:
-        scen = await scenario_store.get_row(db, m.scenarioId)
+        # P2-03(复评):同 add_members —— FOR SHARE 存在性检查,
+        # 场景删除与保存的并发窗口关闭(锁序约定见 scenario_store.delete)
+        scen = await scenario_store.get_row(db, m.scenarioId, for_share=True)
         if scen is None:
             await db.rollback()
             raise not_found_404("scenario", m.scenarioId)
@@ -1464,6 +1472,18 @@ async def _run_orchestration_face(db: DbSession, user: CurrentUser,
         launch_proof=launch_proof)
 
 
+def _suite_launch_is_orch(launch_proof: str) -> bool:
+    """P1-07(复评):凭据「署名」是编排还是聚合 —— 聚合凭据的 graph 恒
+    形如 {"mode": "aggregate", "scope": ...}(validate 签发侧的固定形状);
+    判「聚合署名」更窄、判「编排署名」用补集。无法判读的旧/坏凭据不
+    在这里抛(宁可放行进后面的同源重算比对:聚合分支重算必失配 409,
+    编排分支 _run_orchestration 同源比对必 409 —— 两侧都有兜底)。
+    模式闸只是把「确认的是 A 模式、发起落在 B 模式」提前到分流点,
+    真正的一致性结论永远以重算比对为准。"""
+    from ..services.precheck_input import suite_launch_mode
+    return suite_launch_mode(launch_proof) != "aggregate"
+
+
 def _aggregate_members(members: list[SuiteMember], scope: _SuiteScope | None):
     """聚合试跑按成员 id 选择，预检与实际派发使用同一份成员。"""
     main = [m for m in members if m.role == "main"]
@@ -1664,6 +1684,8 @@ async def run_suite(
       batch_id 下已有执行行 → started 附警告(执行会照常跑,不能
       「显示跳过实际在跑」),没有才 skipped。
     """
+    # P1-07(复评):聚合凭据核验重读成员/方案时 _can_run 的本地导入
+    from ._ownership import can_run_scenario as _can_run
     suite = await _load_suite(db, suite_id)
     await _require_run_async(db, user, suite)
 
@@ -1672,38 +1694,90 @@ async def run_suite(
     # 事后访问属性触发异步懒加载(MissingGreenlet,本仓已文档化)
     suite_id_val = suite.id
     runner_id = user.id
+    suite_rev_val = suite.rev
     members = await _ordered_members(db, suite_id)
     if not members:
         raise HTTPException(status_code=409, detail={
             "code": "suite_empty", "message": "suite 没有成员,无可执行场景"})
 
-    # ── P1-04-R1(复评):凭据适用性检查前移到模式分流之前 ──────────
+    # ── P1-04-R1 / P1-07(复评):凭据适用性检查前移到模式分流之前 ────
     # 修前只在编排模式分支里核验 —— 预检后 Suite 被改成聚合模式时,
     # 携带编排凭据的发起会静默走聚合链(用户确认的是一次编排执行,
     # 实际创建了一批独立聚合任务,评审复现:201 + 2 Execution/2 Job)。
-    # 现在只要带了凭据:①版本闸(expectedRev);②模式闸 —— 凭据是编排
-    # 模式预检签的,suite 已不是那个模式 = 预检结论失效,409 重新预检。
+    # 现在只要带了凭据:①版本闸(expectedRev);②模式闸(双向)——
+    # 凭据所属模式与 suite 当前模式不一致 = 预检结论失效,409 重新预检
+    # (编排凭据↔聚合模式已拦,P1-07 补上「聚合凭据落编排模式」的反向)。
     # 不带凭据 = 旧客户端,不参与(兼容期与单场景 v2 同哲学)。
+    _is_orch_mode = (suite.mode or "aggregate") in ("chain", "fanout", "compose")
     if launch_proof is not None:
-        if expected_rev is not None and suite.rev != expected_rev:
+        if expected_rev is not None and suite_rev_val != expected_rev:
             raise HTTPException(status_code=409, detail={
                 "code": "suite_rev_conflict",
                 "message": "Suite 已被修改(预检凭据的版本已过期),请重新预检",
-                "currentRev": suite.rev})
-        if (suite.mode or "aggregate") not in ("chain", "fanout", "compose"):
+                "currentRev": suite_rev_val})
+        if not _is_orch_mode and not _suite_launch_is_orch(launch_proof):
+            raise HTTPException(status_code=409, detail={
+                "code": "precheck_input_changed",
+                "message": "预检之后运行模式已变化(不再是聚合模式),"
+                           "请重新预检并确认"})
+
+    # ── 模式分流(重构方案):编排模式走一次编排执行,防重同口径 ──
+    if _is_orch_mode:
+        # P1-04:首发预检凭据核验(版本闸已前移;签名比对在
+        # _run_orchestration 内与实际拼装的 graph_spec 现算)。P1-07:
+        # 聚合凭据落编排模式在这里拦(模式闸双向的另一半)。
+        if launch_proof is not None and _suite_launch_is_orch(launch_proof):
+            pass  # 编排凭据 + 编排模式:正常链路,签名比对在 _run_orchestration
+        elif launch_proof is not None:
             raise HTTPException(status_code=409, detail={
                 "code": "precheck_input_changed",
                 "message": "预检之后运行模式已变化(不再是编排模式),"
                            "请重新预检并确认"})
-
-    # ── 模式分流(重构方案):编排模式走一次编排执行,防重同口径 ──
-    if (suite.mode or "aggregate") in ("chain", "fanout", "compose"):
-        # P1-04:首发预检凭据核验(版本闸已前移;签名比对在
-        # _run_orchestration 内与实际拼装的 graph_spec 现算)
         return await _run_orchestration_face(
             db, user, suite, members, body, launch_proof=launch_proof)
 
     members = _aggregate_members(members, body)
+    # ── P1-07(复评):聚合凭据核验 —— 与编排同一机制的重算比对 ──────
+    # 预检把「成员清单 + 各成员默认方案三元组 + 运行范围」签进凭据;
+    # 发起按同一套纯值现算签名比对 —— 预检后新增/删除成员、换默认方案、
+    # 方案修订、试跑范围变化,任一都会失配 → 409 重新预检(评审复现:
+    # 预检 2 成员、发起跑出 3 执行 + 201)。比对通过后消费同一份
+    # members/schemes 进 _aggregate_scen_rows(_combo_padded_scheme 的
+    # 垫底不动 schemeId/revision,签名口径不受影响)。
+    if launch_proof is not None:
+        _fresh_claims: dict[str, dict | None] = {}
+        for m in members:
+            scen = await scenario_store.get_row(db, m.scenario_id)
+            if scen is None:
+                _fresh_claims[m.scenario_id] = None
+                continue
+            if not await _can_run(db, user, scenario_id=m.scenario_id,
+                                  owner_id=scen.owner_id,
+                                  project_id=scen.project_id):
+                _fresh_claims[m.scenario_id] = None
+                continue
+            scheme = await _default_scheme_of(db, m.scenario_id)
+            _fresh_claims[m.scenario_id] = (
+                None if scheme is None else {
+                    "id": str(scheme.get("schemeId")),
+                    "uid": str(scheme.get("schemeUid") or ""),
+                    "rev": int(scheme.get("revision") or 0)})
+        _agg_graph = {
+            "mode": "aggregate",
+            "scope": sorted(
+                (body.only if body else None) or []) or None}
+        _agg_snapshot = {
+            "members": [m.scenario_id for m in members],
+            "schemes": _fresh_claims}
+        if not hmac.compare_digest(
+                suite_agg_proof_digest(launch_proof).encode(), suite_replay_proof(
+                    user_id=runner_id, suite_id=suite_id_val,
+                    revision=suite_rev_val, execution_id=0,
+                    graph=_agg_graph, snapshot=_agg_snapshot,
+                    kind="aggregate").encode()):
+            raise HTTPException(status_code=409, detail={
+                "code": "precheck_input_changed",
+                "message": "预检之后成员清单或方案已变化,请重新预检并确认"})
     _cred_src = body.credentialSource if body else None
     # 按成员 scenarioId 的请求级临时调整(第五步 5-3):键先核(不认识的 422
     # 点名),再拼进各成员的请求
@@ -1909,6 +1983,9 @@ async def validate_suite(
     # 恒 None)
     resolved: list[dict] | None = None
     _ctxs: list | None = None
+    # P1-07(复评):聚合分支的凭据快照同提升到函数面(签发块用;编排
+    # 分支恒空 dict)
+    _agg_scheme_claims: dict[str, dict | None] = {}
     if replay_id is not None:
         replay = {
             "executionId": replay_id, "only": control["only"], "suiteRev": suite.rev,
@@ -1956,6 +2033,7 @@ async def validate_suite(
                 items.append(_vitem("warn", "scenario_not_found",
                                     f"成员「{_name_of(m.scenario_id, None)}」场景已删除,发起时跳过",
                                     units=[m.scenario_id]))
+                _agg_scheme_claims[m.scenario_id] = None
                 continue
             if not await _can_run(db, user, scenario_id=m.scenario_id,
                                   owner_id=scen.owner_id,
@@ -1963,8 +2041,14 @@ async def validate_suite(
                 items.append(_vitem("warn", "not_runnable",
                                     f"成员「{_name_of(m.scenario_id, scen)}」不可运行,发起时跳过",
                                     units=[m.scenario_id]))
+                _agg_scheme_claims[m.scenario_id] = None
                 continue
             scheme = await _default_scheme_of(db, m.scenario_id)
+            _agg_scheme_claims[m.scenario_id] = (
+                None if scheme is None else {
+                    "id": str(scheme.get("schemeId")),
+                    "uid": str(scheme.get("schemeUid") or ""),
+                    "rev": int(scheme.get("revision") or 0)})
             if scheme is None:
                 if (sh := await _shadowed_item(
                         user.id, scen, _name_of(m.scenario_id, scen))):
@@ -2286,47 +2370,68 @@ async def validate_suite(
                 user_id=user.id, suite_id=suite.id, revision=suite.rev,
                 execution_id=replay_id, graph=graph_spec, snapshot=replay_snapshot)
     # P1-04(第八轮评审):首次执行同款签发 —— 预检通过(非降级、无 error)
-    # 且模式为编排(与 _run_orchestration 同一条发起链)时,把「这一次预检
-    # 实际核对的输入」(graph_spec + 逐单元冻结快照)签成 inputCredential
-    # 交回;发起原样带回(X-Suite-Precheck),派发前与实际拼装/冻结结果
-    # 现算比对 —— 预检到发起之间编排改了、配置换了,在这里 409
-    # (precheck_input_changed),不再「预检通过、发起跑成另一份」。
-    # replay_id=None = 首发;机制与重跑凭据完全同源(用户裁决:复用)。
+    # 时,把「这一次预检实际核对的输入」签成 inputCredential 交回;发起
+    # 原样带回(X-Suite-Precheck),派发前与实际拼装/冻结结果现算比对
+    # —— 预检到发起之间编排改了、配置换了、(P1-07)聚合成员/方案变了,
+    # 都在这里 409(precheck_input_changed),不再「预检通过、发起跑成
+    # 另一份」。机制与重跑凭据完全同源(用户裁决:复用)。
+    # P1-07(复评):签发从编排专属扩到聚合 —— 两模式共用同一签发块,
+    # 差异只在载荷:编排=graph_spec+逐单元冻结快照;聚合=成员清单+
+    # 各成员默认方案三元组(预检循环按 _default_scheme_of 物化的
+    # _agg_scheme_claims)+运行范围(scope.only)。聚合无冻结步骤,
+    # 快照物化在预检循环里已完成,这里无 IO。
     # P1-04-R2(复评):冻结失败/解析产物缺失 → **预检明确失败**(
     # launch_credential_missing,禁止提交)—— 修前只记日志继续放行,
     # 一致性机制自身故障时反而失去这层保护(评审复现:ok=true、
     # degraded=false、无 launch,带凭据的前端掉进兼容路径照常发起)。
     launch_credential: str | None = None
-    if (replay is None and replay_id is None and mode in ("chain", "fanout", "compose")
+    _orch_modes = ("chain", "fanout", "compose")
+    if (replay is None and replay_id is None
+            and (mode in _orch_modes or mode == "aggregate")
             and not degraded and not any(i["level"] == "error" for i in items)):
-        _launch_snapshot = None
-        if replay_snapshot is not None:
-            _launch_snapshot = replay_snapshot
-        elif _ctxs is not None and resolved is not None:
-            # 首发的快照与重跑同一来源:resolve_unit_contexts 走到了才冻结
-            try:
-                _, _, _launch_snapshot = await _gc.freeze_checked_units(
-                    db, graph_spec, user.id, resolved, _ctxs,
-                    cred_project_id=cred_project_id)
-            except Exception as e:  # noqa: BLE001 — 冻结失败=预检失败
-                logger.exception(
-                    "suite validate: 首发凭据快照冻结失败(预检判失败,禁止提交)")
-                items.append(_vitem(
-                    "error", "launch_credential_missing",
-                    f"预检凭据快照冻结失败,无法为本次编排执行签发一致性凭据;"
-                    f"请重试预检({e})"))
-        if _launch_snapshot is None:
-            # 解析产物缺失(没走到 resolve_unit_contexts)同款失败 ——
-            # 编排模式下没有凭据就不许通过
-            if not any(i["code"] == "launch_credential_missing" for i in items):
-                items.append(_vitem(
-                    "error", "launch_credential_missing",
-                    "无法为本次编排执行签发一致性凭据(解析产物缺失),"
-                    "请重试预检"))
+        if mode in _orch_modes:
+            _launch_snapshot = None
+            if replay_snapshot is not None:
+                _launch_snapshot = replay_snapshot
+            elif _ctxs is not None and resolved is not None:
+                # 首发的快照与重跑同一来源:resolve_unit_contexts 走到了才冻结
+                try:
+                    _, _, _launch_snapshot = await _gc.freeze_checked_units(
+                        db, graph_spec, user.id, resolved, _ctxs,
+                        cred_project_id=cred_project_id)
+                except Exception as e:  # noqa: BLE001 — 冻结失败=预检失败
+                    logger.exception(
+                        "suite validate: 首发凭据快照冻结失败(预检判失败,禁止提交)")
+                    items.append(_vitem(
+                        "error", "launch_credential_missing",
+                        f"预检凭据快照冻结失败,无法为本次编排执行签发一致性凭据;"
+                        f"请重试预检({e})"))
+            if _launch_snapshot is None:
+                # 解析产物缺失(没走到 resolve_unit_contexts)同款失败 ——
+                # 编排模式下没有凭据就不许通过
+                if not any(i["code"] == "launch_credential_missing" for i in items):
+                    items.append(_vitem(
+                        "error", "launch_credential_missing",
+                        "无法为本次编排执行签发一致性凭据(解析产物缺失),"
+                        "请重试预检"))
+            else:
+                launch_credential = suite_replay_proof(
+                    user_id=user.id, suite_id=suite.id, revision=suite.rev,
+                    execution_id=0, graph=graph_spec, snapshot=_launch_snapshot)
         else:
+            # 聚合:纯值快照(成员清单 + 方案三元组 + 运行范围)。None 成员
+            # (场景已删/不可运行/无方案)照实进快照 —— 发起侧按同一口径
+            # 重算比对,成员变化即失配,不靠这里过滤。
+            _agg_graph = {
+                "mode": "aggregate",
+                "scope": sorted(control.get("only") or []) or None}
+            _agg_snapshot = {
+                "members": [m.scenario_id for m in members],
+                "schemes": _agg_scheme_claims}
             launch_credential = suite_replay_proof(
                 user_id=user.id, suite_id=suite.id, revision=suite.rev,
-                execution_id=0, graph=graph_spec, snapshot=_launch_snapshot)
+                execution_id=0, graph=_agg_graph, snapshot=_agg_snapshot,
+                kind="aggregate")
     ok = not any(i["level"] == "error" for i in items)
     if ok and not any(i["level"] == "warn" for i in items):
         items.append(_vitem(

@@ -79,3 +79,45 @@ describe('SuiteRunPreflight — 首发预检凭据随 run 事件(P1-04)', () => 
     w.unmount()
   })
 })
+
+it('review: 编排缺少凭据时禁用且不发事件', async () => {
+  setActivePinia(createPinia())
+  vi.mocked(suitesApi.validateSuite).mockResolvedValue(baseOut() as suitesApi.ValidateOut)
+  const w = await mountOpen()
+  try {
+    const btn = q('[data-testid="suite-preflight-run"]')
+    expect(btn.attributes('disabled')).toBeDefined()
+    await btn.trigger('click')
+    expect(w.emitted('run')).toBeUndefined()
+  } finally { w.unmount() }
+})
+
+it('review: 聚合模式预检通过后能提交(P1-07:聚合也必须带 launch 凭据)', async () => {
+  setActivePinia(createPinia())
+  // P1-07 统一口径:聚合模式的预检回包同样签发 launch.inputCredential
+  // (后端 validate 聚合分支);无凭据的聚合回包与编排同守 —— 禁止提交。
+  const launch = { inputCredential: 'A.sig-agg', suiteRev: 7 }
+  vi.mocked(suitesApi.validateSuite).mockResolvedValue(
+    baseOut({ mode: 'aggregate', launch }) as suitesApi.ValidateOut)
+  const w = await mountOpen()
+  try {
+    const btn = q('[data-testid="suite-preflight-run"]')
+    expect(btn.attributes('disabled')).toBeUndefined()
+    await btn.trigger('click')
+    const ev = w.emitted('run')?.[0]
+    expect(ev?.[3]).toEqual(launch)
+  } finally { w.unmount() }
+})
+
+it('review: 聚合模式缺凭据(旧后端形状)同样禁用', async () => {
+  setActivePinia(createPinia())
+  vi.mocked(suitesApi.validateSuite).mockResolvedValue(
+    baseOut({ mode: 'aggregate' }) as suitesApi.ValidateOut)
+  const w = await mountOpen()
+  try {
+    const btn = q('[data-testid="suite-preflight-run"]')
+    expect(btn.attributes('disabled')).toBeDefined()
+    await btn.trigger('click')
+    expect(w.emitted('run')).toBeUndefined()
+  } finally { w.unmount() }
+})
