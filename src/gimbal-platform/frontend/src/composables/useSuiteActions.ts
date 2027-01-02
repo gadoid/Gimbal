@@ -67,6 +67,16 @@ export function useSuiteActions(opts: {
       }, hooks.precheck)
       preflightOpen.value = false
       if ('started' in r) {
+        // P2-02(复评四轮):started 为空(全部成员跳过)不是成功 ——
+        // 修前照样弹「批次已发起:0 个执行」并跳空批次;改为明确报失败、
+        // 留在弹窗重新预检
+        if (!r.started.length) {
+          const first = r.skipped[0]
+          toast.error(`全部成员被跳过,未创建任何执行${
+            first ? `(${first.reason || '原因见批次'})` : ''};请修正后重新预检`)
+          preflightOpen.value = true
+          return
+        }
         if (r.skipped.length) toast.error(`${r.skipped.length} 个成员被跳过(原因见批次)`)
         toast.success(`批次已发起:${r.started.length} 个执行`)
         void router.push(executionsBatchUrl(r.batchId))

@@ -11712,3 +11712,19 @@ P05 的第二刀:项目执行配置的深度编辑不另做一份 —— 个人�
 **P2-02(历史)。** 聚合预检在成员循环后判:``member_sources`` 非空且全部 ``configError`` → error 条目 ``exec_config_all_invalid``、ok=false、不签发凭据(修前 ok=true)。部分成员可跑保持旧口径(逐成员跳过)。
 
 **验证。** 复评补丁 8 例原样入库,stash 修复后取红(后端 6 败 1 过、前端 1 败)再转绿。定向回归:后端 suites 全家 + exec_config 全家 **176 过**;前端 9 文件 **170 过**。门槛:契约三道全绿(行号坐标重生)+ 迁移漂移门差异 0 + ruff **2776/2776 持平**(复评测试文件 SIM102 已修)+ vue-tsc 0 / eslint 0;后端全量(一次性库 ``gimbal_dep_1798878735``,建→跑→删)**4963 过 + 2 跳过 / 0 败**(上轮 4952,本批 +11 = 复评 7 例);前端全量 **326 文件 4019 过 + 3 跳过**(上轮 4018,本批 +1 = 复评前端用例),一次性库已删。回滚:纯代码批零迁移,``git checkout 271f1a36``。
+
+## 3.222 四轮复评收口:P1-07a/b 两项发布阻塞 + 三项 P2(2027-01-02;评审版本 9f294a92)
+
+四轮复评(对 ``9f294a92``):P1-08(自动保存)验收通过;聚合执行仍有两项 P1 —— P1-07a **前端真实组合被误拒**(预检省略凭证来源、发起显式 personal:后端把 None 与 personal 当不同输入 → 409)、P1-07b **同一配置改内容后旧凭据仍有效**(凭据只绑配置 ID 不绑版本 → 201 按新内容跑);另有 P2 三项(P2-03 复查补锁与第二笔保存互等死锁、P2-01 删除扫引用不锁行与首次引用并发残留、P2-02 全部成员缺服务地址仍 201 + 0 任务)。全部修复,复评 8 例(后端 ``test_review_9f29.py``)先红(6 败 2 过)后绿:
+
+**P1-07a(发布阻塞①)。** ``_agg_launch_graph`` 的 ``cred_src`` 缺省归一为 ``personal``(签发/核验共用同一函数,两侧字节一致;personal 与 project 之间的差异保留)—— 修前 None 与 personal 不等,前端「预检省略、发起显式」的正常组合 409。红证据:web-full / web-only 两变体修前 409 零执行;修后 201 + 2/1 个任务(explicit-personal 对照不变)。
+
+**P1-07b(发布阻塞②)。** 凭据按成员绑定**生效执行配置的 (id, revision)**:新增 ``_resolve_member_config_pair``(与派发同一解析入口 ``exec_config.load_choice``:显式 > 项目默认),预检循环与发起重算同调;claims 值加 ``cfg / cfgRev`` —— 同一配置行 PATCH 改业务参数(revision 推进)后,旧凭据重算必失配 409。红证据:配置改前凭据 + 改后发起,修前 201 + 2 执行按新内容跑;修后 409 零入队、两次预检的凭据不同。
+
+**P2-03(锁序环 → savepoint 重试)。** 复查发现新引用时修前的补锁(持场景行 FOR UPDATE 回头锁 Suite)与「第二笔保存持 Suite 锁等场景 FOR SHARE」互等 → PG DeadlockDetected(评审实测三请求交错)。改:**发现新引用即回滚到 savepoint、按统一锁序(Suite → 场景)从头重试**(有限 4 次,超限抛);回滚只释放本轮锁、不碰外层事务 —— 整事务 rollback 会把调用方(scenarios 路由)已加载的行过期,后续权限路径触发异步懒加载抛 MissingGreenlet(修中实测)。
+
+**P2-01(删除与首次引用并发)。** 删除侧:``delete_exec_config_core`` 在引用扫描前把配置行升级 **FOR UPDATE 行锁**(扫描收进锁内);保存侧:``put_composition`` 对 ``units`` 引用到的配置行 **FOR SHARE** + 不存在 → 404(悬空引用不落库)。两侧互斥:删除在途时保存阻塞到删除收尾;保存先持 SHARE 时删除的 UPDATE 等它提交后重扫到新引用 → 409。红证据:修前保存 200、删除 204、预检 ``exec_config_not_found``;修后终态可预检。
+
+**P2-02(全成员不可跑 → 预检判败)。** 聚合预检在 memberSources 每成员记 ``blocked``(与派发阻断规则同源:``blocking_reasons`` + configError,含 address_missing);**全部 blocked** → error 条目 ``members_all_unrunnable``、ok=false、不签发(部分可跑保持旧口径逐成员跳过)。前端 ``useSuiteActions``:started 为空时不再弹「批次已发起:0 个执行」跳空批次,改报失败留弹窗。红证据:两成员缺服务地址,修前 201 + 0 任务;修后预检即失败(单成员可跑的对照用例保持 201 + 1 + skipped 明细)。
+
+**验证。** 复评 8 例原样入库(stash 修复取红 6 败 2 过后转绿)。定向回归:后端 suites + exec_config 全家 23 文件 **209 过**;前端 12 文件 **168 过**。门槛:契约三道全绿(行号坐标重生)+ 迁移漂移门差异 0 + ruff **2776/2776 持平**(复评测试文件 I001 已修)+ vue-tsc 0 / eslint 0;后端全量(一次性库 ``gimbal_dep_1798881068``,建→跑→删)**4969 过 + 2 跳过 / 2 败**:其一 ``test_review_fixes_compat_strip`` 的单元配置用例(夹具用虚构配置 id,随 P2-01 写入面收紧改真实行后过);其二 ``test_execution_context_snapshot::test_config_edited_between_load_and_freeze`` **时序敏感、非本批代码路径**(execution_context 快照,本批未触碰;单跑 3 次全过、仅满负载并行时抖动)—— 复跑该文件 30 全过。前端全量 **326 文件 4019 过 + 3 跳过**。回滚:纯代码批零迁移,``git checkout 9f294a92``。

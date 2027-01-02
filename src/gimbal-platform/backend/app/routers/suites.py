@@ -926,6 +926,26 @@ async def put_composition(
             row.role = m.role
             row.sort = idx
 
+    # P2-01(复评四轮):单元引用到的执行配置行 FOR SHARE —— 与删除的
+    # FOR UPDATE(删除前把引用扫描收进锁内)互斥:删除在途时保存阻塞,
+    # 删除提交后这里查到 404,引用落不进 mode_config;反向保存先持
+    # SHARE、删除的 UPDATE 等它提交后重扫到新引用 → 409。行不存在 =
+    # 并发删除已提交,按 404 拒(不再把悬空引用写进 units)。
+    _cfg_ids = sorted({
+        u.get("execConfigId") for u in
+        (body.modeConfig or {}).get("units", {}).values()
+        if isinstance(u, dict) and isinstance(u.get("execConfigId"), int)})
+    if _cfg_ids:
+        from ..models.exec_config import ExecConfig as _ExecConfig
+        _hit = set((await db.execute(
+            select(_ExecConfig.id).where(
+                _ExecConfig.id.in_(_cfg_ids)).with_for_update(read=True)
+        )).scalars().all())
+        if _hit != set(_cfg_ids):
+            await db.rollback()
+            missing = sorted(set(_cfg_ids) - _hit)
+            raise not_found_404("exec_config", str(missing[0]))
+
     suite.mode = body.mode
     cfg = dict(body.modeConfig or {})
     if _is_draft(suite):
@@ -1480,15 +1500,37 @@ def _agg_launch_graph(scope: list[str] | None, *, exec_config_id: int | None,
     (execConfigId)+ 凭证来源 + 逐成员临时调整**(评审实测:修前只绑
     成员/方案/范围,用配置 1 的凭据提交配置 2 → 201 且按配置 2 跑)。
     overrides 用 ``_member_overrides`` 的产物(纯 dict、键已核),两侧
-    同一函数产出;None 与空 dict 在签名上不同,统一 None 化。"""
+    同一函数产出;None 与空 dict 在签名上不同,统一 None 化。
+    P1-07a(复评四轮):``cred_src`` 缺省(None)与显式 ``personal``
+    在后端语义里是同一个个人池,但前端「预检省略、发起显式 personal」
+    的真实组合下两侧字节不等 → 409 误拒。签发/核验共用本函数,**缺省
+    统一归一为 personal**(personal 与 project 之间的差异保留)。"""
     _norm = {k: v for k, v in (overrides or {}).items()} or None
     return {
         "mode": "aggregate",
         "scope": sorted(scope or []) or None,
         "execConfigId": exec_config_id,
-        "credSrc": cred_src,
+        "credSrc": cred_src or "personal",
         "overrides": _norm,
     }
+
+
+async def _resolve_member_config_pair(
+    db: DbSession, user_id: int, project_id: int | None,
+    exec_config_id: int | None) -> tuple[int, int] | None:
+    """聚合成员的**生效执行配置** (id, revision)(P1-07b 复评四轮)——
+    与派发同一解析入口(exec_config.load_choice:显式请求 > 项目默认行;
+    批 2 起方案固定不复存在)。预检与发起同调本函数,凭据绑定这一对:
+    同一配置行改内容(revision 推进)后旧凭据重算必失配 → 409。"""
+    from ..services.exec_config import load_choice
+    try:
+        choice = await load_choice(db, user_id, project_id, exec_config_id)
+    except Exception:  # noqa: BLE001 — 解析失败按 None 记(该成员的
+        # configError/scheme_invalid 会以既有口径报,不在这里拦预检)
+        return None
+    if choice is None:
+        return None
+    return int(choice.config_id), int(choice.revision)
 
 
 def _suite_launch_is_orch(launch_proof: str) -> bool:
@@ -1781,11 +1823,17 @@ async def run_suite(
                 _fresh_claims[m.scenario_id] = None
                 continue
             scheme = await _default_scheme_of(db, m.scenario_id)
+            # P1-07b:生效执行配置 (id, revision) 同源重算(与预检同函数)
+            _cfg = await _resolve_member_config_pair(
+                db, runner_id, scen.project_id,
+                body.execConfigId if body else None)
             _fresh_claims[m.scenario_id] = (
                 None if scheme is None else {
                     "id": str(scheme.get("schemeId")),
                     "uid": str(scheme.get("schemeUid") or ""),
-                    "rev": int(scheme.get("revision") or 0)})
+                    "rev": int(scheme.get("revision") or 0),
+                    "cfg": None if _cfg is None else str(_cfg[0]),
+                    "cfgRev": None if _cfg is None else int(_cfg[1])})
         _cred_src = body.credentialSource if body else None
         _over = _member_overrides(
             members, body.participantOverrides if body else None)
@@ -2072,11 +2120,19 @@ async def validate_suite(
                 _agg_scheme_claims[m.scenario_id] = None
                 continue
             scheme = await _default_scheme_of(db, m.scenario_id)
+            # P1-07b(复评四轮):各成员**生效执行配置**的 (id, revision) 进
+            # 凭据 —— 修前只绑请求里的配置 ID,同一行改内容(revision 推进)
+            # 旧凭据照用、按新内容跑。解析与派发同一入口(exec_config.
+            # load_choice:显式 > 项目默认),发起侧同源重算比对。
+            _cfg = await _resolve_member_config_pair(
+                db, user.id, scen.project_id, _req_exec_cfg)
             _agg_scheme_claims[m.scenario_id] = (
                 None if scheme is None else {
                     "id": str(scheme.get("schemeId")),
                     "uid": str(scheme.get("schemeUid") or ""),
-                    "rev": int(scheme.get("revision") or 0)})
+                    "rev": int(scheme.get("revision") or 0),
+                    "cfg": None if _cfg is None else str(_cfg[0]),
+                    "cfgRev": None if _cfg is None else int(_cfg[1])})
             if scheme is None:
                 if (sh := await _shadowed_item(
                         user.id, scen, _name_of(m.scenario_id, scen))):
@@ -2127,6 +2183,13 @@ async def validate_suite(
                     "warn", "unbound_services",
                     f"「{_name_of(m.scenario_id, scen)}」服务未落点:{pc.unbound_services}(部署地址补齐后可发起)",
                     units=[m.scenario_id]))
+            # P2-02(复评四轮):派发口径的可跑判定(与 dispatch_run 的阻断
+            # 规则同源,blocking_reasons 即 _precheck_one 定 scheme_valid
+            # 的那一套):configError / scheme_invalid / address_missing /
+            # unbound_services 等任一成立 = 该成员发起时必 skipped。
+            member_sources[-1]["blocked"] = bool(
+                pc.exec_config_error
+                or blocking_reasons(pc, project_pool=cred_project_id is not None))
             try:
                 fd, inj, _se, _sd = await run_dispatcher.compute_run_fanout(
                     db, scen.scenario_id, scen.payload,
@@ -2135,17 +2198,19 @@ async def validate_suite(
             except Exception as e:  # noqa: BLE001 — 总量估算失败不拦预检
                 logger.warning("suites: 预检 fanout 总量估算失败,按 1 保守计:{}", e)
                 est += 1
-        # P2-02(复评历史项):全部成员的生效执行配置都失效时预检必须判
-        # 失败(ok=false、不签发凭据)—— 修前 configError 只进
-        # memberSources 明细,ok 仍 true,「预检通过、发起全部 skipped」
-        # 的契约失信(评审实测:两成员 configError=true → ok=true)。
-        # 有任一成员可执行 = 部分可跑,保持旧口径(逐成员跳过)。
+        # P2-02(复评历史项 + 四轮扩展):**全部成员按派发口径都不可跑**时
+        # 预检必须判失败(ok=false、不签发凭据)—— 修前 configError /
+        # scheme_invalid / unbound_services 只进 memberSources 明细与
+        # warn 条目,ok 仍 true,「预检通过、发起 201 全 skipped、0 任务」
+        # 的契约失信(评审实测:两成员 configError=true → ok=true;两成员
+        # 缺服务地址 → 201 + 0 任务)。有任一成员可执行 = 部分可跑,保持
+        # 旧口径(逐成员跳过、明细保留)。
         if member_sources and all(
-                m["configError"] for m in member_sources):
+                m.get("blocked") for m in member_sources):
             items.append(_vitem(
-                "error", "exec_config_all_invalid",
-                "所有成员的生效执行配置均不可用,无法发起;"
-                "请修正执行配置后重新预检"))
+                "error", "members_all_unrunnable",
+                "所有成员按派发口径均不可执行(配置失效 / 方案不可跑 / "
+                "服务未落点),无法发起;请按逐成员明细修正后重新预检"))
     else:
         # ── 编排:逐单元可运行 + 物化 + 执行器编译 ─────────────────
         from ..services import graph_dispatch as gd

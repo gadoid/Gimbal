@@ -524,23 +524,31 @@ async def test_compose_unit_level_exec_config_flows(
     r = await client.post("/api/suites", headers=owner,
                           json={"name": "单元配置集", "description": ""})
     sid = r.json()["suiteId"]
-    # 保存:auth 单元显式 1、order 显式 2(请求级与单元级的关系由并进
-    # 逻辑表达:显式的单元不动,未显式的吃请求级)
+    # 两行真实配置(P2-01 复评四轮起保存面对 units 引用的配置行做
+    # 存在性检查,虚构 id 会 404;修前用字面量 1/2,写入面不校验)
+    cfgs = []
+    for name in ("单元配置甲", "单元配置乙"):
+        r = await client.post("/api/exec-configs", headers=owner,
+                              json={"name": name})
+        assert r.status_code in (200, 201), r.text
+        cfgs.append(r.json()["id"])
+    # 保存:auth 单元显式 cfgs[0]、order 显式 cfgs[1](请求级与单元级的
+    # 关系由并进逻辑表达:显式的单元不动,未显式的吃请求级)
     r = await client.put(f"/api/suites/{sid}/composition", headers=owner, json={
         "rev": 0, "mode": "compose",
         "members": [{"scenarioId": "sc-pr-uc-a"},
                     {"scenarioId": "sc-pr-uc-b"}],
         "modeConfig": {"units": {
-            "sc-pr-uc-a": {"ref": "auth", "execConfigId": 1},
-            "sc-pr-uc-b": {"ref": "order", "execConfigId": 2,
+            "sc-pr-uc-a": {"ref": "auth", "execConfigId": cfgs[0]},
+            "sc-pr-uc-b": {"ref": "order", "execConfigId": cfgs[1],
                            "needs": ["sc-pr-uc-a"]}}}})
     assert r.status_code == 200, r.text
 
     # 保存后读面带得回(写入面没把这个键拒掉)
     detail = r.json()
     units = (detail["modeConfig"] or {}).get("units") or {}
-    assert units["sc-pr-uc-a"]["execConfigId"] == 1, units
-    assert units["sc-pr-uc-b"]["execConfigId"] == 2, units
+    assert units["sc-pr-uc-a"]["execConfigId"] == cfgs[0], units
+    assert units["sc-pr-uc-b"]["execConfigId"] == cfgs[1], units
 
     # 装配:graph_spec 的单元带同一个值(修前静默丢弃 → 预检/首发
     # 回落请求级或默认链,保存的语义变了)
@@ -552,8 +560,8 @@ async def test_compose_unit_level_exec_config_flows(
         members = await suites_router._ordered_members(s, sid)
         gs = _build_graph_spec(suite, members)
     by_ref = {u["ref"]: u for u in gs["units"]}
-    assert by_ref["auth"]["execConfigId"] == 1, gs
-    assert by_ref["order"]["execConfigId"] == 2, gs
+    assert by_ref["auth"]["execConfigId"] == cfgs[0], gs
+    assert by_ref["order"]["execConfigId"] == cfgs[1], gs
 
     # 请求级并进:未显式选定的单元吃请求级,显式的不动(单元级优先)
     gs2 = _build_graph_spec(suite, members)
@@ -562,8 +570,8 @@ async def test_compose_unit_level_exec_config_flows(
         if u["execConfigId"] is None:
             u["execConfigId"] = 99
     by_ref2 = {u["ref"]: u for u in gs2["units"]}
-    assert by_ref2["auth"]["execConfigId"] == 1
-    assert by_ref2["order"]["execConfigId"] == 2
+    assert by_ref2["auth"]["execConfigId"] == cfgs[0]
+    assert by_ref2["order"]["execConfigId"] == cfgs[1]
 
 
 async def test_compose_rejects_bad_unit_exec_config(

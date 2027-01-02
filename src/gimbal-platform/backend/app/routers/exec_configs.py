@@ -776,6 +776,14 @@ async def delete_exec_config_core(
     """删除核心(``allow_project`` 仅项目路由薄委托传 True)。"""
     row = await _access_write(db, config_id, user,
                                allow_project=allow_project)
+    # P2-01(复评四轮):删除前把配置行升级为 FOR UPDATE 行锁 —— 与
+    # Suite 保存的引用检查(put_composition 对 units 里引用到的配置行
+    # FOR SHARE)互斥:删除检查引用期间并发保存要么先拿到 SHARE、删除
+    # 等它提交后重查到新引用 → 409;要么删除先持锁、保存阻塞到删除
+    # 提交后查到行已删 → 404。修前「扫引用(不锁)→ 删」的窗口里新
+    # 引用能落库(评审实测:保存 200、删除 204、预检 exec_config_not_found)。
+    row = await db.get(
+        type(row), config_id, with_for_update=True, populate_existing=True)
     # 0072(计划切片 2):被订阅绑定的行不可删 —— 先重绑或退订;
     # FK NO ACTION 在库层兜底(API 面 409 提示处置),未绑定行照删。
     from ..services.exec_config import bound_subscription_count
@@ -795,9 +803,11 @@ async def delete_exec_config_core(
             detail={"code": "exec_config_in_use",
                     "message": "该执行配置已被运行方案固定:请先在这些方案的"
                                "设置里取消固定或改固定其他配置,再删除本行"})
-    # P2-01(复评历史项):被 Suite 编排单元引用的行不可删 —— JSON 内
-    # 引用无 FK 兜底,删了单元直接预检报 exec_config_not_found(评审
-    # 实测:删除 204、随后预检失败)。先在编排里改选其他配置再删。
+    # P2-01(复评历史项 + 四轮锁收口):被 Suite 编排单元引用的行不可删 ——
+    # JSON 内引用无 FK 兜底,删了单元直接预检报 exec_config_not_found
+    # (评审实测:删除 204、随后预检失败)。行锁内重扫(见上),并发保存
+    # 的新引用要么被这次扫到(409)、要么等删除提交后 404。先在编排里
+    # 改选其他配置再删。
     from ..services.exec_config import suite_unit_reference_count
     if await suite_unit_reference_count(db, config_id) > 0:
         raise HTTPException(

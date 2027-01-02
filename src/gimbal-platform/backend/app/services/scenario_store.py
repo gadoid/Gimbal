@@ -570,21 +570,21 @@ async def delete(db: AsyncSession, scenario_id: str,
     的存在性检查同步改为 FOR SHARE:并发保存互不阻塞,删除的场景
     FOR UPDATE 与之互斥 → 保存阻塞到删除收尾、查到已删 → 404。两侧
     都遵守「场景行锁最后拿」,无 AB-BA。
+
+    P2-03(复评四轮,锁序环):拿场景行锁后复查引用集合发现新引用时,
+    修前的补锁(持场景锁回头锁 Suite)与「第二笔保存持 Suite 锁等
+    场景 FOR SHARE」成环 → PG DeadlockDetected(评审实测三请求交错)。
+    现在**发现新引用即回滚整个事务、按统一锁序从头重试**(有限次数,
+    超限抛 409):回滚释放场景锁后,等着的保存拿 FOR SHARE → 提交,
+    重试一轮读到的就是包含新引用的完整清单,锁内清理覆盖之。
     """
-    # 裸读(仅存在性;不加锁,60+ 只读调用面的 get_row 不动)
-    row = await _get_row(db, scenario_id)
-    # 重构方案约束 6(单点):场景删除 → 所有含它的 suite 清理编排配置
-    # 引用并推进 rev,写在此处而非各调用方。成员行随后删除/级联。
-    # P1-02-R1(复评):这些 Suite 的读取改为**行锁 + 按稳定顺序** ——
-    # 修前普通 SELECT 读到旧 mode_config,与并发的整体保存(put_composition
-    # 已持 FOR UPDATE)交错时,删除提交把刚保存的编排覆盖回清理后的旧值
-    # (评审复现:保存 200、删除 204,最终 rev 少 1、新 ref 被盖回)。按
-    # id 排序锁定避免与其它多 Suite 写路径互锁;锁内读到的就是最新编排。
     from sqlalchemy import select as _select
 
     from ..models.suite import Suite
     from ..models.suite import SuiteMember as _SuiteMember
     from .suite_copy import scrub_config_references
+
+    _DELETE_RETRIES = 4
 
     async def _scrub_suites() -> list[int]:
         """锁住全部引用 Suite 并清理(返回清理过的 suite id 清单)。"""
@@ -603,39 +603,53 @@ async def delete(db: AsyncSession, scenario_id: str,
             _s.rev += 1
         return _ids
 
-    _scrubbed_ids = await _scrub_suites()
-    # P2-03:场景行 FOR UPDATE 最后拿 —— 之后任何写入侧的存在性检查
-    # (FOR SHARE)都会阻塞到本事务收尾。行已不在(并发删除抢先)→
-    # KeyError(调用方转 404)。
-    _row = (await db.execute(
-        _select(ComposerScenario).where(
-            ComposerScenario.scenario_id == scenario_id)
-        .with_for_update())).scalar_one_or_none()
-    if _row is None:
-        await db.rollback()
-        raise KeyError(f"scenario_not_found: {scenario_id}")
-    row = _row
-    # P2-03(复评三轮,反向竞态):拿场景行锁后**复查引用集合** ——
-    # 「删除读清单 → 保存持 Suite 锁/成员未提交 → 删除等场景锁 → 保存
-    # 提交(新引用落库)→ 删除继续按旧清单清理」会把刚保存的引用漏掉
-    # (评审复现:保存 200、删除 204,units/needs 残留、重存 422)。
-    # 此刻场景行锁在我们手里,写入侧的存在性检查(FOR SHARE)已不可能
-    # 通过 → 引用集合不可能再变,复查到新引用 = 上面清单读旧了。
-    # 处置:对新出现的 suite 补一轮锁清理(我们持场景行锁,这些行的
-    # 写入者已提交,不存在反向等待 → 无死锁)。
-    _fresh_ids = (await db.execute(
-        _select(_SuiteMember.suite_id).where(
-            _SuiteMember.scenario_id == scenario_id)
-        .order_by(_SuiteMember.suite_id))).scalars().all()
-    _new_ids = [i for i in _fresh_ids if i not in set(_scrubbed_ids)]
-    if _new_ids:
-        _suites = (await db.execute(
-            _select(Suite).where(Suite.id.in_(_new_ids))
-            .order_by(Suite.id).with_for_update())).scalars().all()
-        for _s in _suites:
-            _s.mode_config = scrub_config_references(
-                dict(_s.mode_config or {}), {scenario_id})
-            _s.rev += 1
+    for _attempt in range(_DELETE_RETRIES):
+        # 每一轮用 SAVEPOINT 包住:发现新引用只回滚到 savepoint(释放本轮
+        # 拿的 Suite 锁与场景行锁),**不碰外层事务** —— 调用方(scenarios
+        # 路由)已加载的行与权限判定不失效(整事务 rollback 会把它们过期,
+        # 后续同步路径触发异步懒加载抛 MissingGreenlet,本仓文档化)。
+        _sp = await db.begin_nested()
+        # 裸读(仅存在性;不加锁,60+ 只读调用面的 get_row 不动)
+        row = await _get_row(db, scenario_id)
+        # 重构方案约束 6(单点):场景删除 → 所有含它的 suite 清理编排配置
+        # 引用并推进 rev,写在此处而非各调用方。成员行随后删除/级联。
+        # P1-02-R1(复评):这些 Suite 的读取为**行锁 + 按稳定顺序** ——
+        # 修前普通 SELECT 读到旧 mode_config,与并发的整体保存(put_composition
+        # 已持 FOR UPDATE)交错时,删除提交把刚保存的编排覆盖回清理后的旧值
+        # (评审复现:保存 200、删除 204,最终 rev 少 1、新 ref 被盖回)。按
+        # id 排序锁定避免与其它多 Suite 写路径互锁;锁内读到的就是最新编排。
+        _scrubbed_ids = await _scrub_suites()
+        # P2-03:场景行 FOR UPDATE 最后拿 —— 之后任何写入侧的存在性检查
+        # (FOR SHARE)都会阻塞到本事务收尾。行已不在(并发删除抢先)→
+        # KeyError(调用方转 404)。
+        _row = (await db.execute(
+            _select(ComposerScenario).where(
+                ComposerScenario.scenario_id == scenario_id)
+            .with_for_update())).scalar_one_or_none()
+        if _row is None:
+            await _sp.rollback()
+            raise KeyError(f"scenario_not_found: {scenario_id}")
+        row = _row
+        # P2-03(复评三轮,反向竞态):拿场景行锁后**复查引用集合** ——
+        # 「删除读清单 → 保存持 Suite 锁/成员未提交 → 删除等场景锁 → 保存
+        # 提交(新引用落库)→ 删除继续按旧清单清理」会把刚保存的引用漏掉。
+        # 此刻场景行锁在我们手里,写入侧的存在性检查(FOR SHARE)已不可能
+        # 通过 → 引用集合不可能再变,复查到新引用 = 上面清单读旧了。
+        # 处置(复评四轮,防锁序环):**回滚 savepoint 重试**而不是补锁 ——
+        # 持场景锁回头锁 Suite 会与「持 Suite 锁等场景 FOR SHARE」的保存
+        # 互等成环(评审实测 DeadlockDetected)。回滚统一从「Suite → 场景」
+        # 重走。
+        _fresh_ids = (await db.execute(
+            _select(_SuiteMember.suite_id).where(
+                _SuiteMember.scenario_id == scenario_id)
+            .order_by(_SuiteMember.suite_id))).scalars().all()
+        if not [i for i in _fresh_ids if i not in set(_scrubbed_ids)]:
+            await _sp.commit()
+            break   # 清单已稳定:锁内清理覆盖全部引用,走级联删除
+        await _sp.rollback()
+        if _attempt == _DELETE_RETRIES - 1:
+            raise RuntimeError(
+                f"scenario_delete_retry_exhausted: {scenario_id}")
     # Cascade order: data_sets → scenario (reverse FK).
     await endpoint_ref_index.drop_scenario(db, scenario_id)
     await db.execute(
