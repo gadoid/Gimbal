@@ -12,8 +12,10 @@ P1 可见性:suite 恒 private(P2 才有发布入口)。读 = 属主 ∨ public 
 """
 from __future__ import annotations
 
+import copy
 import hmac
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Annotated, Literal, NoReturn
 from uuid import uuid4
 
@@ -1539,22 +1541,52 @@ async def _resolve_member_config_pair(
     return int(choice.config_id), int(choice.revision or 0), combos
 
 
-async def _freeze_member_exec(
+def _scen_stub(scen) -> SimpleNamespace:
+    """聚合成员的场景行**冻结替身**(纯值):核验那一刻的 payload 深拷贝 +
+    revision / owner / project 坐标。派发链(``dispatch_run`` 的
+    ``preloaded_scenario``)只读这五个属性;深拷贝隔离 ORM 行与后续 fanout
+    内的写穿。核验后场景被改,本批成员继续按这一份跑(P1-07f,复评六轮:
+    修前核验后 ``_aggregate_scen_rows`` 重读,场景内容在比对与实际取值
+    之间还能被换掉)。"""
+    return SimpleNamespace(
+        scenario_id=scen.scenario_id,
+        payload=copy.deepcopy(scen.payload or {}),
+        revision=int(getattr(scen, "revision", 0) or 0),
+        owner_id=getattr(scen, "owner_id", None),
+        project_id=getattr(scen, "project_id", None))
+
+
+async def _freeze_member_ctx(
     db: DbSession, user_id: int, scen, scheme: dict | None, *,
     exec_config_id: int | None, credential_source: str | None,
-    overrides: list[ParticipantOverride] | None,
-) -> dict:
-    """P1-07d(复评五轮):冻结一个聚合成员的执行配置**终值快照**
-    (``dispatch_run`` 的 ``exec_replay`` 形态 = 重跑回放的同一种):
-    核验通过那一刻解析生效上下文(execution_context 单源,预检/派发
-    同一入口),把 slotMap(换用 + 参与者映射后的最终身份)/ carry /
-    圈定 / 配置行 id 物化成纯值。之后逐成员派发消费这份快照
-    (dispatch 的 exec_replay 分支不回查配置行)—— 核验后配置被改,
-    同批成员继续按核验过的那份跑,不再同批混用新旧值。"""
+    overrides: list[dict] | None,
+):
+    """P1-07d/f(复评五/六轮):**一次解析并冻结**一个聚合成员的完整生效
+    执行上下文(execution_context 单源,入参与预检 ``_resolve_context_for
+    _precheck`` 同一套:方案行 + scrub 后的 base_bindings + 显式配置 /
+    凭证来源 / 逐成员临时调整)。返回 ``(ctx, skip)``:
+
+    * ``ctx`` 冻结成功 = :class:`EffectiveContext`(纯值对象)—— 凭据
+      claims 从它派生、派发直用(``dispatch_run(frozen_ctx=…)`` 不再读
+      配置行 / 绑定 / 组合,整批一致);配置无行(ctx.exec_cfg=None)
+      同样是**有效冻结**——「核验时无项目默认配置」这一事实被冻结,
+      派发中途新出现的默认行不再被捡起(修前空 dict 被当「没冻结」,
+      派发回查,中途新建的默认配置从第二个成员开始生效)。
+    * ``skip`` 冻结时解析就失败(CONTEXT_ERRORS:配置行用不了 / 绑定
+      失效 / 组合缺失 / 调整非法…)= ``(code, message)``,该成员照预检
+      同码归 skipped,不再进派发。
+    上下文级结论(参与者缺口 participant_gaps、凭证池不可用、标签混拼)
+    **不在冻结时报**:带在 ctx 里由派发链在原有位置报,码与文案与单场景
+    发起一致(修前走 exec_replay 回放时丢上下文,缺口被硬门错报成
+    identity_missing)。``overrides`` 是 ``_member_overrides`` 的产物
+    (纯 dict 列表,键 = key/service/identity)—— 修前在这里对已是
+    dict 的元素再调 ``.model_dump()``(P1-07e:合法临时调整直接
+    AttributeError,流程在入队前中断)。"""
     from ..schemas.scenario_composer import scrub_retired_bindings
     from ..services import scheme_store as _ss
     from ..services.execution_context import (
         CONTEXT_ERRORS,
+        context_error_of,
         resolve_effective_context,
     )
     _scheme_row = None
@@ -1575,26 +1607,46 @@ async def _freeze_member_exec(
             project_id=scen.project_id, scheme=_scheme_row,
             base_bindings=_base_bindings, request_bindings=None,
             exec_config_id=exec_config_id, credential_source=credential_source,
-            participant_overrides=(
-                [o.model_dump() for o in overrides] if overrides else None))
-    except CONTEXT_ERRORS:
-        # 解析失败(配置行被并发删除等):记空快照;该成员的派发会按
-        # 既有口径报 404/409 并归 skipped
-        return {}
-    cfg = ctx.exec_cfg
-    if cfg is None:
-        return {}
-    from ..services.exec_config import (
-        carry_overrides_for,
-        carry_removals_for,
-    )
+            participant_overrides=([dict(o) for o in overrides]
+                                   if overrides else None))
+    except CONTEXT_ERRORS as e:
+        # 解析失败(配置行被并发删除、绑定失效、调整非法等):按预检
+        # 同码同话归 skipped,不进派发(修前会把这类成员送进 dispatch,
+        # 由二次解析报,版本与内容已可能换过一轮)
+        shape = context_error_of(e)
+        logger.warning(
+            "suites: 聚合成员执行上下文冻结失败(按预检同码归 skipped):{}", e)
+        return None, (shape.code, shape.message)
+    return ctx, None
+
+
+def _member_claims(scheme: dict | None, scen_rev: int,
+                   ctx, cfg_probe) -> dict | None:
+    """聚合凭据的**成员 claims**(P1-07b/c,复评六轮起从冻结上下文派生):
+    方案三元组 + 场景行版本 + 生效执行配置 (id, revision, 组合版本清单)。
+    配置三项优先取冻结 ctx 的那一份(与派发消费同源,消除「版本读取与
+    内容冻结分离」的窗口);ctx 解析失败时退回探针
+    (``_resolve_member_config_pair``,load_choice 尽力而为的那一份)。"""
+    if scheme is None:
+        return None
+    if ctx is not None and ctx.exec_cfg is not None:
+        cfg = ctx.exec_cfg
+        _triple = (str(cfg.config_id), int(cfg.revision or 0),
+                   [[i, r] for i, r in sorted(ctx.exec_combo_versions)])
+    elif ctx is not None:
+        _triple = (None, None, None)      # 有效冻结且明确无配置行
+    else:
+        _triple = (None if cfg_probe is None else str(cfg_probe[0]),
+                   None if cfg_probe is None else int(cfg_probe[1]),
+                   None if cfg_probe is None else cfg_probe[2])
     return {
-        "execConfigId": int(cfg.config_id),
-        "slotMap": dict(ctx.slot_map),
-        "carryOverrides": carry_overrides_for(cfg) or None,
-        "carryRemovals": carry_removals_for(cfg) or None,
-        "circledAliases": sorted(ctx.circled),
-    }
+        "id": str(scheme.get("schemeId")),
+        "uid": str(scheme.get("schemeUid") or ""),
+        "rev": int(scheme.get("revision") or 0),
+        "cfg": _triple[0],
+        "cfgRev": _triple[1],
+        "combos": _triple[2],
+        "scnRev": int(scen_rev or 0)}
 
 
 def _suite_launch_is_orch(launch_proof: str) -> bool:
@@ -1646,36 +1698,49 @@ async def _aggregate_scen_rows(db: DbSession, members):
     return scen_rows, default_schemes, stale_ids
 
 
-def _plain_entries(scen_rows, default_schemes, stale_ids,
-                   batch_id: str, _cred_src,
+def _plain_entries(frozen: dict, batch_id: str, _cred_src,
                    overrides: dict[str, list[dict]] | None = None,
-                   exec_config_id: int | None = None,
-                   frozen_exec: dict[str, dict] | None = None) -> list[dict]:
-    """逐成员的发起配方(纯值):被删的记 scenario_not_found、有默认方案
-    的按方案原值拼请求。成员经 dispatch_run 走库场景同一条链 —— 参与者
-    的缺口 / 撞名 / 映射失效在统一的生效执行上下文里判,校验类失败
-    (NotFound / Conflict)在 _dispatch_members 归 skipped、原因记码。
-    ``overrides``:按成员 scenarioId 的请求级临时调整(第五步 5-3),拼进
-    该成员的请求。``exec_config_id``:请求级显式执行配置(评审 P1-01 修)
-    —— 聚合模式与编排模式同源的那一份,随各成员请求下发(含无默认方案
-    的裸基线成员)。``frozen_exec``(P1-07d):核验时冻结的执行配置终值
-    快照(按 scenarioId),派发消费它、不回查配置行(同批输入一致)。"""
-    plain: list[dict] = [
-        {"scenarioId": sid, "req": None, "skip_reason": "scenario_not_found"}
-        for sid in stale_ids
-    ]
-    for sid in scen_rows:
+                   exec_config_id: int | None = None) -> list[dict]:
+    """逐成员的发起配方(纯值,全部出自**核验时冻结的那一份**)。
+    ``frozen``:冻结循环的产物(按成员 scenarioId)—— ``{"stale"}``
+    记 scenario_not_found;``{"not_runnable"}`` 记不可跑;其余带
+    ``scnStub``(场景替身)/ ``scheme``(冻结方案 dict)/ ``ctx``
+    (冻结 EffectiveContext,解析失败为 None)/ ``skip``(冻结时解析
+    失败的 (code, message))。配方与派发消费同一份:请求按冻结方案
+    拼值,派发带场景替身与 frozen_ctx(配置行 / 映射 / 场景内容都不
+    回查,整批一致)。``overrides``:按成员 scenarioId 的请求级临时
+    调整(第五步 5-3),拼进该成员的请求。``exec_config_id``:请求级
+    显式执行配置(评审 P1-01 修)—— 聚合模式与编排模式同源的那一份,
+    随各成员请求下发(实际消费哪一行由冻结 ctx 决定,派发不回查)。"""
+    plain: list[dict] = []
+    for sid, fm in frozen.items():
+        if fm.get("stale"):
+            plain.append({"scenarioId": sid, "req": None,
+                          "skip_reason": "scenario_not_found"})
+            continue
+        if fm.get("not_runnable"):
+            plain.append({"scenarioId": sid, "req": None,
+                          "skip_reason": "not_runnable"})
+            continue
+        _skip = fm.get("skip")
+        if _skip is not None:
+            # 冻结时上下文解析就失败了(配置行用不了 / 绑定失效 / 调整
+            # 非法…):按预检同码归 skipped,不进派发
+            plain.append({"scenarioId": sid, "req": None,
+                          "skip_reason": _skip[0]})
+            continue
         _over = [ParticipantOverride.model_validate(o)
                  for o in (overrides or {}).get(sid) or []] or None
-        _replay = (frozen_exec or {}).get(sid) or None
+        scheme = fm.get("scheme")
         plain.append({
             "scenarioId": sid,
-            "execReplay": _replay,
-            "req": (_req_from_scheme(sid, default_schemes[sid], batch_id,
+            "scnStub": fm.get("scnStub"),
+            "ctx": fm.get("ctx"),
+            "req": (_req_from_scheme(sid, scheme, batch_id,
                                      credential_source=_cred_src,
                                      participant_overrides=_over,
                                      exec_config_id=exec_config_id)
-                    if default_schemes[sid] is not None
+                    if scheme is not None
                     else RunRequest(scenarioId=sid, batch_id=batch_id,
                                     credentialSource=_cred_src,
                                     participant_overrides=_over,
@@ -1710,62 +1775,35 @@ async def _suite_fanout_precheck(db: DbSession, plain,
 
 
 async def _dispatch_members(db: DbSession, user: CurrentUser, plain,
-                            scen_rows, batch_id: str, runner_id: int):
+                            frozen_scen, batch_id: str, runner_id: int):
     """逐成员派发:校验类(NotFound/Conflict)进 skipped;基础设施异常先
     rollback,**再按落库事实归类** —— 该成员在本 batch_id 下已有执行行 →
     started 附警告(执行会照常跑,不能「显示跳过实际在跑」),没有才
     skipped。返回 (started, skipped, dispatchWarnings)。
 
-    P1-06(第八轮评审):``_can_run`` 用的属主/项目在**循环前**物化成纯值
-    —— 循环内 except 分支的 rollback 会过期 scen_rows 里的 ORM 实例
-    (``MissingGreenlet``,本仓已文档化),修前 1541 处在 try 块之外逐轮访问
-    ``_scen.owner_id``,一个成员基础设施异常会让后续成员连锁 500。"""
+    P1-07d/f(复评六轮):每个成员消费**核验时冻结的同一份输入** ——
+    场景替身(``preloaded_scenario``,内容与 revision 不回查)+ 冻结
+    EffectiveContext(``frozen_ctx``,配置行 / 换用 / 参与者映射 / 圈定 /
+    标签 / 凭证池不重解析)。溯源字段(execConfigSource / execComboRefs
+    / participantMap / 临时调整留档)与跳过分类(participant_unmapped
+    等上下文级结论)由派发链按这份 ctx 在原有位置产出,与单场景发起
+    同码同话。成员的 can_run 判定也在冻结循环用冻结坐标完成(纯值,
+    P1-06 的 ORM 过期连锁不复存在 —— 替身与 ctx 都不依附 Session,
+    except 分支的 rollback 不再使后续成员的输入失效)。"""
     started: list[int] = []
     skipped: list[dict] = []
     dispatch_warnings: list[dict] = []
 
-    # 循环前物化(纯值):can_run_scenario 的两参不依赖 ORM 实例
-    _zone = {
-        sid: (getattr(scen, "owner_id", None), getattr(scen, "project_id", None))
-        for sid, scen in scen_rows.items()
-    }
-    # 发起人同样物化:user 是请求级 Session 里的 ORM 行,循环内异常分支
-    # 的 rollback 会过期它 —— _can_run → run_relation 里访问 ``user.id``
-    # 触发异步懒加载(MissingGreenlet),后续成员连锁 500(评审场景 B)。
-    # 轻量纯值持有者只带 id(can_run_scenario 只读这一个属性)。
-    from dataclasses import dataclass
-
-    @dataclass
-    class _RunnerView:
-        id: int
-
-    runner = _RunnerView(id=runner_id)
-
-    from ._ownership import can_run_scenario as _can_run
     for entry in plain:
         sid = entry["scenarioId"]
         if entry["req"] is None:
             skipped.append({"scenarioId": sid, "reason": entry["skip_reason"]})
             continue
-        # §8.2:逐成员 can_run_scenario(属主 ∨ 引用;引用者
-        # 经 suite 引用覆盖全部成员 —— 正常态全过,守边界)。
-        _owner_id, _project_id = _zone.get(sid, (None, None))
-        if _owner_id is not None and not await _can_run(
-                db, runner, scenario_id=sid, owner_id=_owner_id,
-                project_id=_project_id):
-            skipped.append({"scenarioId": sid, "reason": "not_runnable"})
-            continue
         try:
-            # 不传 preloaded_scenario:except 分支的 rollback 会使 ORM
-            # 实例过期(懒加载在 async 下抛 MissingGreenlet),让
-            # dispatch_run 每成员自查一行(PK 查询,代价可忽略)。
-            # P1-07d(复评五轮):核验时冻结的执行配置终值快照随成员
-            # 派发下发(exec_replay 分支不回查配置行)—— 整批消费同一
-            # 份已核验输入,核验后配置被改不再造成同批新旧混用。
             resp = await run_dispatcher.dispatch_run(
                 db, user_id=runner_id, req=entry["req"],
-                **({"exec_replay": entry["execReplay"]}
-                   if entry.get("execReplay") else {}))
+                preloaded_scenario=entry.get("scnStub"),
+                frozen_ctx=entry.get("ctx"))
             started.append(resp.execution_id)
         except (run_dispatcher.NotFound, run_dispatcher.Conflict) as e:
             skipped.append({"scenarioId": sid, "reason": e.code})
@@ -1883,60 +1921,65 @@ async def run_suite(
             "code": "suite_empty_main",
             "message": "场景集没有可发起的 main 成员(全部为 before/after "
                        "辅助角色),无法发起;请调整成员角色后重新预检"})
+    # ── P1-07d/f(复评六轮):成员输入**一次解析、全程复用** ──────────
+    # 核验这一刻把每个成员的「场景内容(替身)+ 默认方案 + 完整生效执行
+    # 上下文(EffectiveContext)」解析并冻结成纯值:凭据 claims 从冻结
+    # 上下文派生(cfg/cfgRev/combos 与派发消费同源,消除「版本读取与
+    # 内容冻结分离」的窗口),派发消费同一份(dispatch_run 的
+    # frozen_ctx / preloaded_scenario,配置行 / 绑定 / 映射 / 场景内容
+    # 都不回查)。**所有聚合发起都冻结**(不只带凭据的):修前复用重跑
+    # 的 exec_replay 回放,上下文被整段跳过 —— 溯源字段
+    # (execConfigSource / execComboRefs / participantMap / 临时调整
+    # 留档)缺失、参与者缺口被硬门错报成 identity_missing、合法的
+    # 临时调整对 dict 重复 model_dump 直接 AttributeError(P1-07e)。
+    _cred_src = body.credentialSource if body else None
+    # 按成员 scenarioId 的请求级临时调整(第五步 5-3):键先核(不认识的
+    # 422 点名),再进冻结解析与请求
+    _over = _member_overrides(
+        members, body.participantOverrides if body else None)
+    _req_exec_cfg = body.execConfigId if body else None
+    frozen: dict[str, dict] = {}
+    _fresh_claims: dict[str, dict | None] = {}
+    for m in members:
+        scen = await scenario_store.get_row(db, m.scenario_id)
+        if scen is None:
+            # 瞬态:成员快照后场景被删(FK CASCADE 随即收掉成员行)
+            frozen[m.scenario_id] = {"stale": True}
+            _fresh_claims[m.scenario_id] = None
+            continue
+        if not await _can_run(db, user, scenario_id=m.scenario_id,
+                              owner_id=scen.owner_id,
+                              project_id=scen.project_id):
+            frozen[m.scenario_id] = {"not_runnable": True}
+            _fresh_claims[m.scenario_id] = None
+            continue
+        scheme = await _default_scheme_of(db, m.scenario_id)
+        # P1-07b/c 探针(load_choice 同入口):ctx 解析失败时 claims 的
+        # 回退来源;正常路径 claims 以冻结 ctx 的 (id, revision, 组合
+        # 版本)为准(派发消费的就是它)
+        _cfg_probe = await _resolve_member_config_pair(
+            db, runner_id, scen.project_id, _req_exec_cfg)
+        ctx, _skip = await _freeze_member_ctx(
+            db, runner_id, scen, scheme,
+            exec_config_id=_req_exec_cfg, credential_source=_cred_src,
+            overrides=_over.get(m.scenario_id))
+        frozen[m.scenario_id] = {
+            "scnStub": _scen_stub(scen), "scheme": scheme,
+            "ctx": ctx, "skip": _skip}
+        _fresh_claims[m.scenario_id] = _member_claims(
+            scheme, getattr(scen, "revision", 0), ctx, _cfg_probe)
     # ── P1-07(复评):聚合凭据核验 —— 与编排同一机制的重算比对 ──────
     # 预检把「成员清单 + 各成员默认方案三元组 + 场景行版本 + 生效执行配置
     # (id/revision/组合版本)+ 凭证来源 + 临时调整」签进凭据
-    # (_agg_launch_graph);发起按同一套纯值现算签名比对 —— 预检后
-    # 新增/删除成员、换默认方案、方案修订、场景定义改参数、配置行改
-    # 内容、参与者组合更新、试跑范围/凭证池/调整任一变化,都失配 →
-    # 409 重新预检。比对通过后消费同一份 members 进 _aggregate_scen_rows。
-    _frozen_exec_replay: dict[str, dict] | None = None
+    # (_agg_launch_graph);发起按同一套纯值(= 上面冻结的那一份)现算
+    # 签名比对 —— 预检后新增/删除成员、换默认方案、方案修订、场景定义
+    # 改参数、配置行改内容、参与者组合更新、试跑范围/凭证池/调整任一
+    # 变化,都失配 → 409 重新预检。核验(解析/冻结)与取值(派发消费)
+    # 是同一份,不存在「比对过了、按没比对过的值跑」的窗口。
     if launch_proof is not None:
-        _frozen_exec_replay = {}
-        _fresh_claims: dict[str, dict | None] = {}
-        for m in members:
-            scen = await scenario_store.get_row(db, m.scenario_id)
-            if scen is None:
-                _fresh_claims[m.scenario_id] = None
-                continue
-            if not await _can_run(db, user, scenario_id=m.scenario_id,
-                                  owner_id=scen.owner_id,
-                                  project_id=scen.project_id):
-                _fresh_claims[m.scenario_id] = None
-                continue
-            scheme = await _default_scheme_of(db, m.scenario_id)
-            # P1-07b/c:生效执行配置 (id, revision, 组合版本) 同源重算
-            # (与预检同函数);场景行版本同样进 claims
-            _cfg = await _resolve_member_config_pair(
-                db, runner_id, scen.project_id,
-                body.execConfigId if body else None)
-            _fresh_claims[m.scenario_id] = (
-                None if scheme is None else {
-                    "id": str(scheme.get("schemeId")),
-                    "uid": str(scheme.get("schemeUid") or ""),
-                    "rev": int(scheme.get("revision") or 0),
-                    "cfg": None if _cfg is None else str(_cfg[0]),
-                    "cfgRev": None if _cfg is None else int(_cfg[1]),
-                    "combos": None if _cfg is None else _cfg[2],
-                    "scnRev": int(getattr(scen, "revision", 0) or 0)})
-            # P1-07d(复评五轮):核验通过后**冻结**该成员的执行配置终值
-            # 快照(exec_replay 形态,重跑回放的同一种)—— 修前核验只比
-            # 版本号、逐成员派发仍各自回查配置行:第一笔派发后配置被改,
-            # 后续成员按新值跑,同批混用新旧。冻结后派发消费这份快照
-            # (dispatch_run 的 exec_replay 分支不回查行),整批输入一致。
-            _frozen_exec_replay[m.scenario_id] = await _freeze_member_exec(
-                db, runner_id, scen, scheme,
-                exec_config_id=body.execConfigId if body else None,
-                credential_source=body.credentialSource if body else None,
-                overrides=_member_overrides(
-                    members, body.participantOverrides if body else None
-                ).get(m.scenario_id))
-        _cred_src = body.credentialSource if body else None
-        _over = _member_overrides(
-            members, body.participantOverrides if body else None)
         _agg_graph = _agg_launch_graph(
             body.only if body else None,
-            exec_config_id=body.execConfigId if body else None,
+            exec_config_id=_req_exec_cfg,
             cred_src=_cred_src, overrides=_over)
         _agg_snapshot = {
             "members": [m.scenario_id for m in members],
@@ -1951,13 +1994,11 @@ async def run_suite(
             raise HTTPException(status_code=409, detail={
                 "code": "precheck_input_changed",
                 "message": "预检之后成员清单或方案已变化,请重新预检并确认"})
-    _cred_src = body.credentialSource if body else None
-    # 按成员 scenarioId 的请求级临时调整(第五步 5-3):键先核(不认识的 422
-    # 点名),再拼进各成员的请求
-    _over = _member_overrides(
-        members, body.participantOverrides if body else None)
-    scen_rows, default_schemes, stale_ids = await _aggregate_scen_rows(
-        db, members)
+    # _aggregate_scen_rows 保留调用(ensure_default_scheme 自愈 + 成员
+    # 场景行复核);其读面结果不再进配方 —— 发起输入全部出自上面的冻结
+    # 那一份(评审实测:凭据比对后、这里重读前场景被改,修前快照就带
+    # 进了新值)。
+    await _aggregate_scen_rows(db, members)
 
     # ── 防重(§6.6):按 (suite, 发起人),时效窗口内的未终态批次 ──
     in_flight = await _in_flight_batch(db, runner_id, suite_id)
@@ -1965,13 +2006,13 @@ async def run_suite(
         raise _in_flight_409(in_flight)
 
     batch_id = f"suite-{suite_id}-{runner_id}-{uuid4().hex[:12]}"
-    plain = _plain_entries(scen_rows, default_schemes, stale_ids,
-                           batch_id, _cred_src, _over,
-                           exec_config_id=(body.execConfigId if body else None),
-                           frozen_exec=_frozen_exec_replay)
-    total_runs = await _suite_fanout_precheck(db, plain, scen_rows)
+    plain = _plain_entries(frozen, batch_id, _cred_src, _over,
+                           exec_config_id=_req_exec_cfg)
+    frozen_scen = {sid: fm.get("scnStub")
+                   for sid, fm in frozen.items() if fm.get("scnStub")}
+    total_runs = await _suite_fanout_precheck(db, plain, frozen_scen)
     started, skipped, dispatch_warnings = await _dispatch_members(
-        db, user, plain, scen_rows, batch_id, runner_id)
+        db, user, plain, frozen_scen, batch_id, runner_id)
 
     # 聚合成员执行回挂 suite_id(21 页按 Suite 归并;kind 仍是
     # scenario —— 它就是该场景按默认方案的一次真实运行)

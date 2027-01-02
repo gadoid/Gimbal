@@ -992,6 +992,7 @@ async def dispatch_run(
     fresh_launch: bool = True,
     checked_slot_map: dict | None = None,
     precheck_input_claims: dict | None = None,
+    frozen_ctx: EffectiveContext | None = None,
 ) -> RunResponse:
     """库中场景的派发入口 = 取场景 → :func:`dispatch_target`(P3 §六)。
 
@@ -1017,7 +1018,20 @@ async def dispatch_run(
     ``preloaded_scenario``: the runs router already loads the scenario
     row for the ownership check — pass it here to avoid querying
     the same row twice (and keep a single source for the
-    scenario_not_found 404).
+    scenario_not_found 404). Suite 聚合成员传**冻结纯值替身**
+    (SimpleNamespace:scenario_id / payload 深拷贝 / revision /
+    owner_id / project_id)—— 核验那一刻的场景内容原样进快照,核验后
+    场景被改不再影响本批(P1-07f,复评六轮);派发链只读这五个属性,
+    属主/项目坐标仍由 ``_load_scenario_context`` 按库行现取(权限判定
+    用,不属批次输入)。
+    ``frozen_ctx``(P1-07d/f,复评六轮):Suite 聚合核验时**一次解析并
+    冻结的生效执行上下文**(:class:`EffectiveContext` 纯值对象)。给了
+    它,派发段不再重新解析(配置行 / 绑定 / 换用 / 参与者映射 / 圈定 /
+    标签 / 凭证池全部用冻结的那一份)—— 换算表、溯源字段
+    (execConfigSource / execComboRefs / participantMap / 临时调整留档)
+    与跳过分类(participant_unmapped 等)自动与首发预检同一份结论;
+    缺口 / 凭证池不可用按原有位置报,码与文案不变。仅库场景新鲜发起
+    路径参与;临时调用与编排图不传(None)。
     """
     # P3:优雅关闭窗口内不再"建行但不 spawn"(那会制造一条 201 返回、
     # 永远停在 queued 的僵尸单)。直接拒单,客户端重启后重试。
@@ -1045,7 +1059,8 @@ async def dispatch_run(
         exec_replay=exec_replay, env_replay=env_replay,
         fresh_launch=fresh_launch,
         checked_slot_map=checked_slot_map,
-        precheck_input_claims=precheck_input_claims)
+        precheck_input_claims=precheck_input_claims,
+        frozen_ctx=frozen_ctx)
 
 
 async def dispatch_target(
@@ -1062,6 +1077,7 @@ async def dispatch_target(
     fresh_launch: bool = True,
     checked_slot_map: dict | None = None,
     precheck_input_claims: dict | None = None,
+    frozen_ctx: EffectiveContext | None = None,
 ) -> RunResponse:
     """Validate + 入队 + return runId（C11：执行配方进 execution_jobs，
     worker 认领驱动；本函数不再 spawn 进程内 fanout）。
@@ -1170,11 +1186,14 @@ async def dispatch_target(
     # 再取配置、再算换用、再解标签、再定凭证池」的顺序只在那里写一遍。
     # 下面的各解析辅助函数见到上下文就直接取用;重跑回放 / graph /
     # adhoc 没有上下文(None),仍走各自的既有编排 → _resolve_dispatch_context
+    # frozen_ctx(复评六轮):Suite 聚合成员由路由层在**核验那一刻**解析并
+    # 冻结的同一份 —— 派发不再二次解析,配置行 / 换用 / 映射 / 圈定 /
+    # 标签 / 凭证池全按核验过的那份走(整批一致,不混用中途改掉的值)。
     _ctx = await _resolve_dispatch_context(
         db, user_id, req, target=target, token=token,
         scenario_payload=scenario_payload, gate_scheme=_gate_scheme,
         scen_project_id=_scen_project_id, exec_replay=exec_replay,
-        env_replay=env_replay)
+        env_replay=env_replay, frozen_ctx=frozen_ctx)
 
     # 对照预检时的执行配置和账户组合，不再读取另一份可能已经变化的资源。
     expected_resources = getattr(req, "expected_resource_version", None)
@@ -1559,12 +1578,17 @@ async def _resolve_dispatch_context(
     db: AsyncSession, user_id: int, req: RunRequest, *, target: RunTarget,
     token: object | None, scenario_payload: dict, gate_scheme,
     scen_project_id: int | None, exec_replay: dict | None,
-    env_replay: dict | None,
+    env_replay: dict | None, frozen_ctx: EffectiveContext | None = None,
 ) -> EffectiveContext | None:
     """新鲜发起的库场景路径的生效执行上下文(execution_context 单源;
     预检与生效预览取的是同一份,2026-12-15 第二轮评审 P1-03)。重跑回放
     (任一快照在)、graph(逐单元物化)与 adhoc(专属校验链)没有上下文
     → None,调用方走各自的既有编排。
+
+    ``frozen_ctx``(P1-07d/f,复评六轮):Suite 聚合核验时冻结的那一份
+    —— 路由层已按与预检同参解析成功,这里直用,不再读配置行 / 绑定 /
+    组合;缺口(participant_gaps)、凭证池不可用、标签混拼不在冻结时报,
+    由派发链在各自原有位置按这份 ctx 报,码与文案与单场景发起一致。
 
     请求绑定 = ``req.service_bindings``:页面路径由客户端展平方案绑定后
     送来,只认请求;令牌路径在路由层已按方案覆写,到这里同样是请求值。
@@ -1572,6 +1596,15 @@ async def _resolve_dispatch_context(
     404 → 绑定 409 → 组合 409)。标签混拼与凭证来源可用性不在这里报:
     分别留给 _resolve_execution_env 与 _resolve_cred_project 在原有位置
     报(凭证来源的检查排在扇出计算之后,提前会改多错并存时的首错)。"""
+    if frozen_ctx is not None:
+        # 库场景新鲜发起(Suite 聚合成员)且已冻结:直通。冻结时解析
+        # 失败的成员路由层已归 skipped,不会带 None 进来。
+        if (target.source_type != "scenario"
+                or getattr(req, "graph", None) is not None
+                or (exec_replay or None) is not None
+                or (env_replay or None) is not None):
+            return None      # 互斥面收到即忽略:聚合冻结只属于这条链
+        return frozen_ctx
     if (target.source_type != "scenario"
             or getattr(req, "graph", None) is not None
             or (exec_replay or None) is not None

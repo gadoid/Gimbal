@@ -58,13 +58,25 @@ async def _mk_suite(
 
 async def test_aggregate_run_carries_exec_config_id(client: AsyncClient) -> None:
     """聚合 run 带 execConfigId → 各成员的 dispatch 请求带同一个值
-    (评审 P1-01:修前只在编排模式生效,聚合静默丢)。"""
+    (评审 P1-01:修前只在编排模式生效,聚合静默丢)。
+
+    复评六轮起成员输入在**核验段一次解析冻结**:配置行用不了的成员在
+    冻结时就按预检同码归 skipped,不再进 dispatch_run —— 修前「先派发
+    再由二次解析 404」的路径不复存在(那正是同批混用输入的窗口)。
+    这里改用真实配置行验证「随各成员请求下发」;虚构 id 的对照断言
+    换成冻结即拒(skipped 按预检同码,dispatch_run 一次都不该进)。"""
     await register_and_login(client, "pr_b_admin", "pr_b_admin_pass123")
     bob = await register_and_login(client, "pr_b_bob", "pr_b_bob_pass123")
     await _mk_scenario(client, bob, "sc-pr-ag-a")
     await _mk_scenario(client, bob, "sc-pr-ag-b")
     sid = await _mk_suite(client, bob, "聚合配置集",
                           ["sc-pr-ag-a", "sc-pr-ag-b"])
+
+    # 一行真实配置(bob 的个人行;聚合成员显式选它)
+    r = await client.post("/api/exec-configs", headers=bob,
+                          json={"name": "聚合显式行"})
+    assert r.status_code in (200, 201), r.text
+    real_cfg = r.json()["id"]
 
     seen: list[object] = []
     real_dispatch = run_dispatcher.dispatch_run
@@ -79,11 +91,28 @@ async def test_aggregate_run_carries_exec_config_id(client: AsyncClient) -> None
         mp.setattr(run_dispatcher, "dispatch_run", spy)
         r = await client.post(
             f"/api/suites/{sid}/run", headers=bob,
-            json={"execConfigId": 999999})
+            json={"execConfigId": real_cfg})
     assert r.status_code == 201, r.text
     assert len(seen) == 2, "两个成员都该经 dispatch_run"
-    assert all(req.exec_config_id == 999999 for req in seen), \
+    assert all(req.exec_config_id == real_cfg for req in seen), \
         [req.exec_config_id for req in seen]
+
+    # 虚构 id:冻结即拒(成员归 skipped、原因 = 预检同码
+    # exec_config_not_found),dispatch_run 不进 —— 不再有「先入队路径
+    # 才发现」的窗口。另起一个 suite:首跑的两条执行还在 queued,同
+    # suite 直跑会撞防重窗口(§6.6 按 (suite, 发起人) 的未终态批次拦)
+    sid2 = await _mk_suite(client, bob, "聚合配置集二",
+                           ["sc-pr-ag-a", "sc-pr-ag-b"])
+    seen.clear()
+    with _pytest.MonkeyPatch.context() as mp:
+        mp.setattr(run_dispatcher, "dispatch_run", spy)
+        r = await client.post(
+            f"/api/suites/{sid2}/run", headers=bob,
+            json={"execConfigId": 999999})
+    assert r.status_code == 201, r.text
+    assert seen == [], seen
+    assert {s["reason"] for s in r.json()["skipped"]} == {
+        "exec_config_not_found"}, r.text
 
 
 async def test_aggregate_validate_rejects_bad_exec_config(

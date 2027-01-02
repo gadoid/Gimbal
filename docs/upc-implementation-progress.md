@@ -11746,3 +11746,19 @@ P05 的第二刀:项目执行配置的深度编辑不另做一份 —— 个人�
 **P2-④(删除重试耗尽码化)。** scenarios 路由把 ``scenario_store.delete`` 抛的 ``scenario_delete_retry_exhausted`` RuntimeError 转 **409 同码**(目标仍存在、可安全重试);其余 RuntimeError 照抛。修前裸异常直接 500。
 
 **验证。** 复评 9 例原样入库(stash 修复取红 8 败 1 过后转绿)。定向回归:后端 review 全家 7 文件 **49 过** + suites/exec_config/execution_context 全家 13 文件 **153 过**;前端 suite 全家 14 文件 **116 过**。门槛:契约三道全绿(新错误码 ``suite_empty_main`` / ``scenario_delete_retry_exhausted`` 随行号坐标重生,前端 ``errorCodes.ts`` 同步)+ 迁移漂移门差异 0 + ruff **2776/2776 持平** + vue-tsc 0 / eslint 0;后端全量(一次性库 ``gimbal_dep_1798885010``,建→跑→删)首轮 **4977 过 + 2 跳过 / 3 败**,三败全为本批收口件:①``test_grep_guard_wide_except`` 抓到 ``_resolve_member_config_pair`` 的宽捕获缺 logger(守卫正确,补 ``logger.warning`` —— 「降级必须可见」);②③``test_api_contract`` 两道 = 补 logger 后行号坐标再平移,契约快照 + 前端 ``errorCodes.ts`` 重生成即过 —— **非实现缺陷,是门槛执行顺序**;复跑全量 **4980 过 + 2 跳过、零失败**。前端全量 **4019 过 + 3 跳过**(与上轮持平)。回滚:纯代码批零迁移,``git checkout 9e3aebc2``。
+
+## 3.224 六轮复评收口:聚合执行上下文「一次解析、全程复用」(2027-01-02;评审版本 9e3aebc2 + 五轮本地修复)
+
+六轮复评(对 ``a0a4c29b`` 前的五轮本地修复):上轮 9 例验收通过,但五轮为堵 P1-07d 引入的「复用重跑 exec_replay 回放」带来三处新回归 + 原窗口残留 —— 🔴 **P1-07e** 临时调整参与者后正式执行直接 ``AttributeError``(``_freeze_member_exec`` 对已转 dict 的 overrides 再调 ``model_dump``,本轮新增);🔴 **P1-07f** 冻结机制仍留三处输入变化窗口(版本读取与内容冻结分离 / 「无配置」未冻结 / 核验后重读场景,三组实验均 201 混值);🟠 两 P2:带凭据首发缺溯源字段(execConfigSource / execComboRefs / participantMap / revision)、混合批次跳过原因 ``participant_unmapped`` 错成 ``identity_missing``。评审架构建议(用户方向):**解析完整执行上下文 → 冻结输入及版本 → 核验凭据 → 消费同一份快照派发 → 完整留档**。本批照此重构:
+
+**一次解析全程复用(总体)。** ``run_suite`` 聚合分支的冻结循环(所有聚合发起都走,不只带凭据的)对每个成员:场景行 → 权限 → 默认方案 dict → 配置探针(``_resolve_member_config_pair``)→ **一次** ``resolve_effective_context``(入参与预检 ``_resolve_context_for_precheck`` 同一套)。冻结产物三件:①场景**替身**(SimpleNamespace:payload 深拷贝 + revision/owner/project 纯值,派发经 ``preloaded_scenario`` 直用 —— 核验后场景被改,本批快照仍是核验那份);②完整 **EffectiveContext**(派发经新参数 ``frozen_ctx`` 直用:``_resolve_dispatch_context`` 见它即直通,配置行/绑定/组合/换用/圈定/标签/凭证池全部不再重解析 —— dispatch 链原有 ctx 分支(取用表 / 环境 / 凭证池 / 取用 / 行级绑定 / 快照冻结 / 台账配方)天然全部吃到,溯源与跳过分类自动回到与单场景发起同一份);③**成员 claims 从冻结 ctx 派生**(cfg/cfgRev/combos 取 ``ctx.exec_cfg`` 的 id/revision/exec_combo_versions)—— 凭据比对与派发消费同一份,「版本读取与内容冻结分离」的窗口消失;ctx 解析失败的成员按预检同码归 skipped(不再送进派发由二次解析拒)。「核验时无配置行」同样是**有效冻结**(ctx.exec_cfg=None 的事实被固定):中途新建的项目默认配置不再被第二成员捡起。``exec_replay`` 回放路径退役出聚合首发(重跑语义保留)。
+
+**P1-07e。** overrides 传给 ``resolve_effective_context`` 前不再对 dict 调 ``.model_dump()``(``[dict(o) for o in …]``);修前带临时调整的合法聚合发起在入队前直接 AttributeError。
+
+**P1-07f 三窗口。** ①版本读取→冻结内容之间改配置:claims 现取冻结 ctx 的三元组,改了必失配 → 409 零入队(评审复现修前 before/after 混批);②「核验无项目默认 + 派发前新建默认」:冻结的「无配置」事实被消费,两成员均不带覆盖(修前第二成员用新默认);③凭据核验后重读场景:场景内容在冻结循环读(比对之前),``_aggregate_scen_rows`` 保留调用(自愈 + 评审钩子位)但其读面不再进配方(修前 777/261 混快照 → 261/261)。
+
+**P2-①(溯源)。** 带凭据 / 不带凭据两路都经 frozen_ctx 进 dispatch 的 ctx 分支:``execConfigSource``(exec_source)、``execComboRefs``、快照 ``execConfig.revision/comboRefs``、``participantMap``、``participantOverrides`` 留档全部恢复,且与派发消费同出一版。
+
+**P2-②(跳过分类)。** 参与者缺口不再被硬门错报 ``identity_missing``:冻结 ctx 带着 ``participant_gaps`` 进派发,在原有位置(上下文之后、凭证之前)报 ``participant_unmapped``,码 / 文案 / 明细与单场景发起、预检一致。
+
+**验证。** 复评 10 例原样入库(stash 修复取红 6 败 4 过后转绿 10/10)。定向回归:后端 review 全家 8 文件 **59 过** + suites/exec_config/execution_context 全家 16 文件 **186 过** + fork/zone/adhoc 全家 8 文件 **64 过**;前端 suite 全家 **91 过**。门槛:契约三道全绿(行号坐标重生,errorCodes 无新码 —— 冻结机制是内部参数,无对外形状变化)+ 迁移漂移门差异 0 + ruff **2776/2776 持平** + vue-tsc 0 / eslint 0。适配一笔:``test_review_fixes_compat_strip`` 的 999999 虚构配置用例改真实行 + 虚构 id 对照断言换「冻结即拒」(修前它靠「先派发再由二次解析 404」过 —— 那正是本批消除的窗口;同码 ``exec_config_not_found``、dispatch_run 零进入)。后端全量(一次性库 ``gimbal_dep_1798892493``,建→跑→删)**4989 过 + 2 跳过 / 1 败**::``test_carry_instance_key`` 的 0063 迁移用例满负载时序抖动(单跑 4 次全过、文件本批未触碰,与本批聚合链无交集,照实记录)。前端全量 **4022 例 4018 过 + 3 跳过 + 1 超时**(:``RebindAccountDialog`` 的 100 条勾选用例 5s 时限超时,凭据对话框域、本批未触碰,单跑 3 次 17/17 过 —— 负载抖动)。回滚:纯代码批零迁移,``git checkout a0a4c29b``。
