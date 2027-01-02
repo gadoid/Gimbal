@@ -563,6 +563,11 @@ async def delete(db: AsyncSession, scenario_id: str,
     row = await _get_row(db, scenario_id)
     # 重构方案约束 6(单点):场景删除 → 所有含它的 suite 清理编排配置
     # 引用并推进 rev,写在此处而非各调用方。成员行随后删除/级联。
+    # P1-02-R1(复评):这些 Suite 的读取改为**行锁 + 按稳定顺序** ——
+    # 修前普通 SELECT 读到旧 mode_config,与并发的整体保存(put_composition
+    # 已持 FOR UPDATE)交错时,删除提交把刚保存的编排覆盖回清理后的旧值
+    # (评审复现:保存 200、删除 204,最终 rev 少 1、新 ref 被盖回)。按
+    # id 排序锁定避免与其它多 Suite 写路径互锁;锁内读到的就是最新编排。
     from sqlalchemy import select as _select
 
     from ..models.suite import Suite
@@ -570,10 +575,12 @@ async def delete(db: AsyncSession, scenario_id: str,
     from .suite_copy import scrub_config_references
     _suite_ids = (await db.execute(
         _select(_SuiteMember.suite_id).where(
-            _SuiteMember.scenario_id == scenario_id))).scalars().all()
+            _SuiteMember.scenario_id == scenario_id)
+        .order_by(_SuiteMember.suite_id))).scalars().all()
     if _suite_ids:
         _suites = (await db.execute(
-            _select(Suite).where(Suite.id.in_(_suite_ids)))).scalars().all()
+            _select(Suite).where(Suite.id.in_(_suite_ids))
+            .order_by(Suite.id).with_for_update())).scalars().all()
         for _s in _suites:
             _s.mode_config = scrub_config_references(
                 dict(_s.mode_config or {}), {scenario_id})

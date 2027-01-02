@@ -167,3 +167,44 @@ describe('SuiteCompose — 自动保存在途期间的新编辑(P1-03)', () => {
     vi.useRealTimers()
   })
 })
+
+it('review: 慢响应期间编辑不能拿同一 rev 并发写回', async () => {
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  localStorage.setItem('suite-compose-guide-off','1')
+  vi.useFakeTimers()
+  const { ApiError } = await import('@/api/http')
+  vi.mocked(suitesApi.getSuite).mockResolvedValue(detailOf())
+  let release!: (v: suitesApi.SuiteDetail) => void
+  const saved = detailOf({ rev: 5, members: [...detailOf().members, {...detailOf().members[0], scenarioId:'sc-login', name:'login', sort:1}] })
+  vi.mocked(suitesApi.suiteErrDetail).mockReturnValue({latest:saved})
+  vi.mocked(suitesApi.putSuiteComposition)
+    .mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    .mockImplementation(async (_,body) => {
+      if (body.rev !== 5) throw new ApiError(409,'suite_rev_conflict','conflict',{latest:saved})
+      return detailOf({ rev:6 })
+    })
+  const { w } = await mountCompose('/suites/5/compose')
+  try {
+    await w.find('[data-testid="suite-drawer-add-sc-login"]').trigger('click')
+    await flushPromises()
+    vi.advanceTimersByTime(900)
+    await flushPromises()
+    await w.find('[data-testid="suite-drawer-add-sc-order"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="suite-compose-node-sc-order"]').exists()).toBe(true)
+    vi.advanceTimersByTime(900)
+    await flushPromises()
+    release(saved)
+    await flushPromises()
+    vi.advanceTimersByTime(3000)
+    await flushPromises()
+    const calls = vi.mocked(suitesApi.putSuiteComposition).mock.calls
+    const revs = calls.map(c=>c[1].rev)
+    expect(revs).toEqual([4,5])
+    expect(w.find('[data-testid="suite-compose-node-sc-order"]').exists()).toBe(true)
+  } finally {
+    w.unmount()
+    vi.useRealTimers()
+  }
+})

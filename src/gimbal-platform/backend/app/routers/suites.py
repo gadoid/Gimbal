@@ -1677,18 +1677,29 @@ async def run_suite(
         raise HTTPException(status_code=409, detail={
             "code": "suite_empty", "message": "suite 没有成员,无可执行场景"})
 
-    # ── 模式分流(重构方案):编排模式走一次编排执行,防重同口径 ──
-    if (suite.mode or "aggregate") in ("chain", "fanout", "compose"):
-        # P1-04:首发预检凭据核验 —— expectedRev 与 X-Suite-Precheck 配对
-        # 出现(带凭据必带 rev,与 rerun-failed 的 expectedRev 同款;不带
-        # = 旧客户端,凭据核验不参与,兼容期与单场景 v2「不带标记不参与」
-        # 同哲学;凭据错误/过期一律 409 重新预检)
-        if launch_proof is not None and expected_rev is not None \
-                and suite.rev != expected_rev:
+    # ── P1-04-R1(复评):凭据适用性检查前移到模式分流之前 ──────────
+    # 修前只在编排模式分支里核验 —— 预检后 Suite 被改成聚合模式时,
+    # 携带编排凭据的发起会静默走聚合链(用户确认的是一次编排执行,
+    # 实际创建了一批独立聚合任务,评审复现:201 + 2 Execution/2 Job)。
+    # 现在只要带了凭据:①版本闸(expectedRev);②模式闸 —— 凭据是编排
+    # 模式预检签的,suite 已不是那个模式 = 预检结论失效,409 重新预检。
+    # 不带凭据 = 旧客户端,不参与(兼容期与单场景 v2 同哲学)。
+    if launch_proof is not None:
+        if expected_rev is not None and suite.rev != expected_rev:
             raise HTTPException(status_code=409, detail={
                 "code": "suite_rev_conflict",
                 "message": "Suite 已被修改(预检凭据的版本已过期),请重新预检",
                 "currentRev": suite.rev})
+        if (suite.mode or "aggregate") not in ("chain", "fanout", "compose"):
+            raise HTTPException(status_code=409, detail={
+                "code": "precheck_input_changed",
+                "message": "预检之后运行模式已变化(不再是编排模式),"
+                           "请重新预检并确认"})
+
+    # ── 模式分流(重构方案):编排模式走一次编排执行,防重同口径 ──
+    if (suite.mode or "aggregate") in ("chain", "fanout", "compose"):
+        # P1-04:首发预检凭据核验(版本闸已前移;签名比对在
+        # _run_orchestration 内与实际拼装的 graph_spec 现算)
         return await _run_orchestration_face(
             db, user, suite, members, body, launch_proof=launch_proof)
 
@@ -2281,23 +2292,38 @@ async def validate_suite(
     # 现算比对 —— 预检到发起之间编排改了、配置换了,在这里 409
     # (precheck_input_changed),不再「预检通过、发起跑成另一份」。
     # replay_id=None = 首发;机制与重跑凭据完全同源(用户裁决:复用)。
+    # P1-04-R2(复评):冻结失败/解析产物缺失 → **预检明确失败**(
+    # launch_credential_missing,禁止提交)—— 修前只记日志继续放行,
+    # 一致性机制自身故障时反而失去这层保护(评审复现:ok=true、
+    # degraded=false、无 launch,带凭据的前端掉进兼容路径照常发起)。
     launch_credential: str | None = None
     if (replay is None and replay_id is None and mode in ("chain", "fanout", "compose")
             and not degraded and not any(i["level"] == "error" for i in items)):
         _launch_snapshot = None
         if replay_snapshot is not None:
             _launch_snapshot = replay_snapshot
-        else:
+        elif _ctxs is not None and resolved is not None:
             # 首发的快照与重跑同一来源:resolve_unit_contexts 走到了才冻结
-            if _ctxs is not None and resolved is not None:
-                try:
-                    _, _, _launch_snapshot = await _gc.freeze_checked_units(
-                        db, graph_spec, user.id, resolved, _ctxs,
-                        cred_project_id=cred_project_id)
-                except Exception as e:  # noqa: BLE001 — 辅助面,不拦预检
-                    logger.warning(
-                        "suite validate: 首发凭据快照冻结失败(不影响结论): {}", e)
-        if _launch_snapshot is not None:
+            try:
+                _, _, _launch_snapshot = await _gc.freeze_checked_units(
+                    db, graph_spec, user.id, resolved, _ctxs,
+                    cred_project_id=cred_project_id)
+            except Exception as e:  # noqa: BLE001 — 冻结失败=预检失败
+                logger.exception(
+                    "suite validate: 首发凭据快照冻结失败(预检判失败,禁止提交)")
+                items.append(_vitem(
+                    "error", "launch_credential_missing",
+                    f"预检凭据快照冻结失败,无法为本次编排执行签发一致性凭据;"
+                    f"请重试预检({e})"))
+        if _launch_snapshot is None:
+            # 解析产物缺失(没走到 resolve_unit_contexts)同款失败 ——
+            # 编排模式下没有凭据就不许通过
+            if not any(i["code"] == "launch_credential_missing" for i in items):
+                items.append(_vitem(
+                    "error", "launch_credential_missing",
+                    "无法为本次编排执行签发一致性凭据(解析产物缺失),"
+                    "请重试预检"))
+        else:
             launch_credential = suite_replay_proof(
                 user_id=user.id, suite_id=suite.id, revision=suite.rev,
                 execution_id=0, graph=graph_spec, snapshot=_launch_snapshot)

@@ -428,6 +428,7 @@ describe('SuiteCompose — 完成编排与非属主(13)', () => {
     vi.mocked(suitesApi.validateSuite).mockRejectedValueOnce(new Error('503')).mockResolvedValueOnce({
       ok: true, mode: 'chain', unitCount: 2, estimatedRuns: 2, runCap: 1000,
       gates: 0, degraded: false, inFlight: null, items: [],
+      launch: { inputCredential: 'launch-sig', suiteRev: 4 },  // P1-04-R2 守卫
     })
     let finish!: () => void
     vi.mocked(suitesApi.runSuite).mockImplementationOnce(() => new Promise((resolve) => {
@@ -449,7 +450,7 @@ describe('SuiteCompose — 完成编排与非属主(13)', () => {
     await flushPromises()
     expect(button.disabled).toBe(true)
     expect(suitesApi.runSuite).toHaveBeenCalledTimes(1)
-    expect(suitesApi.runSuite).toHaveBeenCalledWith(5, { only: ['buy'], credentialSource: 'personal' }, undefined)
+    expect(suitesApi.runSuite).toHaveBeenCalledWith(5, { only: ['buy'], credentialSource: 'personal' }, { inputCredential: 'launch-sig', suiteRev: 4 })
     finish()
     await flushPromises()
     w.unmount()

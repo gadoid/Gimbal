@@ -367,10 +367,21 @@ const poolVerified = computed(() => {
     && (r.originalCredentialSource === 'personal' || r.originalCredentialSource === 'project')
     && r.currentCredentialSource === r.originalCredentialSource
 })
+/** P1-04-R2(复评):编排模式的预检必须带回 launch 凭据才可发起 ——
+ *  后端冻结失败时预检已判失败(ok=false / error 条目);这里守的是
+ *  「回包形状不对」的残余面(旧后端缓存/代理剥键等),没有凭据的新版
+ *  前端不走兼容路径照常发起。聚合模式无凭据(机制不覆盖,同旧口径)。 */
+const launchVerified = computed(() => {
+  if (replayId.value) return true
+  const mode = out.value?.mode
+  if (mode !== 'chain' && mode !== 'fanout' && mode !== 'compose') return true
+  const launch = (out.value as { launch?: { inputCredential?: string } } | undefined)?.launch
+  return !!launch?.inputCredential
+})
 const canRun = computed(() =>
   props.open && !props.running && !loading.value && !failed.value
   && out.value?.ok === true && !out.value.degraded && !inFlightBatch.value
-  && poolVerified.value && passedKey.value === inputKey()
+  && poolVerified.value && launchVerified.value && passedKey.value === inputKey()
   && execSynced.value)
 
 function submit(): void {

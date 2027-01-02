@@ -104,6 +104,8 @@ function outWith(ov: Overrides = {}): ValidateOut {
   return {
     ok: fixed, mode: 'compose', unitCount: 3, estimatedRuns: 3, runCap: 200,
     gates: 0, degraded: false, inFlight: null,
+    // P1-04-R2:编排模式回包必须带 launch 凭据(canRun 的新守卫)
+    launch: fixed ? { inputCredential: 'launch-sig', suiteRev: 4 } : undefined,
     items: fixed
       ? [{ level: 'ok', code: 'runnable', message: '可以运行' }]
       : [{ level: 'error', code: 'participant_unmapped', message: '单元 a 有参与者未匹配', refs: ['a'], units: ['sc-a'] }],
@@ -291,7 +293,7 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     expect(text('[data-testid="suite-unit-adjust-count"]')).toContain('临时调整 1 项')
     // 结论跟着变:现在能发起,事件带同一份
     await q('[data-testid="suite-preflight-run"]').trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', OVER_CHECKER, undefined, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', OVER_CHECKER, undefined, { inputCredential: 'launch-sig', suiteRev: 4 }])
   })
 
   it('已匹配的行可临时调整;恢复回到执行配置的映射,重新校验不再带它', async () => {
@@ -457,7 +459,7 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     expect(has('[data-testid="suite-preflight-stale"]')).toBe(false)
     expect(run()).toBe(false)
     await q('[data-testid="suite-preflight-run"]').trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal', both, undefined, undefined])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', both, undefined, { inputCredential: 'launch-sig', suiteRev: 4 }])
     w.unmount()
   })
 
@@ -486,7 +488,7 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     await click('suite-preflight-retry')
     expect(blocked()).toBe(false)
     await click('suite-preflight-run')
-    expect(w.emitted('run')).toEqual([['personal', {}, undefined, undefined]])
+    expect(w.emitted('run')).toEqual([['personal', {}, undefined, { inputCredential: 'launch-sig', suiteRev: 4 }]])
     w.unmount()
   })
 

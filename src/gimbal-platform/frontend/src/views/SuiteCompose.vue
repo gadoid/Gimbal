@@ -569,8 +569,10 @@ function applyDetail(d: {
     positions.value[sid] ??= computeAutoPos(sid)
   }
   saveState.value = 'clean'
-  // P1-03:整包替换 = 服务端内容成为本地基线,两计数对齐
+  // P1-03:整包替换 = 服务端内容成为本地基线,两计数对齐;在途保存链
+  // (串行化)随之作废 —— 冲突重拉的 latest 就是新的基线
   editVersion.value = savedVersion.value = 0
+  saveInFlight = null
   // 抑制标志要撑到 watch 回调真正执行的那一刻:回调是异步刷新的,同步
   // 复位会让上面的加载赋值被当成用户改动 —— 打开页面即触发一次自动
   // 保存(推进 rev),立刻离开时已卸载的实例照样保存。nextTick 的回调
@@ -621,6 +623,23 @@ onBeforeUnmount(() => {
 })
 
 async function save(): Promise<boolean> {
+  // P1-03-R1(复评):保存请求串行化 —— 同一时刻至多一个在途保存请求。
+  // 修前 markDirty 推 editVersion 后,防抖定时器可以在上一发请求还在途时
+  // 再发起第二发(拿的还是旧 rev)—— 慢网络下第二发撞 409,走「放弃本地
+  // 修改」分支,在途期间的新编辑被冲掉(评审复评复现:保存 rev 序列
+  // [4,4] 而非 [4,5])。所有入口(防抖 / 离开保护 / 完成编排 / 试跑)共享
+  // 同一个在途 Promise:后到的调用等当前请求收尾,再看还有没有新编辑,
+  // 有则带着**已更新的 rev** 续存。
+  if (saveInFlight) {
+    await saveInFlight.then(() => undefined, () => undefined)
+    // 等待期间在途请求可能已经把 pending 的续存也跑完(它自己的回调里
+    // scheduleSave);此刻仍 dirty 才继续,否则直接成功返回
+    if (editVersion.value <= savedVersion.value) return true
+    if (saveInFlight) {   // 续存已被排上且又在途(链式)—— 跟到底
+      await saveInFlight.then(() => undefined, () => undefined)
+      return editVersion.value <= savedVersion.value
+    }
+  }
   const id = suiteId.value
   // 兜底:不可编辑态一律不落库(所有保存入口最终经此)。P1-03:脏判定
   // 走「本地编辑序号 > 服务端已确认序号」,saving 期间的新编辑不会因
@@ -628,6 +647,17 @@ async function save(): Promise<boolean> {
   if (!id || !editable.value || editVersion.value <= savedVersion.value) {
     return !editable.value ? false : true
   }
+  const run = _doSave(id)
+  saveInFlight = run.then(
+    (ok) => { saveInFlight = null; return ok },
+    (e) => { saveInFlight = null; throw e },
+  )
+  return saveInFlight
+}
+
+let saveInFlight: Promise<boolean> | null = null
+
+async function _doSave(id: number): Promise<boolean> {
   if (!sessionConfirmed && firstEditBanner) {
     const banner = firstEditBanner
     const ok = await confirmAction(
